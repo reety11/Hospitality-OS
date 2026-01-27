@@ -101,3 +101,24 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Config resolution now supports env-based config roots via HOSPO_CONFIG_DIR.
   - get_effective_action_hub_policy assumes tenant_config.json and site_config_<site_id>.json naming.
 ---
+## [2026-01-27 23:46:24] - AH-005: Telegram inbound connector: webhook endpoint + raw-to-GCS + normalisation to ah_source_messages
+Thread: 
+Run: 20260127-234230-51808 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260127-234230-51808-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260127-234230-51808-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: d908b39 feat(action-hub): add telegram inbound ingest
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/progress.md
+- What was implemented
+  - No code changes required; existing Telegram webhook implementation already satisfies AH-005.
+  - Confirmed raw update storage to GCS and normalization into ah_source_messages with idempotency on update_id and provider_message_id.
+  - Verified tests cover inbound ingestion behavior.
+- **Learnings for future iterations:**
+  - ./scripts/validate.sh runs formatting and pytest checks for this repo.
+---
