@@ -1,0 +1,103 @@
+{
+  "$id": "https://hospo-os.local/schemas/site_config.schema.v0.8.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "description": "Additions v0.6: action_hub site overrides schema ref updated for Telegram-first v0.2.\n\nAdditions v0.7: add onboarding v0.1 and cadence_engine v0.1 site override refs; preserve action_hub v0.2.",
+  "properties": {
+    "agents": {
+      "additionalProperties": true,
+      "description": "Optional per-agent site overrides.",
+      "properties": {
+        "action_hub": {
+          "$ref": "action_hub_site_overrides.schema.v0.2.json"
+        },
+        "cadence_engine": {
+          "$ref": "cadence_engine_site_overrides.schema.v0.1.json"
+        },
+        "margin_guardian": {
+          "$ref": "margin_guardian_site_overrides.schema.v0.4.json"
+        },
+        "onboarding": {
+          "$ref": "onboarding_site_overrides.schema.v0.1.json"
+        },
+        "org_memory": {
+          "$ref": "org_memory_site_overrides.schema.v0.1.json"
+        }
+      },
+      "type": "object"
+    },
+    "config_version": {
+      "default": "0.8",
+      "type": "string"
+    },
+    "covers_source_priority": {
+      "default": [
+        "reservations",
+        "pos"
+      ],
+      "items": {
+        "enum": [
+          "reservations",
+          "pos"
+        ],
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "during_service_p1_allowed_categories": {
+      "default": [
+        "grn.under_delivery",
+        "invoice.missing_from_statement"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "service_windows": {
+      "items": {
+        "properties": {
+          "days": {
+            "items": {
+              "enum": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "end": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "start",
+          "end"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "site_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "site_id",
+    "service_windows",
+    "covers_source_priority",
+    "config_version"
+  ],
+  "title": "Site Config v0.8",
+  "type": "object"
+}

@@ -1,0 +1,1013 @@
+last_updated: '2026-01-27'
+decisions:
+- id: D-001
+  date: '2026-01-09'
+  status: accepted
+  title: Target customer segment
+  decision: "Primary focus UK-based premium casual + fine dining restaurants and small\
+    \ groups (1\u201310 sites), with secondary applicability to 10\u201330 site groups."
+  rationale: Matches founder network and early consultancy sales motion; still allows
+    patterns from larger operators to inform design.
+  implications:
+  - Design for higher service complexity (reservations, pacing, wine, VIPs) vs QSR.
+  - Prioritise margin leakage + labour productivity + cashflow over high-volume QSR
+    optimisations.
+  owner: Product
+- id: D-002
+  date: '2026-01-09'
+  status: accepted
+  title: ROS positioning
+  decision: ROS is an intelligence + coordination layer on top of existing hospitality
+    systems; does not replace POS, inventory, accounting, reservations, etc.
+  rationale: Restaurants already have systems; the pain is connecting them into actionable
+    decisions.
+  implications:
+  - Integrate via APIs/exports; build canonical model in BigQuery.
+  - "Outputs are diagnoses, priorities, tasks, and approved actions\u2014not dashboards."
+  owner: Product
+- id: D-003
+  date: '2026-01-09'
+  status: accepted
+  title: Commercial motion + pricing guardrails
+  decision: "Initial go-to-market is consultancy-assisted deployment; longer-term\
+    \ modular SaaS. Indicative pricing \xA3100\u2013\xA3300 per site/month."
+  rationale: Allows rapid iteration/hardening in live environments; supports SMB willingness-to-pay.
+  implications:
+  - Cost controls on LLM usage are mandatory.
+  - Modular licensing + per-site metering required.
+  owner: Commercial
+- id: D-004
+  date: '2026-01-09'
+  status: accepted
+  title: Operator interface
+  decision: Primary operator channel is WhatsApp plus a simple dashboard UI. Approvals
+    happen in the web UI.
+  rationale: WhatsApp is the default comms tool for UK restaurant teams; dashboard
+    provides auditability + approvals.
+  implications:
+  - Build NotificationProvider abstraction; Twilio WhatsApp first.
+  - Build RBAC and an approval queue in dashboard.
+  owner: Product/UX
+- id: D-005
+  date: '2026-01-09'
+  status: accepted
+  title: Approver roles and scoping
+  decision: Approvals usually by Owner, GM, Head Chef, or Exec Chef depending on action;
+    RBAC is per-site with cross-site roles for owners/executives.
+  rationale: Matches restaurant operating reality and data segregation needs.
+  implications:
+  - Per-site access control enforced in API + UI + queries.
+  - Audit log of approvals and agent recommendations.
+  owner: Product/Security
+- id: D-006
+  date: '2026-01-09'
+  status: accepted
+  title: GCP project + tenancy layout
+  decision: Single GCP project named Hospo-OS; use BigQuery dataset-per-tenant (client
+    group).
+  rationale: Dataset-per-tenant reduces cross-tenant leakage risk; simplifies deletion/export
+    and incident containment.
+  implications:
+  - Terraform module to provision dataset, tables, and IAM per tenant.
+  - Optional anonymised benchmark dataset later.
+  owner: Platform
+- id: D-007
+  date: '2026-01-09'
+  status: accepted
+  title: Core cloud stack (Google-first)
+  decision: Use Vertex AI Gemini for LLM, BigQuery for structured data, GCS for files,
+    Gemini File Search for document retrieval; orchestrate with Cloud Run + Pub/Sub
+    + Cloud Workflows + Cloud Scheduler; manage secrets via Secret Manager; infra
+    via Terraform.
+  rationale: Production-grade IAM and auditability; keeps LLM use bounded; aligns
+    with consultant-led rollout and later SaaS.
+  implications:
+  - BQ does deterministic maths; Gemini for reasoning/narrative within strict schemas.
+  - All agents run as Cloud Run services behind Workflows.
+  owner: Platform
+- id: D-008
+  date: '2026-01-09'
+  status: accepted
+  title: Deterministic vs LLM boundary
+  decision: 'Deterministic computation and checks (BQ/SQL + code) are the default;
+    LLM is used for: (a) summarising findings, (b) prioritising actions, (c) disambiguating
+    mappings with strict structured outputs, and (d) drafting operator-friendly narratives.
+    LLM never fabricates numbers.'
+  rationale: Reliability, cost control, and auditability; restaurants require accounting-grade
+    outputs.
+  implications:
+  - Investigation trees are finite and testable; stop conditions + confidence scoring
+    required.
+  - LLM calls are threshold-gated and schema-validated.
+  owner: Platform/Product
+- id: D-009
+  date: '2026-01-09'
+  status: accepted
+  title: Orchestration approach
+  decision: 'Use deterministic orchestration (events + schedules) rather than an LLM
+    orchestrator. Optional later: a thin Conductor to reconcile/prioritise agent outputs.'
+  rationale: Predictable execution, retries, idempotency, and compliance/audit trails.
+  implications:
+  - Each agent PRD includes trigger matrix + alert policy.
+  - Cross-agent coordination happens through shared 'Insight' and 'Task' contracts.
+  owner: Platform
+- id: D-010
+  date: '2026-01-09'
+  status: accepted
+  title: Data retention policy
+  decision: Finance docs/ledger-derived records retained 7 years. Ops data retained
+    3 years hot in BQ with longer archive in GCS (Parquet).
+  rationale: Supports seasonality and multi-year analysis while controlling scan costs
+    and simplifying GDPR obligations.
+  implications:
+  - Partitioned BQ tables + scheduled archiving jobs.
+  - Tenant offboarding requires deletion workflow.
+  owner: Security/Platform
+- id: D-011
+  date: '2026-01-09'
+  status: accepted
+  title: GDPR handling of guest allergy data
+  decision: Allergy details fetched on-demand from reservations systems; avoid long-term
+    storage of allergy free-text in Hospo-OS.
+  rationale: Allergy information may be treated as sensitive personal data; minimise
+    retention footprint.
+  implications:
+  - Store only flags and platform IDs in BQ; short-lived cache if required.
+  - Briefings pull fresh data close to service.
+  owner: Security/Product
+- id: D-012
+  date: '2026-01-09'
+  status: accepted
+  title: Messaging provider sequencing
+  decision: Start with Twilio WhatsApp for speed; design adapter to migrate later
+    to Meta WhatsApp Cloud API; consider Telegram as optional adapter (adoption risk).
+  rationale: Fastest time-to-value; preserve option to reduce unit message costs later.
+  implications:
+  - NotificationProvider interface with implementations per channel.
+  - Cost metering by tenant and channel.
+  owner: Platform/Product
+- id: D-013
+  date: '2026-01-09'
+  status: accepted
+  title: Invoice ingestion path for controller
+  decision: Use per-tenant inbound invoice email address; ingest attachments via specialist
+    inbound email provider (SendGrid/Mailgun-style) webhook to Cloud Run; store PDFs
+    in GCS and extracted lines in BQ.
+  rationale: Avoids client Gmail OAuth friction; reliable and testable; supports consultancy
+    rollout.
+  implications:
+  - Idempotency keys per message + attachment.
+  - Human approval for actions derived from invoices as needed.
+  owner: Platform
+- id: D-014
+  date: '2026-01-09'
+  status: accepted
+  title: VAT management baseline
+  decision: 'Controller includes VAT estimation and cashflow awareness. Default assumption:
+    Standard VAT scheme is most common; period frequency configurable per tenant.'
+  rationale: VAT payments/repayments are major predictable cash events for UK restaurants.
+  implications:
+  - Store VAT snapshots; alert on upcoming due dates and projected cash risk.
+  - No automatic VAT submission/payments; recommendations only.
+  owner: Finance/Product
+- id: D-015
+  date: '2026-01-09'
+  status: accepted
+  title: Initial integration targets (v1 priority)
+  decision: 'POS: Toast, Lightspeed. Reservations: OpenTable, SevenRooms. Accounting:
+    Xero. Inventory/procurement: MarketMan then Fourth. Workforce: Rotaready then
+    Fourth. Marketing: Mailchimp and Airship.'
+  rationale: Matches likely client base and provides a concrete path for connector
+    hardening.
+  implications:
+  - Connector contract interfaces standardised; adapters per vendor.
+  - Agents read from canonical BQ model rather than hitting vendor APIs directly.
+  owner: Product/Platform
+- id: D-016
+  date: '2026-01-09'
+  status: accepted
+  title: Agent PRD strategy
+  decision: Maintain one PRD per agent plus a shared platform/system contracts spec;
+    avoid a single mega-PRD across all agents.
+  rationale: Improves testability and evolvability; reduces coupling; enables unattended
+    loops per agent.
+  implications:
+  - Shared schemas in docs/; each PRD references authoritative artifacts.
+  - Cross-agent messaging uses structured Insight/Task envelopes.
+  owner: Engineering/Product
+- id: D-017
+  date: '2026-01-09'
+  status: accepted
+  title: Margin Guardian baseline assumptions
+  decision: Recipes are sourced from inventory system as primary source-of-truth;
+    recipe quality varies (often B/C); batch recipes common. Stocktakes weekly or
+    monthly; weekly expected among Margin Guardian buyers. Wine-by-glass POS items
+    map to pour sizes; beverage managed in same inventory tool.
+  rationale: Matches UK operational reality for target segment.
+  implications:
+  - Margin Guardian onboarding includes configurable treatment of transfers/comps/staff
+    meals/credits.
+  - Menu engineering supports CM-only and optional prep labour costing.
+  owner: Product
+- id: D-018
+  date: '2026-01-09'
+  status: accepted
+  title: Margin Guardian autonomy limits
+  decision: Margin Guardian suggests price changes and tasks; it does not auto-adjust
+    orders, send supplier negotiation packs, or block selling items without approval.
+  rationale: High risk and strategic sensitivity; keep human-in-the-loop.
+  implications:
+  - Task proposals require approval before creation (or can be created after approval).
+  - Recommendations include estimated impact ranges and confidence.
+  owner: Product
+- id: D-019
+  date: '2026-01-09'
+  status: accepted
+  title: System boundaries (explicit exclusions)
+  decision: No menu item creation/ideation or recipe invention. No replacing human
+    judgement for sensitive decisions without approval.
+  rationale: Maintain operator control and reduce liability; stay aligned with augmentation
+    philosophy.
+  implications:
+  - Menu engineering allowed (pricing/mix/layout) but not dish ideation.
+  - Guardrails enforced at tool/action layer.
+  owner: Product
+- id: D-020
+  date: '2026-01-09'
+  status: accepted
+  title: Development process (Codex + Ralph loops)
+  decision: Use Ralph-style looped agentic coding with small story increments, append-only
+    progress log, cleanroom gates, and preflight checks for required CLIs (e.g., terraform).
+  rationale: Improves unattended reliability; avoids getting stuck on missing system
+    dependencies.
+  implications:
+  - Add scripts/preflight.sh and ensure validate scripts don't require unavailable
+    tools unless preflight passes.
+  - Final gates should be loop-owned when possible (e.g., cleanroom tests).
+  owner: Engineering
+- id: D-021
+  date: '2026-01-09'
+  status: accepted
+  title: Default GCP region
+  decision: Default GCP region for Hospo-OS resources is europe-west2 (London) unless
+    a client requires a different region.
+  rationale: UK customer base; data residency expectations; reduces latency to UK
+    systems/users.
+  implications:
+  - Terraform modules default to europe-west2.
+  - Allow per-tenant override only when explicitly required.
+  owner: Platform
+- id: D-022
+  date: '2026-01-12'
+  status: accepted
+  title: Canonical agent ID and naming for finance controller
+  decision: "Use virtual_controller as the canonical agent ID everywhere. Keep \u201C\
+    Financial Controller\u201D as the human-friendly name. Treat financial_controller\
+    \ as a legacy alias only (must not create a second agent)."
+  rationale: Prevents accidental duplication and keeps contracts stable across docs,
+    code, and deployments.
+  implications:
+  - Story/requirement prefixes use VC-*.
+  - PRD spec file name is versioned under prds/prd_virtual_controller_v0.1.json.
+  owner: Product + Platform
+- id: D-023
+  date: '2026-01-12'
+  status: accepted
+  title: Merge Overhead Sentinel v0.1 scope into Virtual Controller
+  decision: For v0.1, deliver Overhead Sentinel capabilities inside Virtual Controller
+    rather than as a separate deployable agent/module.
+  rationale: Reduces build overhead and drift; overhead detection is tightly coupled
+    to invoice ingestion and categorisation in early deployments.
+  implications:
+  - Overhead Sentinel remains a conceptual capability and may later re-emerge as a
+    separate agent/module if needed.
+  - Feature flags should allow future separation without schema breakage.
+  owner: Product
+- id: D-024
+  date: '2026-01-12'
+  status: accepted
+  title: Invoice ingestion channels and processing cadence (v0.1)
+  decision: v0.1 supports email ingestion + bulk manual upload (multi-file). Extraction/classification
+    runs in scheduled windows with expectation of processed within 24 hours. Manual
+    'Process now' is a Should feature.
+  rationale: Matches operator reality, lowers cost, and improves reliability.
+  implications:
+  - Ingestion is immediate (store evidence + emit event); extraction runs on schedule
+    (default 4x/day).
+  - WhatsApp/photo ingestion deferred (v0.2+).
+  owner: Product + Platform
+- id: D-025
+  date: '2026-01-12'
+  status: accepted
+  title: Supplier statements are first-class documents (not spend)
+  decision: Classify supplier monthly statements as supplier_statement, parse referenced
+    invoice list (Option B), never treat as spend. If statement references missing
+    invoices, create GM task with missing invoice list and statement evidence.
+  rationale: Prevents false overhead alerts and improves invoice completeness.
+  implications:
+  - New event types and BQ table(s) for statement references.
+  - GM tasks must include sufficient context even if GM cannot open financial PDFs
+    by default.
+  owner: Product
+- id: D-026
+  date: '2026-01-12'
+  status: accepted
+  title: Overheads monitoring defaults (v0.1)
+  decision: Overhead monitoring runs weekly for variable categories and monthly for
+    fixed/contract categories. Thresholding is percent-based (variance + impact as
+    % of sales) with optional GBP floors; thresholds calibrated from historical data
+    and require human approval. Incomplete invoice coverage produces low-confidence
+    alerts (not suppressed). Covers fallback to net sales.
+  rationale: Reduces noise across diverse client sizes; handles missing invoice reality
+    without hiding issues.
+  implications:
+  - Category driver mapping (covers vs sales vs fixed) becomes onboarding configuration.
+  - Subscription/recurring charge changes notify Owner based on % of sales threshold
+    (not absolute).
+  owner: Product
+- id: D-027
+  date: '2026-01-12'
+  status: accepted
+  title: Accountant collaboration model (v0.1)
+  decision: Accountants do not log into Hospo-OS in v0.1. Xero interaction is read-only.
+    Hospo-OS may produce pre-drafted emails for the Owner to send to accountants (approval-gated).
+  rationale: Matches small business reality and avoids complex access models early.
+  implications:
+  - Finance issues route primarily to Owner; GM handles site-operational finance tasks.
+  - No write-backs to Xero in v0.1.
+  owner: Product
+- id: D-028
+  date: '2026-01-12'
+  status: accepted
+  title: Under-delivery (GRN discrepancy) handling
+  decision: If inventory systems provide GRN discrepancies, Virtual Controller creates
+    an immediate task to the site (GM) and tracks whether a credit note is later received.
+  rationale: Credit recovery is a major leakage point in hospitality; immediate follow-up
+    increases recovery rates.
+  implications:
+  - Optional inventory connector contract for GRN discrepancies.
+  - During-service notifications may allow this category (configurable).
+  owner: Product
+- id: D-029
+  date: '2026-01-12'
+  status: proposed
+  title: Quantity spike anomaly detection (purchase quantities)
+  decision: Add quantity spike detection for specific consumables where item identity
+    and units are reliable (prefer inventory item IDs). Trigger tasks when weekly
+    quantity deviates materially vs baseline even if invoice total is masked.
+  rationale: Catches ordering mistakes and leakage not always visible in invoice totals.
+  implications:
+  - Requires reliable quantity + unit (best from inventory/GRN).
+  - Feature-flag and enable only when data quality is sufficient.
+  owner: Product
+- id: D-030
+  date: '2026-01-12'
+  status: accepted
+  title: Standard agent artifact set (PRD Spec + Build Plan + Ralph)
+  decision: "Every Hospo\u2011OS agent build must produce a consistent set of artifacts:\n\
+    - PRD Spec (implementation contract): prds/prd_<agent_id>_vX.Y.json (canonical)\n\
+    - Build Plan (executable story map): build_plans/build_plan_<agent_id>_vX.Y.json\n\
+    - Ralph PRD (Ralph loops input): ralph/prd_<agent_id>_vX.Y.json (or legacy ralph/prd.json\
+    \ only for Virtual Controller)\n- Pointer file (recommended): prds/prd_<agent_id>.json\
+    \ points to the latest versioned PRD Spec\n"
+  rationale: 'The PRD Spec is the contract; the Build Plan is the incremental execution
+    plan; the Ralph PRD is the format Codex/Ralph needs.
+
+    Splitting them reduces build drift and makes each agent build reproducible in
+    a fresh chat.
+
+    '
+  implications:
+  - Do not add new agent PRDs under the legacy PRDs/ directory.
+  - New agent chats should treat prds/ + build_plans/ + ralph/ as the way forward.
+  - Pointer files may be updated; versioned files are immutable.
+  owner: Product + Engineering
+- id: D-031
+  date: '2026-01-12'
+  status: accepted
+  title: Golden rules are configuration (schemas are canonical)
+  decision: 'Operator golden rules (thresholds, quiet hours, materiality, confidence
+    cutoffs, etc.) must be codified as configuration schemas:
+
+    - Tenant defaults: docs/schemas/tenant_config.schema.json
+
+    - Site defaults: docs/schemas/site_config.schema.json
+
+    Markdown golden rules documents are contextual guidance and may drift; numeric
+    defaults in prose are not authoritative.
+
+    '
+  rationale: 'Prevents drift between prose and implemented behaviour; makes onboarding
+    explicit and testable; supports per-tenant calibration.
+
+    '
+  implications:
+  - When a new agent introduces new thresholds/policies, add them to schemas (or add
+    an agent-specific config schema) and record defaults + rationale in the decisions
+    log.
+  - Update docs/OPERATOR_GOLDEN_RULES*.md as explanatory material, but do not implement
+    from it unless the schema matches.
+  owner: Product + Platform
+- id: D-032
+  date: '2026-01-13'
+  status: accepted
+  title: Invoice-derived costs are canonical for margin (Margin Guardian)
+  decision: For margin analytics, unit costs should be sourced from supplier invoices
+    ingested by the Virtual Controller (invoice header/line datasets). Inventory/procurement
+    system item price lists are treated as secondary and may be stale.
+  rationale: Procurement tools often rely on manual price updates which are inconsistently
+    maintained; invoices reflect the actual prices paid and are more current.
+  implications:
+  - Margin Guardian should read invoice line data (Virtual Controller output) as the
+    canonical cost source when available.
+  - "Margin Guardian must maintain an invoice-line \u2192 purchase-order-line \u2192\
+    \ inventory-item mapping (automated where possible, human-confirm for low-confidence)."
+  - Reports must show coverage (what % of spend/variance is recosted using invoice
+    data) and clearly label assumptions.
+  owner: Product + Ops
+- id: D-033
+  date: '2026-01-13'
+  status: accepted
+  title: "Margin variance is inventory-led; \u201Cinvoice-adjusted\u201D recosting\
+    \ is a second view"
+  decision: "Margin Guardian uses the inventory system\u2019s AvT variance outputs\
+    \ as the primary variance truth (v0.1), and produces a second \u201Cinvoice-adjusted\u201D\
+    \ view by re-costing inventory-reported quantities using invoice-derived unit\
+    \ costs (per D-032)."
+  rationale: Rebuilding full AvT from first principles requires extensive setup (exclusions,
+    free stock, family meals, etc.) that inventory systems already manage; inventory-led
+    variance reduces onboarding friction and mismatch disputes.
+  implications:
+  - Default v0.1 = Inventory-led variance ingestion (e.g., MarketMan ingredient/SKU
+    variance exports).
+  - 'Margin Guardian produces two margin numbers where possible: inventory-reported
+    margin/variance and invoice-adjusted margin/variance (subset coverage + explicit
+    caveats).'
+  - Hospo-computed AvT (outside inventory) remains a fallback mode for future versions
+    and/or systems that cannot export variance detail.
+  owner: Product + Engineering
+- id: D-034
+  date: '2026-01-13'
+  status: accepted
+  title: Menu analysis uses multiple time windows with confidence gating
+  decision: 'Menu performance analysis must support multiple lookback windows (default:
+    7 / 28 / 90 days). Alerts should be driven by a primary operational window (default:
+    28 days) with minimum sample thresholds and confidence gating.'
+  rationale: Operators need early visibility on underperforming dishes; longer windows
+    remain useful for strategic stability but are too slow for day-to-day decisions.
+  implications:
+  - Menu reports may display 7/28/90-day views.
+  - Any push notification/alert must meet minimum sample-size criteria (units sold
+    / revenue / service days) to avoid noise.
+  - All thresholds must be configurable per tenant/site via configuration schemas.
+  owner: Product + Ops
+- id: D-035
+  date: '2026-01-13'
+  status: accepted
+  title: BigQuery MCP is optional dev tooling, not a production dependency
+  decision: "The official BigQuery MCP server/tooling may be used for development\
+    \ or diagnostics, but Hospo\u2011OS agents must not require MCP to run in production.\
+    \ Production agents must use controlled, parameterised BigQuery jobs/queries."
+  rationale: MCP is an LLM-facing query surface; relying on it in production increases
+    security and cost risks and weakens deterministic guarantees.
+  implications:
+  - No production workflow should depend on ad hoc LLM-driven BigQuery queries.
+  - If MCP is used in dev environments, access should be read-only and tightly scoped.
+  owner: Platform
+- id: D-036
+  date: '2026-01-13'
+  status: accepted
+  title: Supplier item mapping is automation-first with capped human confirmation
+  decision: "When mapping supplier invoice/PO line items to inventory items (for invoice-derived\
+    \ costing and price tracking), Hospo\u2011OS must use an automation-first workflow:\n\
+    - Auto-accept high-confidence matches.\n- Request human confirmation only for\
+    \ low-confidence, high-impact candidates.\n- Enforce a hard cap per cycle/run\
+    \ (default 10\u201320 per site) to avoid operator overload.\n- Prefer invoice\u2194\
+    PO line matching (invoice \u2192 PO line \u2192 inventory item) when PO linkage\
+    \ exists."
+  rationale: Manual mapping does not scale and will not be maintained by busy teams.
+    The product must remain useful with imperfect setup while progressively improving
+    mapping coverage through small, high-leverage confirmations.
+  implications:
+  - Mapping tables must store match_method, confidence, and provenance; all overrides
+    must be audit logged.
+  - Packs must show mapping coverage explicitly; invoice-adjusted views must be labeled
+    as partial when coverage is low.
+  - Connector contracts should expose PO references where available.
+  owner: Product + Ops + Platform
+- id: D-037
+  date: '2026-01-13'
+  status: accepted
+  title: Unified multi-agent tenant/site configuration (Option A)
+  decision: 'Use unified configuration for all agents via v0.2 core schemas:
+
+    - Tenant config: docs/schemas/tenant_config.schema.v0.2.json
+
+    - Site config: docs/schemas/site_config.schema.v0.2.json
+
+    Per-agent settings live under agents.<agent_id> and reference agent-specific schemas.
+
+    '
+  rationale: 'Single onboarding surface per tenant and per site reduces drift and
+    avoids per-agent bespoke configs.
+
+    '
+  implications:
+  - Legacy VC-only schemas remain for history/backward compatibility.
+  - New agents MUST extend v0.2 core schemas under agents.<agent_id>.
+  - Onboarding should validate configs against v0.2 schemas.
+  owner: Product + Platform
+- id: D-038
+  date: '2026-01-13'
+  status: accepted
+  title: "Margin alert thresholds are baseline-adaptive (avoid absolute \xA3 defaults)"
+  decision: "Margin Guardian alerting thresholds must be adaptive to each site\u2019\
+    s historical performance.\nDefault strategy is baseline-adaptive (e.g., P1\u2248\
+    p95, P2\u2248p90).\nCold-start uses pp and % of sales thresholds, not absolute\
+    \ \xA3, and is configurable.\n"
+  rationale: "Absolute \xA3 thresholds are not portable across sites; baseline-adaptive\
+    \ thresholds reduce noise and improve trust.\n"
+  implications:
+  - margin_guardian_config.schema.v0.2.json defines strategy and cold-start defaults.
+  - Baseline computation must persist required metrics and lookback window used.
+  owner: Product + Ops
+- id: D-039
+  date: '2026-01-13'
+  status: accepted
+  title: Menu engineering must surface low-sales items (not only high-volume items)
+  decision: 'Menu engineering must analyse all items and surface low-sales candidates.
+
+    Quadrant classification may require minimum sample size, but low-volume items
+    should still be shown when low profit contribution.
+
+    Include guardrails for high-ticket items (e.g., wines).
+
+    '
+  rationale: 'Low-volume items can be poor performers and should be reviewed sooner
+    than long windows.
+
+    '
+  implications:
+  - margin_guardian_config.schema.v0.2.json defines low-sales review rules.
+  - Prefer weekly menu packs (P2) over immediate alerts for low-sales items.
+  owner: Product + Ops
+- id: D-040
+  date: '2026-01-13'
+  status: accepted
+  title: "High-ticket menu handling must be percentile-based (avoid absolute \xA3\
+    \ thresholds)"
+  decision: "Margin Guardian must avoid absolute \xA3 thresholds when treating items\
+    \ as \u201Chigh-ticket\u201D for low-sales review, because price levels vary widely\
+    \ across tenants and sites (premium vs casual). Default definition: top percentile\
+    \ of avg selling price within category (configurable; default p85). If a category\
+    \ has too few items, fall back to a global menu price percentile. An absolute\
+    \ threshold may exist only as an optional override, not as the default."
+  rationale: "Absolute \u201Chigh-ticket = \xA3X\u201D breaks immediately across different\
+    \ price points and would cause incorrect suppression or over-flagging of items."
+  implications:
+  - docs/schemas/margin_guardian_config.schema.v0.3.json defines menu_engineering.low_sales_review.high_ticket
+    using percentile-based logic.
+  - Menu packs must show the effective high-ticket definition (mode + percentile)
+    used for the run.
+  owner: Product + Ops
+- id: D-041
+  date: '2026-01-13'
+  status: accepted
+  title: Operator calibration defaults for cold-start margin alerting (starting point)
+  decision: "Margin Guardian\u2019s starting defaults for cold-start alert thresholds\
+    \ are accepted as: P1: 3.0pp OR 2% of sales; P2: 2.0pp OR 1% of sales. These are\
+    \ starting defaults only; per-tenant overrides are expected after baseline calibration."
+  rationale: "Early deployments should be usable without historical baselines while\
+    \ avoiding fragile absolute \xA3 thresholds."
+  implications:
+  - Defaults are encoded in margin_guardian_config.schema.v0.2 and carried forward
+    in v0.3.
+  - Baseline-adaptive strategy remains the default once sufficient history exists
+    (D-038).
+  owner: Product + Ops
+- id: D-042
+  date: '2026-01-13'
+  status: accepted
+  title: Core config schemas version bump to v0.3 + 'latest' pointer schemas
+  decision: 'The unified core configuration schemas have been bumped to v0.3, and
+    non-versioned pointer schemas are provided to reduce drift: Core versioned: tenant_config.schema.v0.3
+    and site_config.schema.v0.3; Pointers: tenant_config.schema.latest and site_config.schema.latest
+    (and similar pointers for agent blocks).'
+  rationale: "Versioned schema files must remain immutable, but agents/PRDs should\
+    \ be able to reference a stable \u201Clatest\u201D schema name when appropriate."
+  implications:
+  - New PRDs/build plans may reference pointer schemas (*.latest.json) for convenience,
+    but production onboarding should pin to a versioned schema at tenant activation.
+  - Existing v0.2 configs remain valid; v0.3 is recommended for new tenants and for
+    Margin Guardian menu calibration improvements.
+  owner: Product + Platform
+- id: D-043
+  date: '2026-01-13'
+  status: accepted
+  title: Margin Guardian price creep surfacing + noise control
+  decision: Default surfacing is a daily digest (bundled watchlist), alerts are increases-only
+    by default; materiality uses % of weekly F&B sales; volatile items require persistence
+    (2 consecutive invoices) when item is volatile (auto-detected by unit-cost CV)
+    or in a configured volatile-category list.
+  rationale: Absolute thresholds and immediate surfacing do not scale across site
+    sizes and cause notification fatigue. Digest + size-normalised materiality keeps
+    signal high.
+  implications:
+  - 'Config: tenant_config.agents.margin_guardian.price_creep.*'
+  - 'Scheduled trigger: daily digest default 09:00 local (tenant-configurable).'
+  owner: Product + Ops
+- id: D-044
+  date: '2026-01-13'
+  status: proposed
+  title: "Price creep alert thresholds \u2014 starting defaults pending pilot validation"
+  decision: 'PROPOSED starting defaults (tenant-configurable): P1 single item impact
+    >= 0.20% weekly F&B sales OR total impact >= 0.50%; P2 single item impact >= 0.10%
+    OR total impact >= 0.25%; min % increase 8%; min confidence 0.85.'
+  rationale: Operator is initially unsure of ideal values; these defaults are conservative
+    and size-normalised, and should be tuned using early client history.
+  implications:
+  - Defaults encoded in docs/schemas/margin_guardian_config.schema.v0.4.json.
+  - Treat as provisional; tune during onboarding/pilots and record updates as new
+    decisions.
+  owner: Product + Ops
+- id: D-045
+  date: '2026-01-13'
+  status: accepted
+  title: "Price creep alert thresholds \u2014 accepted starting defaults"
+  decision: 'Accept D-044 thresholds as starting defaults (tenant-configurable): P1
+    single item impact >= 0.20% weekly F&B sales OR total impact >= 0.50%; P2 single
+    item impact >= 0.10% OR total impact >= 0.25%; min % increase 8%; min confidence
+    0.85.'
+  rationale: Operator calibration confirmed these are appropriate as initial defaults;
+    configurable and tuneable per tenant.
+  implications:
+  - Implementers should treat these defaults as the v0.4 canonical starting point.
+  - Any future changes must be recorded as new decisions (do not edit D-044/D-045).
+  owner: Product + Ops
+- id: D-046
+  date: '2026-01-16'
+  status: accepted
+  title: "Action Hub (Action Builder + Tracker) \u2014 new agent"
+  decision: Introduce a new agent, Action Hub (action_hub), responsible for converting
+    operational issues into owned actions and ensuring follow-through.
+  rationale: Hospitality teams are time-poor and rely on WhatsApp + meetings; actions
+    are lost, accountability is unclear, and one-off fixes do not become continuous
+    improvement.
+  implications:
+  - Action Hub operates on shared Task and Alert contracts and adds Task Candidates
+    (triage queue) for low-signal sources.
+  - v0.1 is management-only (GM/Owner/Ops roles). General staff assignment is deferred.
+  - v0.1 capture source is WhatsApp (Twilio) + Hospo-OS dashboard; meeting notes and
+    email capture are Should (deferred).
+  - The dashboard is the system of record for tasks and approvals; WhatsApp is for
+    capture and lightweight check-ins.
+  owner: Product
+- id: D-047
+  date: '2026-01-16'
+  status: accepted
+  title: Due-date aware acknowledgement (no acknowledgement spam)
+  decision: 'Action Hub uses a due-date aware acknowledgement model: tasks require
+    acknowledgement only when due-soon or overdue; acknowledgement SLA is 48 hours
+    after entering the due-soon window; acknowledgement is implicit via meaningful
+    updates; no separate ack-only WhatsApp messages by default.'
+  rationale: Requiring acknowledgement for tasks due weeks away creates unnecessary
+    admin load; hospitality managers are rarely at a desk.
+  implications:
+  - Ack/escalation thresholds are encoded in action_hub_config schema (not prose).
+  - Escalations trigger only when a task is due-soon/overdue and stale.
+  owner: Product/Ops
+- id: D-048
+  date: '2026-01-16'
+  status: accepted
+  title: Action Hub configuration is added to unified tenant/site config schemas
+  decision: Action Hub configuration lives in unified config under tenant_config.agents.action_hub
+    and optional site_config.agents.action_hub, governed by schema pointers action_hub_config.schema.latest.json
+    and action_hub_site_overrides.schema.latest.json.
+  rationale: Prevents drift; keeps thresholds and routing policy explicit and testable.
+  implications:
+  - tenant_config.schema.v0.5.json and site_config.schema.v0.5.json introduce the
+    Action Hub blocks.
+  - .latest.json pointers may be updated; versioned schemas are immutable.
+  owner: Platform
+- id: D-049
+  date: '2026-01-16'
+  status: accepted
+  title: Action Hub v0.1 dashboard-first task management (no third-party task app
+    dependency)
+  decision: Action Hub v0.1 uses the Hospo-OS dashboard as the minimal task system-of-record
+    (create/triage/update/close). Third-party task app integrations are deferred.
+  rationale: External task apps introduce account provisioning, sync drift, and implementation
+    complexity; Hospo-OS needs an auditable, RBAC-enforced record.
+  implications:
+  - Asana/Trello/ClickUp/Notion integrations are deferred.
+  - Action Hub may add a lightweight API abstraction so future sync can be added without
+    rewriting core logic.
+  owner: Product/Engineering
+- id: D-050
+  date: '2026-01-26'
+  status: accepted
+  title: Telegram-first operator channel for v0.1 pilots (with dashboard as system-of-record)
+  decision: For v0.1 pilots, primary operator interaction is Telegram (DM + group
+    threads) with a mobile-first Hospo-OS dashboard as the system-of-record and oversight
+    surface. WhatsApp remains optional and deferred unless demanded.
+  rationale: Telegram offers higher bot workflow flexibility (inline buttons, editable
+    messages) and suits hospitality mobile usage; dashboard preserves auditability
+    and RBAC.
+  implications:
+  - Implement Telegram adapter in NotificationProvider.
+  - Day-to-day task actions should be doable in Telegram DM; dashboard mirrors truth.
+  - WhatsApp/Twilio integration is deferred unless a pilot demands it.
+  owner: Product/Engineering
+- id: D-051
+  date: '2026-01-26'
+  status: accepted
+  title: Action Hub v0.2 Task Card confirmation in Telegram DM (explicit capture)
+  decision: Explicit capture (Telegram mention/tag, /task, or forwarded email) creates
+    a Task Card draft which is confirmed in Telegram DM before creating a Task (default).
+    Optional in-group acknowledgement without task details.
+  rationale: Reduces erroneous tasks and group-thread noise while keeping humans in
+    the loop.
+  implications:
+  - Introduce `ah_task_drafts` with expiry and strict LLM extraction schema.
+  - Inline buttons handle confirm/cancel and common updates.
+  - Auto-promotion (no confirm) is feature-flagged and off by default.
+  owner: Product
+- id: D-052
+  date: '2026-01-26'
+  status: accepted
+  title: Shift report follow-ups create candidates (capped) by default
+  decision: Shift reports include a Follow Ups / Actions section. Action Hub processes
+    only that section by default to create Task Candidates (not Tasks), capped per
+    report with optional overflow candidate and safety bypass.
+  rationale: Keeps noise manageable while preserving high-value context; avoids end-of-shift
+    investigation burden.
+  implications:
+  - Caps and overflow behaviour are configurable under `tenant_config.agents.action_hub.capture.shift_reports.*`.
+  - Triage remains GM/Head Chef-led; tasks are created via accept flow.
+  owner: Product/Ops
+- id: D-053
+  date: '2026-01-26'
+  status: accepted
+  title: Attachments are first-class evidence for tasks and candidates
+  decision: Tasks and candidates may include attachments captured from Telegram messages
+    and forwarded emails. Attachments are stored in GCS and referenced via evidence
+    bundles.
+  rationale: Attachments provide the context that makes tasks actionable and auditable.
+  implications:
+  - Store raw media in restricted GCS; keep pointers/excerpts in BQ.
+  - Surface attachment presence in Telegram and dashboard evidence views.
+  owner: Engineering
+- id: D-054
+  date: '2026-01-26'
+  status: accepted
+  title: Introduce an Onboarding Agent (provider-led) as mandatory for v0.1 pilots
+  decision: Add a dedicated onboarding agent responsible for provider-led setup, mapping,
+    and cleanroom go-live gate; client users are only pulled in when necessary.
+  rationale: v0.1 success depends on correct connectors/mappings/thresholds without
+    overwhelming site teams.
+  implications:
+  - Standard artifacts for onboarding must exist (PRD Spec + Build Plan + Ralph +
+    pointer).
+  - Config lives under tenant_config.agents.onboarding and optional site_config.agents.onboarding.
+  - Onboarding produces a cleanroom gate report before enabling production workflows.
+  owner: Product/Ops
+- id: D-055
+  date: '2026-01-26'
+  status: accepted
+  title: Introduce Cadence Engine (forecasting + shift reports + weekly review) with
+    Telegram-first UX
+  decision: Add cadence_engine agent for weekly forecasting, per-service shift reports,
+    and weekly reviews. Shift reports + weekly reviews are Telegram-first; forecasting
+    uses a mobile-first web UI launched from Telegram.
+  rationale: Standardises key operational rituals into recallable, structured records
+    with minimal friction.
+  implications:
+  - Standard artifacts for cadence_engine must exist.
+  - Cadence records are versioned and stored in BigQuery for later semantic search.
+  owner: Product
+- id: D-056
+  date: '2026-01-26'
+  status: accepted
+  title: Shift report templates are configurable using a module library with a hard
+    cap (default 7)
+  decision: Shift reports use a module library; tenants/sites select modules up to
+    max_modules (default 7). Templates may be single-author or FOH/BOH split.
+  rationale: Flexibility without drift; keep completion fast.
+  implications:
+  - Template config stored under tenant_config.agents.cadence_engine.shift_reports
+    with site overrides.
+  - Follow Ups / Actions module remains mandatory (see D-052).
+  owner: Product/Ops
+- id: D-057
+  date: '2026-01-26'
+  status: accepted
+  title: Shift report prompting is deadline-aware with gentle reminders (not policing)
+  decision: Default prompt is 45 minutes before scheduled service end; deadline is
+    02:00 local next day. Use minimal, gentle reminders; avoid spam after claim.
+  rationale: The product reduces friction; staff retain agency.
+  implications:
+  - Reminder cadence and pin/unpin behaviour are configurable.
+  - Missed/partial submissions are logged and may be surfaced as trends.
+  owner: Product/Ops
+- id: D-058
+  date: '2026-01-26'
+  status: accepted
+  title: Voice is supported for shift report modules using async STT with typed fallback
+  decision: Enable voice for shift report modules only (v0.1) using async STT; allow
+    record-next-answer while transcribing; typed fallback message is explicit.
+  rationale: Voice reduces end-of-shift friction while async UX masks latency and
+    controls cost.
+  implications:
+  - STT caps are enforced via config.
+  - Task updates remain text-only in Action Hub v0.1.
+  owner: Engineering
+- id: D-059
+  date: '2026-01-26'
+  status: accepted
+  title: "Forecasting default driver is Covers \xD7 SPH with booking pace awareness\
+    \ when available"
+  decision: "Default forecast driver is covers\xD7SPH at day+service granularity;\
+    \ show booking pace (booked so far vs expected final) when snapshot history exists."
+  rationale: Operator-intuitive levers; avoids systematic under-forecasting from late
+    booking pickup.
+  implications:
+  - Booking snapshots stored daily to build pace curves.
+  - Insufficient pace history must show low confidence and fall back to baseline suggestions.
+  owner: Product
+- id: D-060
+  date: '2026-01-26'
+  status: accepted
+  title: Unified tenant/site schemas bump to v0.7 to include Onboarding + Cadence
+    Engine blocks
+  decision: Update tenant_config.schema.latest.json and site_config.schema.latest.json
+    pointers to v0.7 to reference onboarding v0.1 and cadence_engine v0.1 schemas
+    while preserving Action Hub v0.2 refs.
+  rationale: Prevent drift by validating new agent config via canonical schema pointers.
+  implications:
+  - Versioned schemas are immutable; new agents require schema bumps.
+  owner: Platform
+- id: D-061
+  date: '2026-01-26'
+  status: accepted
+  title: Organisational Memory v0.1 is evidence-first (structured + semantic) with
+    strict citations and RBAC
+  decision: Introduce new agent org_memory for Telegram-first Q&A and searchable knowledge
+    over uploaded docs, shift reports/weekly reviews, and tasks under strict RBAC.
+    Answers must be grounded in tenant evidence with citations; default behaviour
+    is no-evidence fallback + knowledge-gap creation. Task creation from answers is
+    draft+confirm via Action Hub.
+  rationale: Make knowledge recallable while preventing hallucinations; keep outputs
+    auditable.
+  implications:
+  - LLM only summarises retrieved passages under strict schema with citations.
+  - Create task from answer uses Action Hub DM confirmation by default.
+  - All costs capped via config schemas.
+- id: D-062
+  date: '2026-01-26'
+  status: accepted
+  title: Unified tenant/site schemas bump to v0.8 to include Organisational Memory
+    config blocks
+  decision: Update tenant_config.schema.latest and site_config.schema.latest pointers
+    to v0.8 to include org_memory config schema references.
+  rationale: Prevent drift; validate new agent knobs via canonical schemas.
+  implications:
+  - New tenants validate against v0.8 schemas; versioned schemas are immutable.
+  - Future agent additions require future schema bumps.
+- id: D-063
+  date: '2026-01-27'
+  status: accepted
+  title: Telegram user identity binding is invite-token based (no self-serve role
+    selection by default)
+  decision: Telegram users may only interact with Hospo-OS after binding via a single-use
+    invite token (/start <token>). Unknown users cannot self-select tenant/site/role
+    in v0.1.
+  rationale: Prevent unauthorized access and accidental misbinding; improve trust.
+  implications:
+  - Admins use /invite_staff to generate invite links; /deactivate_user removes access.
+  - Bot ignores or returns non-sensitive 'not onboarded' for non-whitelisted users.
+  - Bindings are audited.
+- id: D-064
+  date: '2026-01-27'
+  status: accepted
+  title: Quiet hours are configurable and enforced across notification channels
+  decision: Quiet hours and queueing strategy are defined in tenant_config.notification_policy
+    with optional site overrides; only bypass severities deliver during quiet hours.
+  rationale: Avoid overnight noise and bot muting/uninstalls.
+  implications:
+  - Deterministic queue mediates notifications by local time.
+  - Shift report prompts follow Cadence workflow timing unless configured otherwise.
+- id: D-065
+  date: '2026-01-27'
+  status: accepted
+  title: Every metric output must state data freshness (as-of timestamp)
+  decision: "Bot/dashboard outputs presenting metrics must include 'Data updated as\
+    \ of \u2026' and not imply real-time precision when upstream systems are delayed."
+  rationale: Prevent trust loss due to sync latency.
+  implications:
+  - Card templates include as_of lines.
+  - If freshness unknown, say so and explain cadence.
+- id: D-066
+  date: '2026-01-27'
+  status: accepted
+  title: Telegram message size limits must be handled via deterministic pagination/truncation
+  decision: All Telegram outbound messages use a TelegramMessageBuilder enforcing
+    platform limits via pagination or safe truncation.
+  rationale: Prevent runtime failures for long summaries.
+  implications:
+  - Shared rendering utilities across agents.
+  - Oversize fixture tests.
+- id: D-067
+  date: '2026-01-27'
+  status: accepted
+  title: LLM outputs must be schema-validated with bounded repair retries
+  decision: If LLM JSON fails schema validation, perform bounded repair retries (default
+    2) by feeding validation errors back to the model.
+  rationale: Strict schemas are brittle without recovery.
+  implications:
+  - Repair attempts logged and cost-metered.
+  - Fallback to human confirm/edit after max retries.
+- id: D-068
+  date: '2026-01-27'
+  status: accepted
+  title: Attachments and voice notes are persisted immediately; dashboard access uses
+    signed URLs
+  decision: Persist Telegram media to GCS immediately; dashboard links use short-TTL
+    signed URLs (default 1 hour).
+  rationale: Telegram media URLs expire; signed URLs reduce leakage risk.
+  implications:
+  - Store only GCS URIs; sign at view time.
+  - Contract tests for attachment ingestion + signed URLs.
+- id: D-069
+  date: '2026-01-27'
+  status: accepted
+  title: Unified tenant/site schemas bump to v0.9 (quiet hours + LLM repair + signed
+    URL controls + onboarding invite config)
+  decision: Update tenant/site schema pointers to v0.9 to include notification_policy,
+    llm_runtime, storage_security and use agent config *.latest.json refs.
+  rationale: Prevent drift and validate operational policies in canonical config.
+  implications:
+  - New tenants validate against v0.9 schemas.
+  - Future changes require v0.10+.
+
+- id: D-070
+  title: Alerts Inbox decision numbering correction
+  status: accepted
+  date: 2026-01-27
+  notes:
+    - D-064 remains Quiet hours; a stray duplicate Alerts Inbox header was appended in error.
+    - Alerts Inbox is governed by the addendum contract + latest Action Hub PRD/build plan.
+
+- id: D-071
+  title: Where did it go guardrails require history deep links and undo
+  status: accepted
+  date: 2026-01-27
+  notes:
+    - Telegram lists default to active items; history is in dashboard.
+    - After complete/dismiss, bot sends confirmation with Undo (short TTL) and View history link.
+
+- id: D-072
+  title: P1 Alerts must re-notify if unread beyond SLA
+  status: accepted
+  date: 2026-01-27
+  notes:
+    - Critical alerts (safety/urgent margin by default) trigger bounded reminder if unread beyond SLA.
+    - Optional escalation may reassign/notify another role.
+
+- id: D-073
+  title: Pending-confirm task drafts expire automatically
+  status: accepted
+  date: 2026-01-27
+  notes:
+    - Drafts awaiting confirmation expire after configured TTL (default 24h).
+    - Expiration removes from active lists and is audited.
+
+- id: D-074
+  title: Voice input is capped and editable per-module
+  status: accepted
+  date: 2026-01-27
+  notes:
+    - Voice notes capped (default 60s).
+    - Final summary supports per-module text edit and bounded re-record.
+
+- id: D-075
+  title: Provider SuperAdmin onboarding view required
+  status: accepted
+  date: 2026-01-27
+  notes:
+    - Minimal provider dashboard for onboarding status and connector health.
+
+- id: D-076
+  title: Tasks from shift reports deep-link back to source report
+  status: accepted
+  date: 2026-01-27
+  notes:
+    - Evidence bundle includes shift_report_instance_id and dashboard provides View source link.
+
+- id: D-077
+  title: Action Hub Telegram UX is two-surface (To-Do + Inbox) with Inbox tabs
+  status: accepted
+  date: 2026-01-27
+  notes:
+    - Telegram DM exposes only To-Do and Inbox.
+    - Inbox tabs: Review (drafts/candidates/reassign) and Alerts (agent signals).
+    - /triage and /drafts are aliases; free-text DM ignored outside prompted flows.

@@ -1,0 +1,704 @@
+{
+  "context": {
+    "goals": [
+      "Capture operational issues and meeting actions into structured, evidence-linked Task Candidates and Tasks.",
+      "Auto-route tasks to the right management role with sensible default due dates and severity.",
+      "Run lightweight check-ins and a weekly digest that drives completion without being oppressive (service-window aware).",
+      "Create institutional memory: detect repeats and prompt root-cause / \u201csystem fix\u201d follow-ups (e.g., checklist/SOP updates).",
+      "Provide clear accountability: every task has an owner role, status, next step, and escalation path."
+    ],
+    "non_goals": [
+      "Not a replacement for daily checklists/SOP tooling; recurring operational checks should live in checklist systems (Action Hub creates improvement tasks only).",
+      "Not a general staff task app in v0.1; management-only users (GM/Owner/Ops) are in scope.",
+      "No passive employee email monitoring; email ingestion (if enabled) uses a dedicated forwarding address only (Should).",
+      "No automatic financial/spend approvals encoded in tasks (handled elsewhere); tasks may be marked blocked awaiting approval.",
+      "No autonomous external communications (suppliers/guests) without explicit approval via dashboard."
+    ],
+    "operating_assumptions": [
+      "Primary channels where actions originate: WhatsApp (work threads), verbal in service, meetings, and \u201csomeone's head\u201d.",
+      "Typical cadence: daily pre-service; weekly ops meeting (almost always); monthly finance/management meetings common.",
+      "Primary accountable role for a single-site business: GM. Larger groups may have Ops/Area Manager, Ops Director above GM.",
+      "Best time windows for admin work: mornings, between services, closed days or quiet days (often Monday).",
+      "Notification fatigue risk is high; reminders must be bundled and service-window aware."
+    ],
+    "problem_statement": "Hospitality teams frequently identify problems but fail to convert them into clear plans, owned tasks, and follow-through. Ad hoc issues (WhatsApp, verbal in service, someone's head) get lost; meeting actions aren't captured; one-off fixes don't update the operating system (SOPs/checklists), causing repeat failures. High staff turnover reduces institutional memory and blurs responsibility.",
+    "target_customer_segment": "UK premium casual + fine dining restaurants and small groups (1\u201310 sites)."
+  },
+  "data_contracts": {
+    "canonical_tables": {
+      "agent_runs": {
+        "description": "Run records for workflows/agents (inputs, outputs, duration, cost).",
+        "primary_key": [
+          "tenant_id",
+          "run_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "run_id",
+          "agent_id",
+          "run_type",
+          "started_at",
+          "ended_at",
+          "status",
+          "input_ref",
+          "output_ref",
+          "token_usage",
+          "error_summary"
+        ]
+      },
+      "ah_checkin_log": {
+        "description": "Sent check-ins/digests and any parsed replies (for observability and audit).",
+        "primary_key": [
+          "tenant_id",
+          "checkin_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "checkin_id",
+          "site_id",
+          "role",
+          "checkin_type",
+          "sent_at",
+          "channel",
+          "message_id",
+          "payload_json"
+        ]
+      },
+      "ah_source_messages": {
+        "description": "Normalised inbound messages captured for audit and deterministic parsing (short retention).",
+        "primary_key": [
+          "tenant_id",
+          "provider",
+          "provider_message_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "provider",
+          "provider_message_id",
+          "site_id",
+          "chat_id",
+          "from_id",
+          "received_at",
+          "message_text",
+          "raw_gcs_uri"
+        ]
+      },
+      "ah_task_candidates": {
+        "description": "Action Hub candidate tasks awaiting triage (created from ambient capture or low-confidence sources).",
+        "primary_key": [
+          "tenant_id",
+          "candidate_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "candidate_id",
+          "site_id",
+          "status",
+          "source_type",
+          "source_record_id",
+          "raw_text",
+          "suggested_task_json",
+          "confidence",
+          "created_at",
+          "triage_owner_role",
+          "evidence_bundle_json"
+        ]
+      },
+      "ah_task_meta": {
+        "description": "Action Hub metadata for canonical tasks (bucket, routing, ack/escalation state, closure memory).",
+        "primary_key": [
+          "tenant_id",
+          "task_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "task_id",
+          "bucket",
+          "source_type",
+          "routing_reason",
+          "ack_required",
+          "ack_due_at",
+          "ack_status",
+          "escalation_level",
+          "last_escalated_at",
+          "repeat_signature",
+          "updated_at"
+        ]
+      },
+      "alerts": {
+        "description": "Alert cards for dashboard/WhatsApp; may link to tasks.",
+        "primary_key": [
+          "tenant_id",
+          "alert_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "alert_id",
+          "site_id",
+          "alert_type",
+          "severity",
+          "title",
+          "summary",
+          "created_at",
+          "evidence_bundle_json",
+          "linked_task_id"
+        ]
+      },
+      "audit_log": {
+        "description": "Immutable audit log of approvals, overrides, notifications, and task/candidate lifecycle changes.",
+        "primary_key": [
+          "tenant_id",
+          "audit_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "audit_id",
+          "actor_role",
+          "action_type",
+          "target_type",
+          "target_id",
+          "created_at",
+          "details_json"
+        ]
+      },
+      "site_config": {
+        "description": "Site configuration JSON (validated).",
+        "primary_key": [
+          "tenant_id",
+          "site_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "site_id",
+          "config_json",
+          "validated_at",
+          "schema_ref"
+        ]
+      },
+      "tasks": {
+        "description": "Operator tasks requiring acknowledgement/approval.",
+        "primary_key": [
+          "tenant_id",
+          "task_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "task_id",
+          "site_id",
+          "task_type",
+          "title",
+          "severity",
+          "status",
+          "assigned_role",
+          "created_at",
+          "evidence_bundle_json",
+          "approval_required"
+        ]
+      },
+      "tenant_config": {
+        "description": "Tenant configuration JSON (validated).",
+        "primary_key": [
+          "tenant_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "config_json",
+          "validated_at",
+          "schema_ref"
+        ]
+      }
+    },
+    "connectors": [
+      {
+        "contract": {
+          "idempotency_field": "MessageSid",
+          "notes": "Group chat identifiers and quoted replies are provider-specific; store raw payload in GCS for audit.",
+          "required_fields": [
+            "MessageSid",
+            "From",
+            "To",
+            "Body",
+            "NumMedia",
+            "Timestamp"
+          ],
+          "security": "Validate Twilio signature; reject invalid requests."
+        },
+        "direction": "inbound",
+        "name": "Twilio WhatsApp Inbound Webhook",
+        "purpose": "Receive messages from whitelisted chats to create tasks/candidates and to process check-in replies."
+      },
+      {
+        "contract": {
+          "inputs": [
+            "to_role",
+            "tenant_id",
+            "site_id",
+            "severity",
+            "message_text",
+            "cta_url",
+            "evidence_links"
+          ],
+          "outputs": [
+            "provider_message_id",
+            "sent_at",
+            "status"
+          ],
+          "rate_limits": "Follow docs/notifications_policy.md; bundle per role/site."
+        },
+        "direction": "outbound",
+        "name": "NotificationProvider (WhatsApp)",
+        "purpose": "Send digests, escalations, and rare P0/P1 nudges."
+      },
+      {
+        "contract": {
+          "audit": "All mutating actions write audit_log entries.",
+          "auth": "RBAC per docs/rbac_matrix.md; site scoping enforced.",
+          "endpoints": [
+            "GET /tasks",
+            "POST /tasks",
+            "PATCH /tasks/{id}",
+            "GET /task_candidates",
+            "POST /task_candidates/{id}/accept",
+            "POST /task_candidates/{id}/dismiss",
+            "POST /task_candidates/{id}/merge"
+          ]
+        },
+        "direction": "bidirectional",
+        "name": "Hospo-OS Dashboard API",
+        "purpose": "CRUD for tasks/candidates, approvals, closure prompts, RBAC enforcement."
+      }
+    ],
+    "dataset_convention": {
+      "notes": [
+        "Dataset-per-tenant; Action Hub tables live alongside other canonical tables."
+      ],
+      "pattern": "hospo_{tenant_slug}"
+    }
+  },
+  "guardrails": {
+    "cost_controls": [
+      "Default v0.1 uses zero LLM calls. Any optional LLM feature must be gated by config + materiality and log token usage.",
+      "Candidate creation from ambient messages is capped per site/day; excess messages are ignored and counted in observability.",
+      "Scheduled scans use partition filters and incremental watermarking to avoid full-table scans."
+    ],
+    "non_negotiable_boundaries": [
+      "Hospo-OS is an augmentation layer and does not replace POS/inventory/accounting/reservations.",
+      "Humans stay in the loop: Action Hub creates/organises tasks and reminders; it does not autonomously execute external actions.",
+      "Deterministic-first: routing, thresholds, dedupe and escalations must be deterministic and testable.",
+      "No \u201calways-on surveillance\u201d: only ingest channels where the bot is explicitly included/allowed by the tenant.",
+      "No agent may write to another agent's internal tables; communicate via events and shared canonical tables only."
+    ],
+    "privacy_security": [
+      "Minimise storage of WhatsApp content: store raw payload in GCS (restricted) and only store necessary excerpts in BQ for tasks/candidates.",
+      "Do not store personal phone numbers in cleartext in BQ; store hashed sender identifiers and role mapping separately.",
+      "Retention: raw message payloads default 90 days (configurable); tasks/candidates follow ops retention policy (3 years hot).",
+      "All task/candidate lifecycle changes and notifications are audit logged with evidence links."
+    ]
+  },
+  "llm_policy": {
+    "allowed_uses_if_enabled": [
+      "Generate a short narrative summary for weekly digest (no new facts, no numbers unless provided deterministically).",
+      "Suggest task breakdown into subtasks (suggestions only; must be reviewed/accepted by operator)."
+    ],
+    "default": "disabled",
+    "disallowed_uses": [
+      "Creating tasks autonomously from unverified free text without deterministic gating.",
+      "Assigning blame or evaluating staff performance.",
+      "Inventing deadlines, costs, or facts not present in evidence."
+    ],
+    "gating": [
+      "LLM calls only when `tenant_config.agents.action_hub.llm.enabled=true`.",
+      "Only include already-determined task fields as inputs; model may only rephrase and structure.",
+      "Max tokens and max items are hard-capped in config; token usage logged per run."
+    ],
+    "schemas": [
+      "docs/schemas/action_hub_llm_digest_summary.schema.json (optional)",
+      "docs/schemas/action_hub_llm_task_breakdown.schema.json (optional)"
+    ]
+  },
+  "meta": {
+    "agent_id": "action_hub",
+    "agent_name": "Action Hub (Action Builder + Tracker)",
+    "approved_date": "2026-01-16",
+    "authors": [
+      "GPT-5.2 Pro (spec drafter)"
+    ],
+    "checksum_sha256": "dc8e9af566e3329ed49041eb223b3c861a79f929473bc0dbea6c28340d026ba6",
+    "doc_type": "implementation_prd",
+    "last_updated": "2026-01-16",
+    "notes": [
+      "Purpose: turn issues into actions, ensure actions get done, and convert one-off fixes into continuous improvement (SOP/checklist updates).",
+      "Primary capture channel v0.1: WhatsApp (Twilio) + dashboard; meeting notes + email capture are deferred (Should).",
+      "Acknowledgement policy is due-date aware: ack is only required when a task becomes due-soon; no separate ack spam by default.",
+      "Task system-of-record is the Hospo-OS dashboard (minimal). External task app sync is out-of-scope for v0.1.",
+      "Deterministic-first: parsing/routing/thresholds are deterministic; LLM is optional and disabled by default for v0.1.",
+      "Checksum method: sha256(json_dumps(sort_keys=true, indent=2) of this document with meta.checksum_sha256 omitted)."
+    ],
+    "operator_approver": "User (operator)",
+    "product": "Hospo-OS",
+    "source_pack_version": "hospo-os-core-pack-v2.1",
+    "status": "approved_for_build",
+    "updated_at": "2026-01-16",
+    "version": "0.1"
+  },
+  "notifications_and_escalation": {
+    "calibration_sources": [
+      "docs/notifications_policy.md",
+      "docs/schemas/action_hub_config.schema.latest.json",
+      "tenant_config.notification_policy (quiet hours / rate limits)"
+    ],
+    "default_during_service_rule": "Action Hub sends P0 only during service windows; queue P1/P2 to the next non-service window or next-morning digest.",
+    "default_mappings": {
+      "candidate_triage_prompt": "P2 to triage role if candidate backlog exceeds threshold (configurable).",
+      "due_soon_escalation": "P1 to escalation role when due within configured window and still unacknowledged/overdue.",
+      "weekly_digest": "P2 to each role/site (1 message max) with dashboard link."
+    },
+    "p0_examples": [
+      "Food safety incident task created manually and marked P0: send immediate WhatsApp to GM + Owner (if configured)."
+    ],
+    "severity_definitions": {
+      "P0": "Immediate operational risk (safety, imminent service failure).",
+      "P1": "Same-day important (should be handled today / before next service).",
+      "P2": "Digest (weekly reminders, candidates, improvement actions).",
+      "P3": "Info (dashboard only by default)."
+    }
+  },
+  "observability": {
+    "alerts": [
+      "If daily sla_scan fails 2 consecutive days \u2192 create P3 platform alert.",
+      "If candidate cap is hit frequently \u2192 create P2 ops insight recommending tighter patterns or staff training."
+    ],
+    "dashboards": [
+      "Action Hub Ops dashboard: backlog by site/role, due soon/overdue, candidate queue size, escalation heatmap.",
+      "Noise dashboard: candidates created vs ignored, messages sent vs rate limits."
+    ],
+    "metrics": [
+      "candidates_created_per_site_day",
+      "candidates_accepted_rate",
+      "tasks_created_per_source",
+      "time_to_ack_hours (p50/p90)",
+      "time_to_resolve_days (p50/p90)",
+      "overdue_task_rate",
+      "repeat_issue_rate",
+      "notifications_sent_count (by severity, role)",
+      "escalations_sent_count",
+      "llm_tokens_used (if enabled)",
+      "bq_bytes_processed (per run)"
+    ]
+  },
+  "open_questions": [
+    {
+      "id": "AH-OQ-001",
+      "proposed_default": "No external sync in v0.1; dashboard is source of truth. Revisit after 2 pilots.",
+      "question": "What external task systems (if any) do pilots already use, and do we need one-way export in v0.2?",
+      "status": "open"
+    },
+    {
+      "id": "AH-OQ-002",
+      "proposed_default": "Defer to v0.2; require explicit \u201cACTION:\u201d markers for deterministic extraction.",
+      "question": "Meeting notes ingestion: what is the minimum viable input format (template, transcript, bullet list)?",
+      "status": "deferred"
+    },
+    {
+      "id": "AH-OQ-003",
+      "proposed_default": "v0.1 supports tenant-wide tasks with site_id=null; parent/child linking is a v0.2 enhancement.",
+      "question": "How should cross-site initiatives be represented (parent task + site subtasks vs single tenant-wide task)?",
+      "status": "open"
+    }
+  ],
+  "personas_and_routing": {
+    "default_routing_rules": [
+      "Default triage owner per site is GM (single-site) unless tenant config sets Ops/Area Manager as triage role.",
+      "Bucket-based assignment overrides default triage (e.g., Facilities bucket routes to Facilities Manager).",
+      "If assigned_role is tenant-wide (Owner/Ops/Exec roles) and site_id is not provided, task is treated as cross-site."
+    ],
+    "roles": [
+      "Owner",
+      "Ops/Area Manager",
+      "Ops Director",
+      "GM",
+      "Head Chef",
+      "Exec Chef",
+      "Finance / Bookkeeper",
+      "Facilities Manager"
+    ]
+  },
+  "rbac_and_approvals": {
+    "approval_channel": "web_dashboard",
+    "approval_required_for": [
+      "Tasks that originate from other agents and have approval_required=true must go through dashboard approval queue before considered \u201clive\u201d.",
+      "Action Hub-created operational tasks default approval_required=false (internal work items).",
+      "Any task flagged as external communication (supplier/guest) must require approval (future capability)."
+    ],
+    "rbac_source": "docs/rbac_matrix.md",
+    "read_access_defaults": [
+      "All management roles can view tasks for their permitted sites.",
+      "Owner and tenant-wide roles can view cross-site tasks (site_id=null) by default.",
+      "Evidence links to restricted documents (e.g., invoices) must respect role visibility; Action Hub should not leak restricted evidence in WhatsApp."
+    ]
+  },
+  "scope": {
+    "could": [
+      "Voice-note capture (manager speaks; system drafts candidate tasks) with consent and strong privacy controls.",
+      "Semantic memory (embeddings) to improve repeat detection and theme clustering.",
+      "Interactive WhatsApp buttons (if supported) for 1-tap status updates."
+    ],
+    "explicit_exclusions": [
+      "Recurring task scheduling as a substitute for checklists/SOP tools in v0.1 (Action Hub focuses on improvement/change tasks).",
+      "Assigning tasks to general hourly staff in v0.1 (management-only).",
+      "Any always-on surveillance of private channels; ingestion requires explicit inclusion of the bot/channel."
+    ],
+    "must": [
+      "Native Hospo-OS task dashboard as system of record (minimal UI) with Tasks and Task Candidates lists.",
+      "WhatsApp capture: explicit structured commands (e.g., \"task:\") create tasks immediately with evidence link to the source message.",
+      "WhatsApp ambient capture in candidates-only mode (configurable): detect likely-actionable messages and create Task Candidates for later triage.",
+      "Role-based auto-assignment and default due dates via configurable \u201cbuckets\u201d taxonomy (deterministic keyword rules).",
+      "Weekly digest per role/site: bundles open tasks, overdue items, and top candidates into one WhatsApp message with a dashboard link.",
+      "Due-date-aware acknowledgement + escalation policy (configurable): acknowledgement becomes required only within a due-soon window; no separate ack spam by default.",
+      "Automated escalation when tasks are overdue or due-soon and unacknowledged, following configured escalation chain (GM \u2192 Ops/Owner).",
+      "Task closure \u201cprevent recurrence?\u201d loop in dashboard: prompt for system-fix follow-up (e.g., checklist/SOP update) and create follow-up candidate/task as configured.",
+      "Repeat detection using structured memory (bucket + keyword signature) to suggest deeper root-cause review tasks (candidate by default).",
+      "Ingest and track tasks created by other Hospo-OS agents (Margin Guardian, Virtual Controller, etc.) using the shared canonical Tasks table; Action Hub owns reminders/escalation but does not alter other agents' internal tables."
+    ],
+    "should": [
+      "Meeting notes ingestion: extract explicit action items (high confidence) into tasks; ambiguous items become candidates (deferred).",
+      "Email-to-task via dedicated forwarding address: tagged emails create candidates/tasks (deferred).",
+      "External task app integration (e.g., Asana/Trello/Microsoft To Do) as optional sync (deferred).",
+      "Optional LLM summaries for weekly digest narrative (schema-validated, cost-gated, disabled by default)."
+    ],
+    "tenant_site_configurables": [
+      "All thresholds and routing rules under `tenant_config.agents.action_hub` with optional overrides under `site_config.agents.action_hub`.",
+      "Acknowledgement policy windows (due-soon days, ack window hours, escalation window).",
+      "Weekly digest schedule and service-window behaviour.",
+      "Bucket taxonomy, keyword routing rules, and default assignee role per bucket.",
+      "Ambient capture sensitivity and caps (max candidates per day/site).",
+      "Escalation chains per role and per severity."
+    ]
+  },
+  "state_and_memory_plan": {
+    "idempotency_keys": [
+      "provider message id for inbound WhatsApp capture",
+      "candidate_id derived from (chat_id, message_id) hash",
+      "weekly digest key: (tenant,site,role,week_start)",
+      "closure processing key: (tenant,task_id)"
+    ],
+    "must_store": [
+      "Canonical tasks (tasks table) and their lifecycle updates.",
+      "Action Hub metadata (ah_task_meta) including bucket, ack state, escalation state, repeat signature.",
+      "Task candidates (ah_task_candidates) and triage outcomes.",
+      "Check-in/digest send logs (ah_checkin_log) and parsed replies.",
+      "Audit log entries for every create/update/escalation/triage action."
+    ],
+    "retry_policy": {
+      "backoff_seconds": [
+        5,
+        30,
+        120,
+        600,
+        1800
+      ],
+      "dead_letter": "Write failed payload refs to GCS + audit_log with error summary.",
+      "max_retries": 5,
+      "strategy": "At-least-once with idempotent upserts."
+    }
+  },
+  "test_plan": {
+    "cleanroom_gate": [
+      "Run full suite on fixtures with no external dependencies (no live Twilio/GCP).",
+      "Validate that all required artifacts exist and pass schema checks.",
+      "Simulate 4-week timeline of tasks to validate digest cadence and escalation behaviour."
+    ],
+    "contract_tests": [
+      "Schema validation for tenant_config/site_config/action_hub_config/site_overrides schemas",
+      "BQ table contract tests: required fields exist; logical PK enforced by MERGE patterns",
+      "Notification contract tests: quiet hours, during-service rules, bundling limit (1 digest per role/site per run)"
+    ],
+    "fixtures": [
+      "Twilio inbound webhook JSON fixtures (DM and group chat)",
+      "Tenant + site config fixtures for bucket rules, service windows, escalation chains",
+      "BQ fixture dataset with tasks in various statuses/due dates to test digest and escalation",
+      "Candidate fixtures for triage accept/merge/dismiss"
+    ],
+    "golden_scenarios": [
+      "GS-AH-01 \u2014 WhatsApp explicit task creates a Task with evidence + routing.",
+      "GS-AH-02 \u2014 WhatsApp explicit task routes to Facilities and defaults due date.",
+      "GS-AH-03 \u2014 Ambient WhatsApp message creates a Candidate (candidates-only) and triage converts to a Task.",
+      "GS-AH-04 \u2014 Candidate merge: new candidate is merged into an existing task and does not create duplication.",
+      "GS-AH-05 \u2014 Due-date-aware acknowledgement: far-future due date does not trigger ack/escalation; due-soon does.",
+      "GS-AH-06 \u2014 Weekly digest bundling + service-window gating.",
+      "GS-AH-07 \u2014 Closure triggers continuous improvement follow-up + repeat detection.",
+      "GS-AH-08 \u2014 RBAC: management-only with role-scoped views."
+    ]
+  },
+  "triggers": {
+    "event_triggers": [
+      {
+        "event_type": "whatsapp.message.received",
+        "notes": "Triggered for messages in whitelisted chats/numbers; idempotent on provider message ID.",
+        "source": "Twilio WhatsApp inbound webhook",
+        "workflow": "WF-AH-WHATSAPP-CAPTURE"
+      }
+    ],
+    "manual_triggers": [
+      {
+        "channel": "dashboard",
+        "name": "Run digest now",
+        "rbac": "GM+ for site; Owner/Ops for tenant-wide",
+        "workflow": "WF-AH-WEEKLY-DIGEST"
+      },
+      {
+        "channel": "dashboard",
+        "name": "Convert candidate to task",
+        "rbac": "GM+ for site; Owner/Ops for tenant-wide",
+        "workflow": "WF-AH-CANDIDATE-TRIAGE"
+      }
+    ],
+    "scheduled_triggers": [
+      {
+        "default_cron": "0 9 * * MON",
+        "notes": "Bundles open tasks + candidates per role/site; timing configurable per tenant/site.",
+        "schedule_id": "weekly.pack.action_hub",
+        "timezone": "Europe/London",
+        "workflow": "WF-AH-WEEKLY-DIGEST"
+      },
+      {
+        "default_cron": "0 9 * * *",
+        "notes": "Computes due-soon/overdue/ack-required and sends any necessary escalations (service-window aware).",
+        "schedule_id": "daily.action_hub.sla_scan",
+        "timezone": "Europe/London",
+        "workflow": "WF-AH-SLA-AND-ESCALATION"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "deterministic_steps": [
+        "Validate webhook signature (Twilio) and required fields; reject if invalid.",
+        "Check tenant/site mapping for the chat (whitelisted chat_id/number) from config; if unknown, store raw but do not create candidates/tasks.",
+        "Persist raw webhook payload to GCS raw zone (immutable) with idempotency key based on provider message ID.",
+        "Normalise minimal message row into BQ table `whatsapp_messages` (or `ah_source_messages`) with retention policy.",
+        "Parse message text using deterministic command parser:",
+        " - If message starts with an explicit task prefix (default: \"task:\") \u2192 create Task immediately.",
+        " - Else if ambient capture enabled and message matches configured actionable patterns \u2192 create Task Candidate.",
+        " - Else ignore (no candidate).",
+        "For created Task/Candidate, build evidence_bundle with `source_message_id` evidence link and excerpt.",
+        "Apply bucket classification (keyword rules) \u2192 determine assigned_role, severity, and due date defaults.",
+        "Write Task (canonical `tasks` table) and Action Hub metadata (`ah_task_meta`) OR write Candidate (`ah_task_candidates`).",
+        "Audit log: record capture outcome (task_created/candidate_created/ignored) with ids and reasons.",
+        "If Task is P0/P1 and notifications allowed (service-window aware), send a single WhatsApp notify to the assignee role; otherwise it will appear in the weekly digest."
+      ],
+      "id": "WF-AH-WHATSAPP-CAPTURE",
+      "idempotency": {
+        "dedupe_strategy": "Do not create duplicate tasks/candidates for the same provider message_id; upsert source message and candidate/task by dedupe key.",
+        "idempotency_key": "tenant_id:provider:message_id:WF-AH-WHATSAPP-CAPTURE"
+      },
+      "name": "WhatsApp ingestion \u2192 Task or Candidate",
+      "outputs": [
+        "tasks (when explicit)",
+        "task_candidates (when ambient)",
+        "audit_log entries",
+        "optional immediate notification"
+      ],
+      "trigger": "whatsapp.message.received",
+      "type": "event_driven"
+    },
+    {
+      "deterministic_steps": [
+        "List candidates filtered by site_id and triage_owner_role; default sort: newest first + higher confidence first.",
+        "Operator chooses one action per candidate: Accept (create task), Merge (link to existing task), Dismiss.",
+        "Accept: create a canonical Task using candidate.suggested fields; set approval_required=false unless explicitly configured.",
+        "Merge: attach candidate evidence to an existing task by writing a meta link record; mark candidate status=merged.",
+        "Dismiss: mark candidate status=dismissed with reason code.",
+        "All actions write audit_log entries with who/when/why; candidates are never hard-deleted (status change only)."
+      ],
+      "id": "WF-AH-CANDIDATE-TRIAGE",
+      "idempotency": {
+        "dedupe_strategy": "Candidate transitions are conditional updates (status must be new). Task creation uses deterministic task_id derived from candidate_id unless overridden.",
+        "idempotency_key": "tenant_id:candidate_id:action:WF-AH-CANDIDATE-TRIAGE"
+      },
+      "name": "Candidate triage \u2192 accept/merge/dismiss",
+      "outputs": [
+        "tasks (from accepted candidates)",
+        "candidate status updates",
+        "audit_log entries"
+      ],
+      "trigger": "dashboard action",
+      "type": "manual"
+    },
+    {
+      "deterministic_steps": [
+        "Compute effective config (tenant defaults + site overrides).",
+        "Query canonical tasks for each site/role: open/in_progress/blocked tasks, due dates, severity; join action hub meta for bucket/ack state.",
+        "Apply WIP cap for WhatsApp presentation (default 20 items); include counts for the remainder.",
+        "Include \u201cnew candidates to triage\u201d count for triage_owner_role; include top N candidates by confidence/urgency.",
+        "Generate a short WhatsApp message per role/site with:",
+        " - counts (open / due soon / overdue / blocked)",
+        " - top tasks list (title + due + status emoji)",
+        " - CTA link to dashboard filtered view",
+        "Send via NotificationProvider respecting quiet hours and service windows; bundle into max 1 message per role per run.",
+        "Write notification send logs + audit_log entries."
+      ],
+      "id": "WF-AH-WEEKLY-DIGEST",
+      "idempotency": {
+        "dedupe_strategy": "Upsert digest send log per (tenant,site,role,week_start).",
+        "idempotency_key": "tenant_id:site_id:role:week_start:WF-AH-WEEKLY-DIGEST"
+      },
+      "name": "Weekly digest + check-in per role/site",
+      "outputs": [
+        "WhatsApp digest messages",
+        "dashboard digest cards (optional)",
+        "audit_log entries",
+        "run records"
+      ],
+      "trigger": "weekly.pack.action_hub",
+      "type": "scheduled"
+    },
+    {
+      "deterministic_steps": [
+        "Compute effective config (tenant + site).",
+        "For each open/in_progress/blocked task, compute whether acknowledgement is required now (due-soon window) and whether it is unacknowledged.",
+        "Compute due-soon (within configured hours) and overdue tasks.",
+        "For any task meeting escalation conditions (unacknowledged and due within escalation window, or overdue beyond grace), determine next escalation role from configured chain.",
+        "Create an escalation notification (WhatsApp) to the next role, bundled per site and role; include evidence and clear CTA.",
+        "Update `ah_task_meta` escalation_level/last_escalated_at; write audit_log entries for escalations.",
+        "Respect during-service rules and quiet hours; if in service, queue unless P0."
+      ],
+      "id": "WF-AH-SLA-AND-ESCALATION",
+      "idempotency": {
+        "dedupe_strategy": "Do not escalate the same task to the same level more than once within the escalation_cooldown_hours window.",
+        "idempotency_key": "tenant_id:task_id:escalation_level:WF-AH-SLA-AND-ESCALATION"
+      },
+      "name": "Daily SLA scan: ack-required + due-soon + escalation",
+      "outputs": [
+        "escalation WhatsApp messages (rare)",
+        "updated task meta",
+        "audit_log entries"
+      ],
+      "trigger": "daily.action_hub.sla_scan",
+      "type": "scheduled"
+    },
+    {
+      "deterministic_steps": [
+        "Detect recently closed tasks since last run (by tasks.updated_at) and ensure closure processed once (idempotent).",
+        "Compute repeat signature (bucket + keyword fingerprint) and repeat count within lookback window (default 60 days).",
+        "If repeat_threshold reached (default 3) OR task bucket is configured as \u201calways consider system fix\u201d, create a follow-up Task Candidate titled \u201cPrevent recurrence: <original>\u201d.",
+        "Attach evidence links to prior similar tasks (list of task_ids) for institutional memory.",
+        "If task was closed in dashboard and operator answered the closure prompt, use their selected follow-up type to create specific candidate(s)/task(s).",
+        "Write audit_log entries and update `ah_task_meta` closure fields."
+      ],
+      "id": "WF-AH-CLOSURE-IMPROVEMENT",
+      "idempotency": {
+        "dedupe_strategy": "At most one follow-up candidate per closed task unless operator explicitly created multiple via dashboard prompt.",
+        "idempotency_key": "tenant_id:task_id:WF-AH-CLOSURE-IMPROVEMENT"
+      },
+      "name": "Task closure \u2192 prevent recurrence + repeat detection",
+      "outputs": [
+        "follow-up candidates/tasks (as configured)",
+        "updated meta",
+        "audit_log entries"
+      ],
+      "trigger": "task resolved/dismissed (detected via scheduled scan in v0.1)",
+      "type": "scheduled_or_event"
+    }
+  ]
+}

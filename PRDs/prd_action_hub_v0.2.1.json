@@ -1,0 +1,994 @@
+{
+  "context": {
+    "goals": [
+      "Capture operational issues and meeting actions into structured, evidence-linked Task Candidates and Tasks.",
+      "Auto-route tasks to the right management role with sensible default due dates and severity.",
+      "Run lightweight check-ins and a weekly digest that drives completion without being oppressive (service-window aware).",
+      "Create institutional memory: detect repeats and prompt root-cause / \u201csystem fix\u201d follow-ups (e.g., checklist/SOP updates).",
+      "Provide clear accountability: every task has an owner role, status, next step, and escalation path."
+    ],
+    "non_goals": [
+      "Not a replacement for daily checklists/SOP tooling; recurring operational checks should live in checklist systems (Action Hub creates improvement tasks only).",
+      "Not a general staff task app in v0.1; management-only users (GM/Owner/Ops) are in scope.",
+      "No passive employee email monitoring; email ingestion (if enabled) uses a dedicated forwarding address only (Should).",
+      "No automatic financial/spend approvals encoded in tasks (handled elsewhere); tasks may be marked blocked awaiting approval.",
+      "No autonomous external communications (suppliers/guests) without explicit approval via dashboard."
+    ],
+    "operating_assumptions": [
+      "Primary channels where actions originate: Telegram group chats (work threads), verbal in service, meetings, and \u201csomeone's head\u201d.",
+      "Typical cadence: daily pre-service; weekly ops meeting (almost always); monthly finance/management meetings common.",
+      "Primary accountable role for a single-site business: GM. Larger groups may have Ops/Area Manager, Ops Director above GM.",
+      "Best time windows for admin work: mornings, between services, closed days or quiet days (often Monday).",
+      "Notification fatigue risk is high; reminders must be bundled and service-window aware.",
+      "Telegram supports inline buttons and editable messages; Action Hub uses these to minimise typing and keep task updates fast on mobile.",
+      "A minimal mobile-first Hospo-OS dashboard remains available for oversight, auditability, and approvals, but day-to-day updates are designed to happen in Telegram."
+    ],
+    "problem_statement": "Hospitality teams frequently identify problems but fail to convert them into clear plans, owned tasks, and follow-through. Ad hoc issues (Telegram/WhatsApp, verbal in service, someone's head) get lost; meeting actions aren't captured; one-off fixes don't update the operating system (SOPs/checklists), causing repeat failures. High staff turnover reduces institutional memory and blurs responsibility.",
+    "target_customer_segment": "UK premium casual + fine dining restaurants and small groups (1\u201310 sites)."
+  },
+  "data_contracts": {
+    "canonical_tables": {
+      "agent_runs": {
+        "description": "Run records for workflows/agents (inputs, outputs, duration, cost).",
+        "primary_key": [
+          "tenant_id",
+          "run_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "run_id",
+          "agent_id",
+          "run_type",
+          "started_at",
+          "ended_at",
+          "status",
+          "input_ref",
+          "output_ref",
+          "token_usage",
+          "error_summary"
+        ]
+      },
+      "ah_checkin_log": {
+        "description": "Sent check-ins/digests and any parsed replies (for observability and audit).",
+        "primary_key": [
+          "tenant_id",
+          "checkin_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "checkin_id",
+          "site_id",
+          "role",
+          "checkin_type",
+          "sent_at",
+          "channel",
+          "message_id",
+          "payload_json"
+        ]
+      },
+      "ah_source_messages": {
+        "description": "Normalised inbound messages/events captured for audit and deterministic parsing (short retention). Supports Telegram (primary), email forwarding, and optional WhatsApp.",
+        "primary_key": [
+          "tenant_id",
+          "provider",
+          "provider_message_id"
+        ],
+        "required_fields": [
+          "from_id",
+          "received_at",
+          "reply_to_provider_message_id",
+          "raw_gcs_uri",
+          "media_count",
+          "thread_id",
+          "site_id",
+          "chat_id",
+          "provider_message_id",
+          "provider",
+          "message_kind",
+          "tenant_id",
+          "message_text"
+        ]
+      },
+      "ah_task_candidates": {
+        "description": "Action Hub candidate tasks awaiting triage (created from ambient capture or low-confidence sources).",
+        "primary_key": [
+          "tenant_id",
+          "candidate_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "candidate_id",
+          "site_id",
+          "status",
+          "source_type",
+          "source_record_id",
+          "raw_text",
+          "suggested_task_json",
+          "confidence",
+          "created_at",
+          "triage_owner_role",
+          "evidence_bundle_json"
+        ]
+      },
+      "ah_task_drafts": {
+        "description": "Ephemeral Task Card drafts awaiting human confirmation (Telegram DM). Created from bot-tagged messages or forwarded emails. Drafts expire automatically to limit storage of free text and reduce confusion.",
+        "primary_key": [
+          "tenant_id",
+          "draft_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "draft_id",
+          "site_id",
+          "created_by_provider",
+          "created_by_provider_user_id",
+          "source_type",
+          "source_record_id",
+          "draft_task_json",
+          "status",
+          "created_at",
+          "expires_at"
+        ]
+      },
+      "ah_task_meta": {
+        "description": "Action Hub metadata for canonical tasks (bucket, routing, ack/escalation state, closure memory).",
+        "primary_key": [
+          "tenant_id",
+          "task_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "task_id",
+          "bucket",
+          "source_type",
+          "routing_reason",
+          "ack_required",
+          "ack_due_at",
+          "ack_status",
+          "escalation_level",
+          "last_escalated_at",
+          "repeat_signature",
+          "updated_at"
+        ]
+      },
+      "alerts": {
+        "description": "Alert cards for dashboard + messaging channels; may link to tasks.",
+        "primary_key": [
+          "tenant_id",
+          "alert_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "alert_id",
+          "site_id",
+          "alert_type",
+          "severity",
+          "title",
+          "summary",
+          "created_at",
+          "evidence_bundle_json",
+          "linked_task_id"
+        ]
+      },
+      "audit_log": {
+        "description": "Immutable audit log of approvals, overrides, notifications, and task/candidate lifecycle changes.",
+        "primary_key": [
+          "tenant_id",
+          "audit_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "audit_id",
+          "actor_role",
+          "action_type",
+          "target_type",
+          "target_id",
+          "created_at",
+          "details_json"
+        ]
+      },
+      "messaging_chat_bindings": {
+        "description": "Maps provider chat_ids (e.g., Telegram group chats) to tenant/site and purpose (e.g., site_managers). Created during onboarding or via /bind in chat; used to route inbound messages to the correct site and to choose safe group targets for broadcasts.",
+        "primary_key": [
+          "tenant_id",
+          "provider",
+          "chat_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "provider",
+          "chat_id",
+          "site_id",
+          "chat_purpose",
+          "created_at",
+          "created_by"
+        ]
+      },
+      "messaging_role_bindings": {
+        "description": "Maps (site_id, role) to provider contact points (e.g., Telegram user DM chat_id) so Action Hub can deliver tasks/reminders to the right person. Multiple bindings allowed; one may be marked primary.",
+        "primary_key": [
+          "tenant_id",
+          "site_id",
+          "role",
+          "provider",
+          "provider_user_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "site_id",
+          "role",
+          "provider",
+          "provider_user_id",
+          "provider_chat_id",
+          "display_name",
+          "is_primary",
+          "started_at",
+          "created_at"
+        ]
+      },
+      "site_config": {
+        "description": "Site configuration JSON (validated).",
+        "primary_key": [
+          "tenant_id",
+          "site_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "site_id",
+          "config_json",
+          "validated_at",
+          "schema_ref"
+        ]
+      },
+      "tasks": {
+        "description": "Operator tasks requiring acknowledgement/approval.",
+        "primary_key": [
+          "tenant_id",
+          "task_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "task_id",
+          "site_id",
+          "task_type",
+          "title",
+          "severity",
+          "status",
+          "assigned_role",
+          "created_at",
+          "evidence_bundle_json",
+          "approval_required"
+        ]
+      },
+      "tenant_config": {
+        "description": "Tenant configuration JSON (validated).",
+        "primary_key": [
+          "tenant_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "config_json",
+          "validated_at",
+          "schema_ref"
+        ]
+      }
+    },
+    "connectors": [
+      {
+        "contract": {
+          "idempotency_field": "update_id",
+          "notes": "Store full update payload in GCS for audit; normalise message/callback core fields into ah_source_messages and route based on messaging_chat_bindings + provider_user_id bindings.",
+          "required_fields": [
+            "update_id"
+          ],
+          "security": "Validate Telegram secret token (X-Telegram-Bot-Api-Secret-Token) and restrict to configured bot token; reject invalid requests."
+        },
+        "direction": "inbound",
+        "name": "Telegram Bot Inbound Webhook",
+        "purpose": "Receive Telegram updates (messages, mentions/tags, callback queries) to create draft Task Cards, process DM task updates, and handle paginated task list interactions."
+      },
+      {
+        "contract": {
+          "api_calls": [
+            "sendMessage",
+            "editMessageText",
+            "answerCallbackQuery",
+            "sendDocument/sendPhoto",
+            "pinChatMessage (optional)",
+            "unpinChatMessage (optional)"
+          ],
+          "inputs": [
+            "to_provider_chat_id",
+            "tenant_id",
+            "site_id",
+            "severity",
+            "message_text",
+            "inline_keyboard_json",
+            "cta_url",
+            "evidence_links"
+          ],
+          "outputs": [
+            "provider_message_id",
+            "sent_at",
+            "status"
+          ],
+          "rate_limits": "Follow docs/notifications_policy.md; bundle per role/site; prefer DM; avoid group spam."
+        },
+        "direction": "outbound",
+        "name": "NotificationProvider (Telegram)",
+        "purpose": "Send DM task cards, reminders, weekly digests, and candidate triage prompts via Telegram; support editable messages (pagination) and inline buttons; optional pin/unpin for certain flows."
+      },
+      {
+        "contract": {
+          "notes": "Persist raw email MIME to GCS; extract first line as operator comment; attach PDFs/images to GCS and reference in evidence bundle.",
+          "required_fields": [
+            "from",
+            "to",
+            "subject",
+            "text",
+            "raw_email"
+          ],
+          "security": "Verify inbound provider signature (e.g., SendGrid inbound parse, Mailgun route). Do not accept unauthenticated posts."
+        },
+        "direction": "inbound",
+        "name": "Email Forwarding Inbound Webhook",
+        "purpose": "Dedicated email-to-task capture: forwarded emails (Option B: first line comment) are parsed into a Task Card draft and confirmed in DM before task/candidate creation."
+      },
+      {
+        "contract": {
+          "audit": "All mutating actions write audit_log entries.",
+          "auth": "RBAC per docs/rbac_matrix.md; site scoping enforced.",
+          "endpoints": [
+            "GET /tasks",
+            "POST /tasks",
+            "PATCH /tasks/{id}",
+            "GET /task_candidates",
+            "POST /task_candidates/{id}/accept",
+            "POST /task_candidates/{id}/dismiss",
+            "POST /task_candidates/{id}/merge",
+            "GET /action_hub/metrics"
+          ]
+        },
+        "direction": "bidirectional",
+        "name": "Hospo-OS Dashboard API",
+        "purpose": "System-of-record CRUD for Tasks and Task Candidates; approvals and audit trail; also serves oversight metrics used in sales and ops."
+      },
+      {
+        "contract": {
+          "idempotency_field": "MessageSid",
+          "notes": "If enabled, persist raw payload to GCS and normalise into ah_source_messages with provider='whatsapp'.",
+          "required_fields": [
+            "MessageSid",
+            "From",
+            "To",
+            "Body",
+            "NumMedia",
+            "Timestamp"
+          ],
+          "security": "Validate Twilio signature; reject invalid requests."
+        },
+        "direction": "inbound",
+        "name": "Twilio WhatsApp Inbound Webhook (optional)",
+        "purpose": "Optional additional capture channel when enabled; same Task Card confirmation logic as Telegram tagging. Disabled by default in Telegram-first pilots."
+      }
+    ],
+    "dataset_convention": {
+      "notes": [
+        "Dataset-per-tenant; Action Hub tables live alongside other canonical tables."
+      ],
+      "pattern": "hospo_{tenant_slug}"
+    }
+  },
+  "guardrails": {
+    "cost_controls": [
+      "LLM calls are limited to explicit capture signals (bot tag, /task, email forward) and are hard-capped per tenant/day (configurable).",
+      "Digest LLM summarisation is disabled by default; when enabled it is capped by max tasks in context and max output tokens (configurable).",
+      "Candidate creation from shift reports is capped per report instance; overflow candidate summarises remaining items (prevents spam).",
+      "Scheduled scans use partition filters and incremental watermarking to avoid full-table scans; all BQ queries must be explainable and bounded."
+    ],
+    "non_negotiable_boundaries": [
+      "Hospo-OS is an augmentation layer and does not replace POS/inventory/accounting/reservations.",
+      "Humans stay in the loop: Action Hub creates/organises tasks and reminders; it does not autonomously execute external actions.",
+      "Deterministic-first: routing, thresholds, dedupe and escalations must be deterministic and testable.",
+      "No \u201calways-on surveillance\u201d: only ingest channels where the bot is explicitly included/allowed by the tenant.",
+      "No agent may write to another agent's internal tables; communicate via events and shared canonical tables only."
+    ],
+    "privacy_security": [
+      "Minimise storage of chat content: store raw Telegram updates and raw emails in GCS (restricted) and only store necessary excerpts in BQ for tasks/candidates/drafts.",
+      "Do not store personal phone numbers in cleartext in BQ; Telegram uses numeric user IDs. Store provider_user_id and chat_id only as needed for delivery; restrict access via RBAC.",
+      "Retention: raw message payloads default 90 days (configurable); drafts expire quickly (default 7 days); tasks/candidates follow ops retention policy (3 years hot).",
+      "All task/candidate lifecycle changes and notifications are audit logged with evidence links."
+    ]
+  },
+  "llm_policy": {
+    "allowed_uses_if_enabled": [
+      "Extract a structured Task Card draft (title, summary, suggested bucket/category, suggested assigned_role, suggested due_date if explicitly stated) from tagged Telegram messages and forwarded emails, under strict schema validation.",
+      "Generate a short narrative summary for weekly digest (no new facts; no invented numbers; only summarise deterministic task lists).",
+      "Suggest a task breakdown into checklist items (suggestions only; must be reviewed/accepted by operator; no automatic creation of new tasks)."
+    ],
+    "default": "enabled_for_task_extraction_only",
+    "disallowed_uses": [
+      "Creating tasks autonomously from ambient chat without an explicit capture signal (bot tag or explicit /task) unless feature-flagged and approved.",
+      "Assigning blame or evaluating staff performance.",
+      "Inventing deadlines, costs, or facts not present in evidence or explicit operator input.",
+      "Reading private messages; only process chats where the bot is present and/or explicit email forwards to the capture inbox."
+    ],
+    "gating": [
+      "LLM calls for task extraction occur only on explicit capture signals (bot tag, /task, email forward) and are hard-capped per tenant/day (configurable).",
+      "All LLM outputs must validate against `docs/schemas/action_hub_llm_task_extract.schema.json`; invalid outputs fall back to deterministic templates and require operator edit.",
+      "Human confirmation is required before creating a Task from an LLM-generated draft (default); auto-promotion is a disabled-by-default feature flag.",
+      "Token usage, latency, and model name are logged per run in agent_runs and audit_log for cost control."
+    ],
+    "schemas": [
+      "docs/schemas/action_hub_llm_task_extract.schema.json (required for task extraction)",
+      "docs/schemas/action_hub_llm_digest.schema.json (optional digest narrative)"
+    ]
+  },
+  "meta": {
+    "agent_id": "action_hub",
+    "agent_name": "Action Hub (Action Builder + Tracker)",
+    "approved_date": "2026-01-26",
+    "authors": [
+      "GPT-5.2 Pro (spec drafter)"
+    ],
+    "checksum_sha256": "227fb173174d8034413b4685b7b295368294d06cba7584430c559d671dbc91f3",
+    "doc_type": "implementation_prd",
+    "last_updated": "2026-01-26",
+    "notes": [
+      "Purpose: turn issues into actions, ensure actions get done, and convert one-off fixes into continuous improvement (SOP/checklist updates).",
+      "Primary interaction UI v0.2: Telegram (inline buttons + DM flows) with a minimal mobile-first dashboard as system-of-record and oversight surface.",
+      "Primary capture sources v0.2: Telegram bot tag + /task commands, email forwarding to dedicated inbox, and other-agent/task-candidate feeds (including shift-report follow-ups). WhatsApp capture is deferred unless enabled explicitly.",
+      "LLM is required for task extraction from free text (tagged Telegram messages and forwarded emails) but is strictly schema-validated, cost-gated, and always confirmed by a human before task creation (default).",
+      "Acknowledgement policy is due-date aware: ack is only required when a task becomes due-soon; no separate ack spam by default.",
+      "Task system-of-record is the Hospo-OS dashboard (minimal). External task app sync is out-of-scope for v0.1.",
+      "Deterministic-first: parsing/routing/thresholds are deterministic; LLM is optional and disabled by default for v0.1.",
+      "Checksum method: sha256(json_dumps(sort_keys=true, indent=2) of this document with meta.checksum_sha256 omitted)."
+    ],
+    "operator_approver": "User (operator)",
+    "product": "Hospo-OS",
+    "source_pack_version": "hospo-os-core-pack-v2.1",
+    "status": "approved_for_build",
+    "updated_at": "2026-01-26",
+    "version": "0.2"
+  },
+  "notifications_and_escalation": {
+    "calibration_sources": [
+      "docs/notifications_policy.md",
+      "docs/schemas/action_hub_config.schema.latest.json",
+      "tenant_config.notification_policy (quiet hours / rate limits)"
+    ],
+    "default_during_service_rule": "Action Hub sends P0 only during service windows; queue P1/P2 to the next non-service window or next-morning digest.",
+    "default_mappings": {
+      "candidate_triage_prompt": "P2 to triage role if candidate backlog exceeds threshold (configurable).",
+      "due_soon_escalation": "P1 to escalation role when due within configured window and still unacknowledged/overdue.",
+      "weekly_digest": "P2 to each role/site via Telegram DM (1 message max) with dashboard link (sent via Telegram DM)."
+    },
+    "p0_examples": [
+      "Food safety incident task created manually and marked P0: send immediate Telegram DM to GM + Owner (if configured)."
+    ],
+    "severity_definitions": {
+      "P0": "Immediate operational risk (safety, imminent service failure).",
+      "P1": "Same-day important (should be handled today / before next service).",
+      "P2": "Digest (weekly reminders, candidates, improvement actions).",
+      "P3": "Info (dashboard only by default)."
+    }
+  },
+  "observability": {
+    "alerts": [
+      "If daily sla_scan fails 2 consecutive days \u2192 create P3 platform alert.",
+      "If candidate cap is hit frequently \u2192 create P2 ops insight recommending tighter patterns or staff training."
+    ],
+    "dashboards": [
+      "Action Hub Ops dashboard: backlog by site/role, due soon/overdue, candidate queue size, escalation heatmap.",
+      "Noise dashboard: candidates created vs ignored, messages sent vs rate limits."
+    ],
+    "metrics": [
+      "candidates_created_per_site_day",
+      "candidates_accepted_rate",
+      "tasks_created_per_source",
+      "time_to_ack_hours (p50/p90)",
+      "time_to_resolve_days (p50/p90)",
+      "overdue_task_rate",
+      "repeat_issue_rate",
+      "notifications_sent_count (by severity, role)",
+      "escalations_sent_count",
+      "llm_tokens_used (if enabled)",
+      "bq_bytes_processed (per run)"
+    ]
+  },
+  "open_questions": [
+    {
+      "id": "AH-OQ-001",
+      "proposed_default": "No external sync in v0.2; Telegram + dashboard is source of truth. Revisit after 2 pilots.",
+      "question": "Do pilots want Action Hub to sync to external task systems (Asana/Trello/ClickUp), or is Telegram + Hospo-OS dashboard sufficient for v0.x?",
+      "status": "open"
+    },
+    {
+      "id": "AH-OQ-002",
+      "proposed_default": "Defer to v0.2; require explicit \u201cACTION:\u201d markers for deterministic extraction.",
+      "question": "Meeting notes ingestion: what is the minimum viable input format (template, transcript, bullet list)?",
+      "status": "deferred"
+    },
+    {
+      "id": "AH-OQ-003",
+      "proposed_default": "v0.2 supports tenant-wide tasks with site_id=null plus optional checklist items; parent/child task graphs remain deferred.",
+      "question": "How should cross-site initiatives be represented (parent task + site subtasks vs single tenant-wide task)?",
+      "status": "open"
+    },
+    {
+      "id": "AH-OQ-004",
+      "proposed_default": "Onboarding (Owner/Provider) performs role binding; bot requires the user to start the bot in DM and confirms display name; no automated role inference.",
+      "question": "Telegram identity + role mapping: who is allowed to bind a Telegram user to a role (GM/Head Chef/etc), and what verification is required?",
+      "status": "open"
+    },
+    {
+      "id": "AH-OQ-005",
+      "proposed_default": "Default confirmation route is a configured role (Owner or GM); optional mapping from sender email \u2192 confirmer_user_id added during onboarding.",
+      "question": "Email-to-task: how do we map a forwarded email's sender address to the correct Telegram confirmer, especially when multiple people can forward?",
+      "status": "open"
+    },
+    {
+      "id": "AH-OQ-006",
+      "proposed_default": "Post a minimal ack in-group (no task details) when enabled; always send the full Task Card only in DM.",
+      "question": "Group-thread noise control: when a bot tag is captured in a busy group, should the bot post a minimal ack in-group, or stay silent and only DM the tagger?",
+      "status": "open"
+    },
+    {
+      "id": "AH-OQ-007",
+      "proposed_default": "Default to 'all my sites' with inline filters (site buttons). Page size capped to reduce noise.",
+      "question": "Multi-site users: when a user holds roles across multiple sites, how should /mytasks default filter and allow site switching in Telegram?",
+      "status": "open"
+    }
+  ],
+  "personas_and_routing": {
+    "default_routing_rules": [
+      "Default triage owner per site is GM (single-site) unless tenant config sets Ops/Area Manager as triage role.",
+      "Bucket-based assignment overrides default triage (e.g., Facilities bucket routes to Facilities Manager).",
+      "If assigned_role is tenant-wide (Owner/Ops/Exec roles) and site_id is not provided, task is treated as cross-site."
+    ],
+    "roles": [
+      "Owner",
+      "Ops/Area Manager",
+      "Ops Director",
+      "GM",
+      "Head Chef",
+      "Exec Chef",
+      "Finance / Bookkeeper",
+      "Facilities Manager"
+    ]
+  },
+  "rbac_and_approvals": {
+    "approval_channel": "web_dashboard",
+    "approval_required_for": [
+      "Tasks that originate from other agents and have approval_required=true must go through dashboard approval queue before considered \u201clive\u201d.",
+      "Action Hub-created operational tasks default approval_required=false (internal work items).",
+      "Any task flagged as external communication (supplier/guest) must require approval (future capability)."
+    ],
+    "rbac_source": "docs/rbac_matrix.md",
+    "read_access_defaults": [
+      "All management roles can view tasks for their permitted sites.",
+      "Owner and tenant-wide roles can view cross-site tasks (site_id=null) by default.",
+      "Evidence links to restricted documents (e.g., invoices) must respect role visibility; Action Hub should not leak restricted evidence in Telegram."
+    ]
+  },
+  "scope": {
+    "could": [
+      "Optional auto-promotion: when source is high-confidence (explicit bot tag) AND LLM confidence is high, auto-create tasks without DM confirmation (feature-flagged; default off).",
+      "WhatsApp adapter as an additional capture channel using the same Task Card/confirmation logic (disabled by default in Telegram-first pilots).",
+      "Voice-to-text task updates in Telegram DM (after shift-report voice pipeline is proven on cost/latency).",
+      "Third-party task app sync (Asana/Trello/ClickUp) via an abstraction layer if client demand justifies it (deferred)."
+    ],
+    "explicit_exclusions": [
+      "No autonomous external communications (suppliers/guests) without explicit approval (dashboard approval gate).",
+      "Not a replacement for POS/reservations/inventory/accounting systems; Action Hub only captures/coordinates tasks.",
+      "No passive monitoring of staff personal email/DMs; email ingestion is opt-in via a dedicated forwarding address only.",
+      "Not a general staff task app in v0.2: default scope is management roles only; expanding to Staff requires explicit onboarding and RBAC review.",
+      "No requirement to guarantee that staff complete shift reports; the cadence module reduces friction and nudges, but operational accountability remains human-led."
+    ],
+    "must": [
+      "Telegram-first Action Hub UI: capture, confirm, assign, update, and complete tasks via Telegram (DM + group tagging), with inline buttons and editable messages to minimise typing.",
+      "Minimal mobile-first Hospo-OS task dashboard remains the system of record and oversight surface (Tasks + Task Candidates lists, evidence viewing, approvals where required).",
+      "Telegram capture: bot tag in group chats + explicit /task commands create a draft Task Card, sent to the tagger in DM for confirmation before creation (default).",
+      "Deterministic-first routing: role-based auto-assignment and default due dates via configurable bucket rules (keyword rules), with per-tenant and per-site overrides.",
+      "LLM task extraction step for unstructured text (tagged Telegram messages and forwarded emails): schema-validated output + hard cost gates + deterministic fallback; human confirmation required before task creation by default.",
+      "User task list in Telegram DM (\"/mytasks\"): paginated editable message showing open/due-soon/overdue tasks with inline buttons for updates (Complete / Blocked / Add update / Request reassign).",
+      "Attachments supported in task creation and updates (Telegram media/documents + email attachments): stored in GCS raw zone; referenced in evidence_bundle for audit; surfaced to assignee in Telegram DM.",
+      "Due-date-aware acknowledgement and escalation policy (configurable): acknowledgement becomes required only within a due-soon window; acknowledgement is implicit via any meaningful update; no acknowledgement spam by default.",
+      "Service-window aware reminders and escalations via Telegram DM (P0 only during service windows; P1/P2 queued by default) following notifications_policy.md.",
+      "Candidate triage workflow (DM-first): triage owner(s) can list and accept/dismiss/merge candidates via Telegram DM; all actions audit-logged.",
+      "Cadence integration: shift-report Follow Ups / Actions items create Task Candidates (not Tasks) by default, with per-report caps and overflow handling to prevent spam (configurable).",
+      "Task closure prompts a lightweight \"prevent recurrence\" follow-up (default: create a candidate) and repeat-signature detection to surface recurring issues."
+    ],
+    "should": [
+      "Email-to-task via dedicated forwarding address: first line comment + forwarded email body/attachments \u2192 Task Card draft \u2192 DM confirmation \u2192 task/candidate creation (same LLM extraction contract as Telegram tagging).",
+      "Optional group-thread acknowledgement message when a bot tag is captured (e.g., \"\u2705 picked up; check DM to confirm\") without exposing task details (reduces duplication).",
+      "Trend spotting: weekly/monthly lightweight scan of shift reports and closed tasks to surface repeating themes and propose system fixes (SOP/checklist updates) using bulk LLM summarisation with strict cost caps.",
+      "Operator \"prove it works\" dashboard tiles: task completion rate, median time-to-complete, overdue count, candidate triage backlog, by site/role (to demonstrate value and identify bottlenecks)."
+    ],
+    "tenant_site_configurables": [
+      "All thresholds and routing rules under `tenant_config.agents.action_hub` with optional overrides under `site_config.agents.action_hub`.",
+      "Acknowledgement policy windows (due-soon days, ack window hours, escalation window).",
+      "Weekly digest schedule and service-window behaviour.",
+      "Bucket taxonomy, keyword routing rules, and default assignee role per bucket.",
+      "Ambient capture sensitivity and caps (max candidates per day/site).",
+      "Escalation chains per role and per severity.",
+      "tenant_config.agents.action_hub.capture.telegram.* (enablement, tag/command modes, DM confirmation requirement, task list page size, group-ack template)",
+      "tenant_config.agents.action_hub.capture.shift_reports.* (enablement, per-report candidate caps, safety bypass rules, overflow handling)",
+      "tenant_config.agents.action_hub.routing.bucket_rules (keywords \u2192 bucket_id \u2192 assigned_role + default severity + default due days); per-site overrides in site_config.agents.action_hub.routing.*",
+      "tenant_config.agents.action_hub.attachments.* (max attachments per task, allowed MIME types, retention policy for raw media)",
+      "tenant_config.agents.action_hub.llm.task_extraction.* and llm.digest_summarisation.* (enablement, max tokens, confidence thresholds, per-day call caps)"
+    ]
+  },
+  "state_and_memory_plan": {
+    "idempotency_keys": [
+      "telegram update_id for inbound message ingest",
+      "telegram callback_query.id for inline button interactions",
+      "draft_id for Task Card confirmation (ah_task_drafts)",
+      "candidate_id derived from stable signature (source_type + source_record_id + normalised_text_hash)",
+      "weekly digest key: (tenant,site,role,week_start)",
+      "SLA scan key: (tenant,task_id,day_bucket)",
+      "closure processing key: (tenant,task_id)"
+    ],
+    "must_store": [
+      "Canonical tasks (tasks table) and lifecycle updates.",
+      "Action Hub metadata (ah_task_meta) including bucket, ack state, escalation state, repeat signature.",
+      "Task candidates (ah_task_candidates) and triage outcomes.",
+      "Task Card drafts awaiting confirmation (ah_task_drafts) with expiry.",
+      "Inbound source messages (ah_source_messages) with raw payload pointers in GCS.",
+      "Messaging bindings: chat\u2192site (messaging_chat_bindings) and role\u2192telegram user/chat bindings (messaging_role_bindings).",
+      "Check-in/digest send logs (ah_checkin_log) including Telegram provider_message_ids for editable messages.",
+      "Audit log entries for every create/update/escalation/triage action."
+    ],
+    "retry_policy": {
+      "backoff_seconds": [
+        5,
+        30,
+        120,
+        600,
+        1800
+      ],
+      "dead_letter": "Write failed payload refs to GCS + audit_log with error summary.",
+      "max_retries": 5,
+      "strategy": "At-least-once with idempotent upserts."
+    }
+  },
+  "test_plan": {
+    "cleanroom_gate": [
+      "Run full suite on fixtures with no external dependencies (no live Twilio/GCP).",
+      "Validate that all required artifacts exist and pass schema checks.",
+      "Simulate 4-week timeline of tasks to validate digest cadence and escalation behaviour."
+    ],
+    "contract_tests": [
+      "Schema validation for tenant_config/site_config/action_hub_config/site_overrides schemas",
+      "BQ table contract tests: required fields exist; logical PK enforced by MERGE patterns",
+      "Notification contract tests: quiet hours, during-service rules, bundling limit (1 digest per role/site per run)"
+    ],
+    "fixtures": [
+      "Twilio inbound webhook JSON fixtures (DM and group chat)",
+      "Tenant + site config fixtures for bucket rules, service windows, escalation chains",
+      "BQ fixture dataset with tasks in various statuses/due dates to test digest and escalation",
+      "Candidate fixtures for triage accept/merge/dismiss"
+    ],
+    "golden_scenarios": [
+      "GS-AH-09 \u2014 Telegram group tag creates a Task Card draft in DM; confirm creates Task with evidence + attachment links.",
+      "GS-AH-10 \u2014 Telegram /mytasks paginated list; inline update buttons (complete/blocked/update/reassign request) mutate tasks idempotently.",
+      "GS-AH-11 \u2014 Email-to-task (Option B first-line comment) creates Task Card draft; confirm creates Task with email evidence + attachments.",
+      "GS-AH-12 \u2014 Shift report Follow Ups section creates capped Task Candidates + overflow candidate; safety bypass works.",
+      "GS-AH-05 \u2014 Due-date-aware acknowledgement: far-future due date does not trigger ack/escalation; due-soon does.",
+      "GS-AH-06 \u2014 Weekly digest bundling + service-window gating (Telegram DM).",
+      "GS-AH-07 \u2014 Closure triggers continuous improvement follow-up + repeat detection.",
+      "GS-AH-08 \u2014 RBAC: management-only with role-scoped views."
+    ]
+  },
+  "triggers": {
+    "event_triggers": [
+      {
+        "event_type": "telegram.message.received",
+        "notes": "Triggered for messages in bound chats or DMs (after user starts bot); idempotent on Telegram update_id/message_id.",
+        "source": "Telegram Bot inbound webhook",
+        "workflow": "WF-AH-TELEGRAM-INGEST"
+      },
+      {
+        "event_type": "telegram.callback.received",
+        "notes": "Triggered for inline-button interactions (pagination, confirm/create, updates). Must be idempotent on callback_query.id and safe to replay.",
+        "source": "Telegram Bot inbound webhook (callback_query)",
+        "workflow": "WF-AH-TELEGRAM-INTERACT"
+      },
+      {
+        "event_type": "email.action_forward.received",
+        "notes": "Triggered when an email is forwarded to the dedicated Action Hub capture inbox; produces a Task Card draft for DM confirmation.",
+        "source": "Inbound email provider webhook",
+        "workflow": "WF-AH-EMAIL-CAPTURE"
+      },
+      {
+        "event_type": "shift_report.submitted",
+        "notes": "Consumes structured shift report payload; creates Task Candidates from Follow Ups / Actions section only (default).",
+        "source": "Cadence Engine (Shift Report)",
+        "workflow": "WF-AH-SHIFT-REPORT-FOLLOWUPS"
+      }
+    ],
+    "manual_triggers": [
+      {
+        "channel": "telegram_dm",
+        "name": "/mytasks",
+        "rbac": "Any bound management role for the site(s)",
+        "workflow": "WF-AH-TELEGRAM-INGEST"
+      },
+      {
+        "channel": "telegram_dm",
+        "name": "/triage",
+        "rbac": "GM+ for site; Owner/Ops for tenant-wide",
+        "workflow": "WF-AH-CANDIDATE-TRIAGE"
+      },
+      {
+        "channel": "dashboard",
+        "name": "Run digest now",
+        "rbac": "GM+ for site; Owner/Ops for tenant-wide",
+        "workflow": "WF-AH-WEEKLY-DIGEST"
+      },
+      {
+        "channel": "dashboard",
+        "name": "Convert candidate to task",
+        "rbac": "GM+ for site; Owner/Ops for tenant-wide",
+        "workflow": "WF-AH-CANDIDATE-TRIAGE"
+      }
+    ],
+    "scheduled_triggers": [
+      {
+        "default_cron": "0 9 * * MON",
+        "notes": "Bundles open tasks + candidates per role/site; delivered via Telegram DM by default; timing configurable per tenant/site.",
+        "schedule_id": "weekly.pack.action_hub",
+        "timezone": "Europe/London",
+        "workflow": "WF-AH-WEEKLY-DIGEST"
+      },
+      {
+        "default_cron": "15 9 * * *",
+        "notes": "Computes due-soon/overdue/ack-required and sends any necessary escalations (service-window aware).",
+        "schedule_id": "daily.action_hub.sla_scan",
+        "timezone": "Europe/London",
+        "workflow": "WF-AH-SLA-AND-ESCALATION"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "deterministic_steps": [
+        "Validate Telegram secret token and parse update payload; reject invalid requests.",
+        "Persist raw update payload to GCS raw zone (immutable) using key: tenant_id:telegram:update_id.",
+        "Normalise message into `ah_source_messages` with fields: tenant_id, provider='telegram', provider_message_id, message_kind='message', chat_id, from_id, thread_id (if present), reply_to_provider_message_id (if present), received_at, message_text, media_count, raw_gcs_uri.",
+        "Resolve tenant_id and site_id:\n - If chat is a bound group chat, lookup `messaging_chat_bindings` by (tenant_id, provider='telegram', chat_id).\n - If DM chat, derive tenant_id from bot token routing and resolve (site_id, role) for the sender using `messaging_role_bindings`.\n - If site cannot be resolved, store message but do not create drafts; DM the user asking them to bind/select a site.",
+        "Parse explicit commands and intents:\n - `/bind` (admin only): create/update `messaging_chat_bindings` for this chat.\n - `/mytasks`: generate a paginated task list message in DM.\n - `/triage`: generate a paginated candidate list message in DM (triage owners only).\n - Explicit capture intent when: (a) message contains @bot_username mention, or (b) `/task` command is used, or (c) message is a reply to a bot prompt requesting task text.",
+        "If explicit capture intent:\n - Download any attached Telegram media (photos/docs/voice notes if enabled) to GCS and add gcs_uri evidence links.\n - Apply deterministic bucket classification (keyword rules) to suggest bucket_id, assigned_role, default severity, and default due days.\n - Call LLM task extraction (schema `docs/schemas/action_hub_llm_task_extract.schema.json`) with: raw text, suggested routing, and minimal context. Validate schema.\n - Create `ah_task_drafts` row (status='pending_confirm') with draft_task_json, source_record_id=provider_message_id, expires_at per config.\n - DM the tagger a Task Card preview with inline buttons: Confirm Create / Edit (text prompts) / Cancel.\n - Optionally post a short ack in the group chat (no details) if enabled (prevents duplicate capture).",
+        "Write audit_log entries for: message_ingested, command_handled, draft_created (when applicable)."
+      ],
+      "id": "WF-AH-TELEGRAM-INGEST",
+      "idempotency": {
+        "dedupe_strategy": "Persist raw update and normalised message idempotently by update_id/message_id; do not create duplicate drafts for the same source message.",
+        "idempotency_key": "tenant_id:provider:update_id:WF-AH-TELEGRAM-INGEST"
+      },
+      "name": "Telegram ingestion \u2192 draft Task Card or command execution",
+      "outputs": [
+        "ah_source_messages (provider='telegram')",
+        "ah_task_drafts (when explicit capture)",
+        "optional group-ack message",
+        "audit_log entries"
+      ],
+      "trigger": "telegram.message.received",
+      "type": "event_driven"
+    },
+    {
+      "deterministic_steps": [
+        "Validate Telegram secret token; parse callback_query.id, from.id, message.chat.id, and callback_data.",
+        "Look up sender permissions via `messaging_role_bindings` + RBAC matrix; reject disallowed actions with a polite DM.",
+        "Handle callback_data actions (all actions must be logged in audit_log):\n - `draft_confirm:<draft_id>`: read draft from `ah_task_drafts`; create Task in canonical `tasks` table; create/merge `ah_task_meta`; mark draft confirmed; DM assignee the created Task Card; edit the original confirmation message to show success.\n - `draft_cancel:<draft_id>`: mark draft cancelled; edit confirmation message.\n - `task_update:<task_id>:<action>`: apply status change (resolved/blocked/in_progress) or append comment; update ack state.\n - `task_reassign_request:<task_id>`: prompt user for reason + optional suggested role; create a reassignment request (stored in audit_log and/or task meta) and notify triage owner role.\n - `list_page:<kind>:<cursor>`: update the paginated list message via editMessageText/editMessageReplyMarkup.\n - `candidate_accept/dismiss/merge:<candidate_id>`: perform candidate triage actions (role-gated).",
+        "All mutations must be idempotent: store stable dedupe keys (task_id, draft_id, candidate_id) and use BQ MERGE or transactional DB semantics.",
+        "After task creation/update, send notifications via Telegram DM according to notification policy + service windows + quiet hours."
+      ],
+      "id": "WF-AH-TELEGRAM-INTERACT",
+      "idempotency": {
+        "dedupe_strategy": "Process each callback_query.id at most once; repeated callbacks should return the same user-visible outcome.",
+        "idempotency_key": "tenant_id:provider:callback_query_id:WF-AH-TELEGRAM-INTERACT"
+      },
+      "name": "Telegram inline-button interactions \u2192 create/update tasks",
+      "outputs": [
+        "tasks table mutations (create/update)",
+        "ah_task_meta updates (ack/escalation state, repeat_signature, routing_reason)",
+        "ah_task_candidates mutations (triage actions)",
+        "audit_log entries",
+        "Telegram message edits/DM notifications"
+      ],
+      "trigger": "telegram.callback.received",
+      "type": "event_driven"
+    },
+    {
+      "deterministic_steps": [
+        "Validate inbound email webhook signature.",
+        "Persist raw email MIME to GCS raw zone (immutable) using key: tenant_id:email:message_id.",
+        "Extract: from, subject, text/plain, html (optional), attachments (PDF/images). Store attachments to GCS and add to evidence links.",
+        "Normalise a row into `ah_source_messages` with provider='email', provider_message_id=email_message_id, message_kind='email', from_id=from_email, chat_id='email_inbox', received_at, message_text (subject + body excerpt + first-line comment).",
+        "Derive operator comment using Option B: first non-empty line of forwarded email body. The remainder is the forwarded content.",
+        "Resolve site_id:\n - If the operator comment includes a recognised site token (configurable), use it.\n - Else leave site_id null and require confirmation to choose site during DM confirm step.",
+        "Call LLM task extraction (same schema as Telegram) to generate a Task Card draft; validate schema.",
+        "Create `ah_task_drafts` row (pending_confirm) with source_type='email_forward'.",
+        "Send DM confirmation to configured confirmation target (default: Owner or GM) with Task Card preview and inline buttons."
+      ],
+      "id": "WF-AH-EMAIL-CAPTURE",
+      "idempotency": {
+        "dedupe_strategy": "Do not create duplicate drafts for the same email message_id; upsert raw storage pointers.",
+        "idempotency_key": "tenant_id:email:message_id:WF-AH-EMAIL-CAPTURE"
+      },
+      "name": "Email forwarding \u2192 draft Task Card \u2192 DM confirmation",
+      "outputs": [
+        "GCS raw email + attachments",
+        "ah_source_messages (provider='email')",
+        "ah_task_drafts (pending_confirm)",
+        "audit_log entries"
+      ],
+      "trigger": "email.action_forward.received",
+      "type": "event_driven"
+    },
+    {
+      "deterministic_steps": [
+        "Read structured shift report payload (shift_report_id, site_id, service_date, meal_period, followups/actions section).",
+        "If followups section is empty, exit (no candidates).",
+        "Apply candidate caps per shift report instance (configurable):\n - Create up to N candidates, prioritising items tagged as safety/urgent if present.\n - If more than N remain, create 1 overflow candidate summarising omitted items and linking back to the shift report.\n - Always bypass caps for items tagged safety-critical (configurable bypass rules).",
+        "For each created candidate:\n - Populate `ah_task_candidates` with source_type='shift_report', source_record_id=shift_report_id, raw_text=item text, suggested_task_json (deterministic bucket + optional LLM if enabled), confidence (source-confidence + LLM-confidence when used), triage_owner_role from routing config, evidence_bundle linking to the shift report record and any referenced attachments.",
+        "Do not auto-create Tasks from shift report followups in v0.2 by default; triage owners accept/dismiss/merge later.",
+        "Write audit_log entry summarising: created_count, overflow_created, bypass_applied."
+      ],
+      "id": "WF-AH-SHIFT-REPORT-FOLLOWUPS",
+      "idempotency": {
+        "dedupe_strategy": "Do not create duplicate candidates for the same shift_report_id + followup_item_signature.",
+        "idempotency_key": "tenant_id:site_id:shift_report_id:WF-AH-SHIFT-REPORT-FOLLOWUPS"
+      },
+      "name": "Shift report follow-ups \u2192 Task Candidates (capped) \u2192 triage",
+      "outputs": [
+        "ah_task_candidates (new)",
+        "optional overflow candidate",
+        "audit_log entries"
+      ],
+      "trigger": "shift_report.submitted",
+      "type": "event_driven"
+    },
+    {
+      "deterministic_steps": [
+        "List candidates filtered by site_id and triage_owner_role; default sort: newest first + higher confidence first.",
+        "Operator chooses one action per candidate: Accept (create task), Merge (link to existing task), Dismiss.",
+        "Accept: create a canonical Task using candidate.suggested fields; set approval_required=false unless explicitly configured.",
+        "Merge: attach candidate evidence to an existing task by writing a meta link record; mark candidate status=merged.",
+        "Dismiss: mark candidate status=dismissed with reason code.",
+        "All actions write audit_log entries with who/when/why; candidates are never hard-deleted (status change only)."
+      ],
+      "id": "WF-AH-CANDIDATE-TRIAGE",
+      "idempotency": {
+        "dedupe_strategy": "Candidate transitions are conditional updates (status must be new). Task creation uses deterministic task_id derived from candidate_id unless overridden.",
+        "idempotency_key": "tenant_id:candidate_id:action:WF-AH-CANDIDATE-TRIAGE"
+      },
+      "name": "Candidate triage \u2192 accept/merge/dismiss",
+      "outputs": [
+        "tasks (from accepted candidates)",
+        "candidate status updates",
+        "audit_log entries"
+      ],
+      "trigger": "telegram.dm command (/triage) OR dashboard action",
+      "type": "manual"
+    },
+    {
+      "deterministic_steps": [
+        "Compute effective config (tenant defaults + site overrides).",
+        "Query canonical tasks for each site/role: open/in_progress/blocked tasks, due dates, severity; join action hub meta for bucket/ack state.",
+        "Apply WIP cap for Telegram presentation (default 20 items); include counts for the remainder.",
+        "Include \u201cnew candidates to triage\u201d count for triage_owner_role; include top N candidates by confidence/urgency.",
+        "Generate a short Telegram message per role/site with:",
+        " - counts (open / due soon / overdue / blocked)",
+        " - top tasks list (title + due + status emoji)",
+        " - CTA link to dashboard filtered view",
+        "Send via NotificationProvider respecting quiet hours and service windows; bundle into max 1 message per role per run.",
+        "Write notification send logs + audit_log entries."
+      ],
+      "id": "WF-AH-WEEKLY-DIGEST",
+      "idempotency": {
+        "dedupe_strategy": "Upsert digest send log per (tenant,site,role,week_start).",
+        "idempotency_key": "tenant_id:site_id:role:week_start:WF-AH-WEEKLY-DIGEST"
+      },
+      "name": "Weekly digest + check-in per role/site",
+      "outputs": [
+        "Telegram digest messages",
+        "dashboard digest cards (optional)",
+        "audit_log entries",
+        "run records"
+      ],
+      "trigger": "weekly.pack.action_hub",
+      "type": "scheduled"
+    },
+    {
+      "deterministic_steps": [
+        "Compute effective config (tenant + site).",
+        "For each open/in_progress/blocked task, compute whether acknowledgement is required now (due-soon window) and whether it is unacknowledged.",
+        "Compute due-soon (within configured hours) and overdue tasks.",
+        "For any task meeting escalation conditions (unacknowledged and due within escalation window, or overdue beyond grace), determine next escalation role from configured chain.",
+        "Create an escalation notification (Telegram) to the next role, bundled per site and role; include evidence and clear CTA.",
+        "Update `ah_task_meta` escalation_level/last_escalated_at; write audit_log entries for escalations.",
+        "Respect during-service rules and quiet hours; if in service, queue unless P0."
+      ],
+      "id": "WF-AH-SLA-AND-ESCALATION",
+      "idempotency": {
+        "dedupe_strategy": "Do not escalate the same task to the same level more than once within the escalation_cooldown_hours window.",
+        "idempotency_key": "tenant_id:task_id:escalation_level:WF-AH-SLA-AND-ESCALATION"
+      },
+      "name": "Daily SLA scan: ack-required + due-soon + escalation",
+      "outputs": [
+        "escalation Telegram messages (rare)",
+        "updated task meta",
+        "audit_log entries"
+      ],
+      "trigger": "daily.action_hub.sla_scan",
+      "type": "scheduled"
+    },
+    {
+      "deterministic_steps": [
+        "Detect recently closed tasks since last run (by tasks.updated_at) and ensure closure processed once (idempotent).",
+        "Compute repeat signature (bucket + keyword fingerprint) and repeat count within lookback window (default 60 days).",
+        "If repeat_threshold reached (default 3) OR task bucket is configured as \u201calways consider system fix\u201d, create a follow-up Task Candidate titled \u201cPrevent recurrence: <original>\u201d.",
+        "Attach evidence links to prior similar tasks (list of task_ids) for institutional memory.",
+        "If task was closed in dashboard and operator answered the closure prompt, use their selected follow-up type to create specific candidate(s)/task(s).",
+        "Write audit_log entries and update `ah_task_meta` closure fields."
+      ],
+      "id": "WF-AH-CLOSURE-IMPROVEMENT",
+      "idempotency": {
+        "dedupe_strategy": "At most one follow-up candidate per closed task unless operator explicitly created multiple via dashboard prompt.",
+        "idempotency_key": "tenant_id:task_id:WF-AH-CLOSURE-IMPROVEMENT"
+      },
+      "name": "Task closure \u2192 prevent recurrence + repeat detection",
+      "outputs": [
+        "follow-up candidates/tasks (as configured)",
+        "updated meta",
+        "audit_log entries"
+      ],
+      "trigger": "task.status.resolved (via dashboard or Telegram)",
+      "type": "scheduled_or_event"
+    },
+    {
+      "deterministic_steps": [
+        "Validate webhook signature (Twilio) and required fields; reject if invalid.",
+        "Check tenant/site mapping for the chat (whitelisted chat_id/number) from config; if unknown, store raw but do not create candidates/tasks.",
+        "Persist raw webhook payload to GCS raw zone (immutable) with idempotency key based on provider message ID.",
+        "Normalise minimal message row into BQ table `whatsapp_messages` (or `ah_source_messages`) with retention policy.",
+        "Parse message text using deterministic command parser:",
+        " - If message starts with an explicit task prefix (default: \"task:\") \u2192 create Task immediately.",
+        " - Else if ambient capture enabled and message matches configured actionable patterns \u2192 create Task Candidate.",
+        " - Else ignore (no candidate).",
+        "For created Task/Candidate, build evidence_bundle with `source_message_id` evidence link and excerpt.",
+        "Apply bucket classification (keyword rules) \u2192 determine assigned_role, severity, and due date defaults.",
+        "Write Task (canonical `tasks` table) and Action Hub metadata (`ah_task_meta`) OR write Candidate (`ah_task_candidates`).",
+        "Audit log: record capture outcome (task_created/candidate_created/ignored) with ids and reasons.",
+        "If Task is P0/P1 and notifications allowed (service-window aware), send a single WhatsApp notify to the assignee role; otherwise it will appear in the weekly digest."
+      ],
+      "id": "WF-AH-WHATSAPP-CAPTURE",
+      "idempotency": {
+        "dedupe_strategy": "Do not create duplicate tasks/candidates for the same provider message_id; upsert source message and candidate/task by dedupe key.",
+        "idempotency_key": "tenant_id:provider:message_id:WF-AH-WHATSAPP-CAPTURE"
+      },
+      "name": "WhatsApp ingestion \u2192 draft Task Card (deferred / optional)",
+      "outputs": [
+        "ah_source_messages (provider='whatsapp')",
+        "ah_task_drafts (pending_confirm) OR ah_task_candidates",
+        "audit_log entries"
+      ],
+      "trigger": "whatsapp.message.received",
+      "type": "event_driven"
+    }
+  ],
+  "version": "0.2.1",
+  "changelog": [
+    {
+      "version": "0.2.1",
+      "date": "2026-01-27",
+      "changes": [
+        "Add Alerts Inbox for agent-generated alerts in Telegram DM (Open/Back/Assign/Snooze/Dismiss; Create task only after Open).",
+        "Add config knobs under tenant_config.agents.action_hub.alerts_inbox.",
+        "Add Golden Scenario for Alerts Inbox."
+      ]
+    }
+  ]
+}

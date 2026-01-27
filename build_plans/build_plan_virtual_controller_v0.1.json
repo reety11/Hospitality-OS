@@ -1,0 +1,429 @@
+{
+  "product": "Hospo-OS Virtual Controller (Financial Controller)",
+  "version": "0.1",
+  "agent_id": "virtual_controller",
+  "stories": [
+    {
+      "id": "VC-001",
+      "title": "Project scaffold + healthcheck + linting",
+      "acceptance": [
+        "Repo passes `./scripts/validate.sh` (lint + unit tests).",
+        "API service exposes GET /healthz returning {ok:true}.",
+        "Core settings exist in hospo_os/config.py with GCP defaults (project Hospo-OS, region europe-west2)."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": true
+    },
+    {
+      "id": "VC-002",
+      "title": "Canonical Virtual Controller schemas (Pydantic) + JSON Schemas",
+      "acceptance": [
+        "Define Pydantic models and JSON Schemas for: EventEnvelope, EvidenceBundle, Task, Alert, InvoiceHeader, InvoiceLine, StatementInvoiceRef, GRNDiscrepancy, TenantConfig, SiteConfig.",
+        "Schemas include required fields and are versioned (schema_version).",
+        "Unit tests validate schema round-trip for fixtures (loads/dumps)."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-003",
+      "title": "Canonical BigQuery table DDLs for Virtual Controller",
+      "acceptance": [
+        "Create BigQuery DDL definitions (or migrations) for core tables: invoice_ingest_events, invoice_documents, invoice_headers, invoice_lines, supplier_statement_refs, category_predictions, category_overrides, tasks, alerts, audit_log, agent_runs, covers_daily, sales_daily, bank_balance_snapshots, vat_periods, vat_snapshots, grn_discrepancies, tenant_config, site_config.",
+        "Tables use dataset-per-tenant naming convention hospo_{tenant_slug}.",
+        "Schema contract tests confirm required columns exist."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-004",
+      "title": "BigQuery adapter (offline-testable)",
+      "acceptance": [
+        "Implement a BigQuery client wrapper with dataset/table name helpers and parameterised query execution.",
+        "Support idempotent upserts (MERGE) for key tables.",
+        "Adapter logic is unit-testable without real GCP (mock client)."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-005",
+      "title": "GCS adapter (store PDFs + signed URLs)",
+      "acceptance": [
+        "Implement GCS helper to store raw documents under tenant/site prefixes with lifecycle-compatible paths.",
+        "Compute and persist SHA256 for each uploaded file.",
+        "Provide signed URL generation for evidence links (time-limited).",
+        "Unit tests use fake GCS client."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-006",
+      "title": "Inbound document ingestion via email webhook (fixture-driven)",
+      "acceptance": [
+        "Add webhook endpoint for inbound email provider payload (SendGrid/Mailgun-style) that accepts email metadata + attachments.",
+        "Store raw email payload as evidence (GCS) and store attachments to GCS.",
+        "Write invoice_ingest_events + invoice_documents rows with stable idempotency key (tenant_id + provider_message_id + attachment_sha256).",
+        "Emit hospo-events event_type=invoice.received with event envelope."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-007",
+      "title": "Bulk manual upload endpoint + UI (multi-file)",
+      "acceptance": [
+        "Add dashboard UI for bulk document upload (multiple PDFs).",
+        "On upload, store each file to GCS and create invoice_documents rows and a parent invoice_ingest_event row.",
+        "Emit hospo-events event_type=invoice.received for each uploaded document.",
+        "RBAC: only Owner/Finance can upload by default.",
+        "UI verified manually (dev-browser skill)."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-008",
+      "title": "Document type classification (invoice / credit note / supplier statement / other)",
+      "acceptance": [
+        "Implement deterministic first-pass classification (filename hints, keywords, totals patterns).",
+        "Optional model-assisted classification adapter behind schema guardrails.",
+        "Persist document_type and classification_confidence on invoice_documents.",
+        "Unit tests cover invoice vs statement fixtures."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-009",
+      "title": "Invoice & credit note extraction pipeline (header + line items) with validation",
+      "acceptance": [
+        "Implement extraction pipeline that produces InvoiceHeader + InvoiceLines for a document_id.",
+        "Preferred extractor: Document AI invoice parser (stubbed for tests); fallback: Gemini extraction adapter behind schema and validation.",
+        "Deterministic validation: net + VAT ≈ gross; line totals ≈ net; VAT plausibility.",
+        "On mismatch or low confidence: create task invoice.extraction.review_needed with evidence and mismatch summary.",
+        "On success: write invoice_headers + invoice_lines rows and emit invoice.processed."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-010",
+      "title": "Supplier statement parsing (Option B): extract referenced invoice list",
+      "acceptance": [
+        "For document_type=supplier_statement, extract list of referenced invoices: invoice_number, date, amount, paid/unpaid (if present).",
+        "Store rows in supplier_statement_refs with evidence link to statement PDF.",
+        "Statements are explicitly excluded from spend calculations.",
+        "Emit event supplier_statement.processed."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-011",
+      "title": "Statement reconciliation: missing invoices task to GM",
+      "acceptance": [
+        "Implement reconciliation job triggered by supplier_statement.processed.",
+        "For each statement-referenced invoice not found in invoice_headers for the supplier, create task invoice.missing_from_statement routed to GM.",
+        "Task includes: supplier, statement period, missing invoice list with amounts/dates, and suggested action.",
+        "Idempotent: repeated runs do not duplicate tasks."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-012",
+      "title": "Deterministic line categorisation v1 (taxonomy + confidence)",
+      "acceptance": [
+        "Define overhead taxonomy categories and deterministic mapping rules (supplier + keywords).",
+        "Write category_predictions for invoice_lines with confidence scores.",
+        "Ensure mapping output is explainable (reason codes)."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-013",
+      "title": "Category overrides + learning",
+      "acceptance": [
+        "Add endpoints/UI to override category for an invoice line.",
+        "Persist overrides in category_overrides and apply to future categorisations (supplier+keyword mapping updates).",
+        "Audit log override actions."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-014",
+      "title": "Model-assisted categorisation adapter (Vertex Gemini) with schema guardrails",
+      "acceptance": [
+        "Implement LLM categoriser adapter that takes line text + context and returns category_id + confidence + reasons under schema.",
+        "LLM calls are threshold-gated and logged (token usage).",
+        "Unit tests use stub responses (no live calls)."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-015",
+      "title": "Duplicate invoice detection",
+      "acceptance": [
+        "Detect possible duplicates using supplier_key + invoice_number + gross_total and fuzzy matching on dates.",
+        "Create task invoice.duplicate_suspected routed to Finance/Owner with evidence links.",
+        "Idempotent detection (no duplicate tasks)."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-016",
+      "title": "Recurring charge detection + owner notification by % of sales",
+      "acceptance": [
+        "Detect recurring charges by supplier + description repeating weekly/monthly.",
+        "Compute run-rate and change vs baseline; create task recurring_charge.new_or_changed routed to GM.",
+        "Notify Owner only if run-rate impact exceeds configured percent-of-sales threshold (not absolute).",
+        "Include evidence and impact calculation."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-017",
+      "title": "Overhead anomaly detection v1 (weekly variable, monthly fixed, covers/sales normalisation)",
+      "acceptance": [
+        "Compute weekly overhead spend per site/category net of credit notes.",
+        "Normalise by configured driver (covers or net_sales) with fallback to net_sales when covers missing.",
+        "Baseline from trailing window (default 8 weeks) and variance calculation; materiality floor uses percent-of-sales primarily (optional GBP).",
+        "If invoice coverage incomplete, still create alerts but label low confidence (not suppressed).",
+        "Create/update tasks overhead.anomaly routed to GM and alert_cards for dashboard/WhatsApp."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-018",
+      "title": "Supplier invoice coverage monitor (cadence learning + missing tasks)",
+      "acceptance": [
+        "Learn supplier cadence from invoice_headers history and classify weekly/fortnightly/monthly.",
+        "Daily job checks for missing expected invoices; creates task invoice.cadence_missing routed to GM.",
+        "Emit data_quality.invoice_coverage.low event when coverage degrades."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-019",
+      "title": "GRN discrepancy ingestion + immediate GM tasks (inventory connector contract)",
+      "acceptance": [
+        "Define inventory connector contract for GRN discrepancies and create grn_discrepancies table rows.",
+        "On grn.discrepancy.detected event, create task grn.under_delivery routed to GM immediately.",
+        "Task includes discrepancy qty and estimated credit value when available.",
+        "Support closing the loop when a matching credit note is later ingested (basic matching rules)."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-020",
+      "title": "VAT foundations: entity/site model, VAT period config, canonical BQ tables",
+      "acceptance": [
+        "Add VAT config tables and models (vat_periods, vat_snapshots).",
+        "Support VAT scheme as required onboarding field; if unknown, VAT module runs advisory-only.",
+        "Unit tests cover model validation and idempotent schema creation."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-021",
+      "title": "VAT reminders + advisory cash buffer risk (read-only)",
+      "acceptance": [
+        "Daily vat.reminders job checks due dates and configured reminder offsets (default 21/7/2).",
+        "Compute buffer risk using Xero bank balance snapshots if available and configured buffer rule.",
+        "Create tasks/alerts to Owner (P0 for near-due buffer risk).",
+        "No filing or payments; language includes 'check with accountant'."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-022",
+      "title": "Controller packs: daily flash + weekly pack + month-end pack",
+      "acceptance": [
+        "Generate daily flash summary: new invoices, open tasks, key alerts, VAT due date/position.",
+        "Generate weekly pack: overhead watchlist, recurring charges, missing invoice coverage summary.",
+        "Generate month-end pack: rollups, biggest anomalies, and evidence-backed narrative.",
+        "Outputs written to BQ (or stored JSON) and rendered in dashboard; WhatsApp summary links to dashboard."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-023",
+      "title": "Notification adapter: Twilio WhatsApp (stubbed) + during-service policy",
+      "acceptance": [
+        "Implement WhatsApp notification adapter interface (stubbed for tests).",
+        "Enforce severity rules: P0 always send; P2 queued; selected P1 allowed during service (configurable).",
+        "Log notification sends to audit_log."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-024",
+      "title": "Dashboard endpoints: invoices, statements, tasks, alerts, approvals (auth + RBAC)",
+      "acceptance": [
+        "Expose dashboard endpoints to list invoices, invoice lines, statements and statement refs, tasks, alerts.",
+        "Implement approvals/acknowledgement endpoints for tasks.",
+        "RBAC enforces: GM sees their site tasks and statement summaries; financial PDFs restricted to Owner/Finance unless enabled.",
+        "UI verified manually (dev-browser skill)."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-025",
+      "title": "Audit logging & governance",
+      "acceptance": [
+        "Implement audit_log writes for: document ingest, extraction outcomes, task creation, overrides, approvals, notifications.",
+        "Audit entries include evidence links and actor role/user id.",
+        "Unit tests verify audit entries created."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-026",
+      "title": "Xero connector scaffold (mock-first, read-only)",
+      "acceptance": [
+        "Implement Xero connector interface for read-only: bank balance snapshots, VAT report snapshot, ledger snapshot (optional).",
+        "All connector calls are mocked in tests; no live credentials required.",
+        "Persist snapshots to canonical tables with evidence links and source_record_id."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-027",
+      "title": "Covers + sales ingestion stubs (CSV + connector interfaces)",
+      "acceptance": [
+        "Implement sales_daily ingestion (POS) and covers_daily ingestion (reservations/POS) via CSV fixtures and connector stubs.",
+        "Config supports covers source priority and fallback behaviour.",
+        "Unit tests cover ingest and normalisation usage in overhead monitoring."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-028",
+      "title": "Terraform skeleton (validate-only) aligned to single hospo-events topic",
+      "acceptance": [
+        "Add infra/terraform skeleton to provision: GCS buckets (raw/processed), BigQuery dataset per tenant and tables, Pub/Sub topics hospo-events and hospo-agent-runs, Cloud Run placeholders.",
+        "terraform validate and fmt are runnable; apply is not required.",
+        "Tooling rule: validation must not require tools not present in local loops (skip gracefully)."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "VC-999",
+      "title": "Cleanroom (fresh venv) test pass",
+      "acceptance": [
+        "In a fresh virtualenv, install dependencies and run ./scripts/validate.sh successfully.",
+        "All golden scenario tests pass using fixtures.",
+        "Typecheck passes."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    }
+  ]
+}

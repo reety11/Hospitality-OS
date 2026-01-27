@@ -1,0 +1,400 @@
+{
+  "$id": "https://hospo-os.local/schemas/org_memory_config.schema.v0.1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "answer_generation": {
+      "additionalProperties": true,
+      "properties": {
+        "deny_without_citations": {
+          "default": true,
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "format": {
+          "default": "telegram_markdown",
+          "enum": [
+            "telegram_markdown",
+            "plain_text",
+            "both"
+          ],
+          "type": "string"
+        },
+        "llm_enabled": {
+          "default": true,
+          "description": "If false, return retrieval-only results with snippets (no generated answer).",
+          "type": "boolean"
+        },
+        "llm_model": {
+          "default": "gemini-1.5-pro",
+          "type": "string"
+        },
+        "max_answer_chars": {
+          "default": 2200,
+          "maximum": 8000,
+          "minimum": 200,
+          "type": "integer"
+        },
+        "require_citations": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled",
+        "llm_enabled",
+        "require_citations",
+        "deny_without_citations",
+        "max_answer_chars"
+      ],
+      "type": "object"
+    },
+    "config_version": {
+      "const": "0.1",
+      "description": "Schema version for org_memory agent config.",
+      "type": "string"
+    },
+    "cost_controls": {
+      "additionalProperties": true,
+      "properties": {
+        "embeddings": {
+          "additionalProperties": true,
+          "properties": {
+            "hard_stop_on_cap": {
+              "default": true,
+              "type": "boolean"
+            },
+            "max_docs_per_day": {
+              "default": 200,
+              "maximum": 100000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "max_embeddings_per_day": {
+              "default": 20000,
+              "maximum": 1000000,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "max_embeddings_per_day",
+            "max_docs_per_day"
+          ],
+          "type": "object"
+        },
+        "llm_answers": {
+          "additionalProperties": true,
+          "properties": {
+            "hard_stop_on_cap": {
+              "default": true,
+              "type": "boolean"
+            },
+            "max_answers_per_day": {
+              "default": 500,
+              "maximum": 100000,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "max_answers_per_day",
+            "hard_stop_on_cap"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "embeddings",
+        "llm_answers"
+      ],
+      "type": "object"
+    },
+    "enabled": {
+      "default": true,
+      "type": "boolean"
+    },
+    "handoffs": {
+      "additionalProperties": true,
+      "properties": {
+        "action_hub": {
+          "additionalProperties": true,
+          "properties": {
+            "allow_create_task_from_answer": {
+              "default": true,
+              "type": "boolean"
+            },
+            "default_due_date_days": {
+              "default": 2,
+              "maximum": 90,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "require_dm_confirm": {
+              "default": true,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "allow_create_task_from_answer",
+            "require_dm_confirm",
+            "default_due_date_days"
+          ],
+          "type": "object"
+        },
+        "knowledge_gap": {
+          "additionalProperties": true,
+          "properties": {
+            "allow_create_candidate": {
+              "default": true,
+              "type": "boolean"
+            },
+            "default_due_date_days": {
+              "default": 7,
+              "maximum": 90,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "default_owner_role": {
+              "default": "GM",
+              "type": "string"
+            }
+          },
+          "required": [
+            "allow_create_candidate",
+            "default_owner_role",
+            "default_due_date_days"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "action_hub",
+        "knowledge_gap"
+      ],
+      "type": "object"
+    },
+    "ingestion": {
+      "additionalProperties": true,
+      "properties": {
+        "allow_uploads": {
+          "default": true,
+          "type": "boolean"
+        },
+        "allowed_mime_types": {
+          "default": [
+            "application/pdf",
+            "text/plain",
+            "text/markdown",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "chunking": {
+          "additionalProperties": true,
+          "properties": {
+            "chunk_overlap_chars": {
+              "default": 200,
+              "maximum": 2000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "chunk_size_chars": {
+              "default": 1800,
+              "maximum": 8000,
+              "minimum": 200,
+              "type": "integer"
+            },
+            "max_chunks_per_doc": {
+              "default": 800,
+              "maximum": 5000,
+              "minimum": 10,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "chunk_size_chars",
+            "chunk_overlap_chars",
+            "max_chunks_per_doc"
+          ],
+          "type": "object"
+        },
+        "embedding": {
+          "additionalProperties": true,
+          "properties": {
+            "batch_size": {
+              "default": 32,
+              "maximum": 256,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_qps": {
+              "default": 5.0,
+              "maximum": 1000,
+              "minimum": 0.1,
+              "type": "number"
+            },
+            "model": {
+              "default": "text-embedding-004",
+              "type": "string"
+            },
+            "provider": {
+              "default": "vertex_ai",
+              "description": "Embedding provider (prefer GCP-native).",
+              "type": "string"
+            },
+            "vector_dim": {
+              "default": 768,
+              "maximum": 4096,
+              "minimum": 128,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "provider",
+            "model",
+            "batch_size",
+            "vector_dim"
+          ],
+          "type": "object"
+        },
+        "max_file_size_mb": {
+          "default": 25,
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_files_per_upload": {
+          "default": 20,
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "retention_days_raw": {
+          "default": 1825,
+          "description": "Raw doc retention in GCS.",
+          "maximum": 3650,
+          "minimum": 30,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "allow_uploads",
+        "allowed_mime_types",
+        "max_file_size_mb",
+        "chunking",
+        "embedding"
+      ],
+      "type": "object"
+    },
+    "retrieval": {
+      "additionalProperties": true,
+      "properties": {
+        "max_sources": {
+          "default": 6,
+          "description": "Max chunks/doc passages sent to answer generator.",
+          "maximum": 20,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "min_similarity": {
+          "default": 0.2,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "prefer_site_docs_over_tenant_docs": {
+          "default": true,
+          "type": "boolean"
+        },
+        "recency_boost_days": {
+          "default": 30,
+          "description": "Boost recent operational notes within this lookback.",
+          "maximum": 365,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "top_k": {
+          "default": 8,
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "vector_store": {
+          "default": "bigquery_vector",
+          "description": "Vector search backend.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "vector_store",
+        "top_k",
+        "min_similarity",
+        "max_sources",
+        "recency_boost_days"
+      ],
+      "type": "object"
+    },
+    "sources": {
+      "additionalProperties": true,
+      "properties": {
+        "finance_docs": {
+          "default": false,
+          "description": "Index finance PDFs/notes. Default false due to sensitivity.",
+          "type": "boolean"
+        },
+        "forecasts": {
+          "default": false,
+          "description": "Index forecasting commentary (if stored).",
+          "type": "boolean"
+        },
+        "shift_reports": {
+          "default": true,
+          "description": "Index shift report narratives (Cadence Engine).",
+          "type": "boolean"
+        },
+        "tasks": {
+          "default": true,
+          "description": "Index task titles/descriptions/updates (Action Hub).",
+          "type": "boolean"
+        },
+        "uploaded_docs": {
+          "default": true,
+          "description": "Allow ingestion/search over uploaded SOPs, handbooks, policies.",
+          "type": "boolean"
+        },
+        "weekly_reviews": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "uploaded_docs",
+        "shift_reports",
+        "weekly_reviews",
+        "tasks",
+        "forecasts",
+        "finance_docs"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "config_version",
+    "enabled",
+    "sources",
+    "ingestion",
+    "retrieval",
+    "answer_generation",
+    "handoffs",
+    "cost_controls"
+  ],
+  "title": "Organisational Memory Config v0.1",
+  "type": "object"
+}

@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hospo-os.local/schemas/site_config.schema.json",
+  "title": "Site Config (Virtual Controller)",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "site_id",
+    "service_windows",
+    "covers_source_priority"
+  ],
+  "properties": {
+    "site_id": {
+      "type": "string"
+    },
+    "service_windows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "days",
+          "start",
+          "end"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ]
+            }
+          },
+          "start": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "covers_source_priority": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "reservations",
+          "pos"
+        ]
+      },
+      "default": [
+        "reservations",
+        "pos"
+      ]
+    },
+    "during_service_p1_allowed_categories": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "grn.under_delivery",
+        "invoice.missing_from_statement"
+      ]
+    }
+  }
+}

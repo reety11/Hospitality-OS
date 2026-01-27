@@ -1,0 +1,235 @@
+{
+  "agent_id": "action_hub",
+  "product": "Hospo-OS",
+  "version": "0.1",
+  "stories": [
+    {
+      "id": "AH-001",
+      "title": "Action Hub scaffold + healthcheck + linting",
+      "acceptance": [
+        "Repo passes `./scripts/validate.sh` (lint + unit tests).",
+        "FastAPI app exposes GET /healthz returning {ok:true}.",
+        "Create `hospo_os/action_hub/` package with README describing purpose, non-goals (not a general staff task app; not a checklist/SOP system), and v0.1 sources (WhatsApp + other agents + manual candidates).",
+        "Add minimal import test for `hospo_os.action_hub`.",
+        "Register agent_id 'action_hub' in any agent discovery list used by the platform runtime (if present)."
+      ],
+      "gate_first": true,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "AH-002",
+      "title": "Canonical Action Hub tables + schemas (BigQuery DDL + jsonschema validation)",
+      "acceptance": [
+        "Create/extend BigQuery DDL migrations for Action Hub tables defined in `prds/prd_action_hub_v0.1.json`: ah_task_candidates, ah_task_meta, ah_checkin_log, ah_message_ingest (raw-normalised), and any small helper views.",
+        "Create `docs/schemas/action_hub_config.schema.latest.json` (pointer) and `docs/schemas/action_hub_config.schema.v0.1.json` (versioned) and validate in CI (jsonschema validation).",
+        "Create `docs/schemas/action_hub_site_overrides.schema.latest.json` (pointer) and `docs/schemas/action_hub_site_overrides.schema.v0.1.json` (versioned) and validate in CI.",
+        "Create `docs/schemas/action_hub_llm_digest.schema.json` (optional LLM output schema) and validate in CI.",
+        "Update unified config schemas: `docs/schemas/tenant_config.schema.v0.5.json` and `docs/schemas/site_config.schema.v0.5.json` to include `agents.action_hub`, and update their `.latest.json` pointers.",
+        "Add contract tests that required_fields exist for each new table and that logical primary keys are enforced via idempotent MERGE patterns.",
+        "Ensure tables are namespaced to tenant dataset convention (hospo_{tenant_slug})."
+      ],
+      "gate_first": false,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "AH-003",
+      "title": "Action Hub config loader + effective-config view (tenant defaults + site overrides)",
+      "acceptance": [
+        "Implement loading of Action Hub config from unified tenant/site config: `agents.action_hub` in tenant config and optional `agents.action_hub` overrides in site config.",
+        "Validate configs against `docs/schemas/tenant_config.schema.latest.json`, `docs/schemas/site_config.schema.latest.json`, and `docs/schemas/action_hub_config.schema.latest.json` (+ overrides schema).",
+        "Expose an API endpoint (or internal helper) that returns the effective merged config for a tenant+site for debugging and UI display.",
+        "Config changes are audit logged; include before/after diff summary."
+      ],
+      "gate_first": false,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "AH-004",
+      "title": "WhatsApp inbound connector contract + raw ingest (Twilio webhook)",
+      "acceptance": [
+        "Implement a Cloud Run endpoint for Twilio WhatsApp inbound webhooks (no outbound sending in this story).",
+        "Persist raw webhook payloads to GCS (raw zone) with idempotent key: `tenant_id:provider:MessageSid` (or equivalent).",
+        "Normalise minimal fields into `ah_message_ingest` (tenant_id, site_id, message_id, chat_id, sender_hash, received_at, text, media_count, raw_gcs_uri).",
+        "Publish an event `whatsapp.message.received` to Pub/Sub with envelope per `docs/event_taxonomy.md` (or, if events are not yet wired, write a row that the scheduler can pick up).",
+        "Unit tests with fixture webhook payloads (DM + group) validate idempotency and normalised fields."
+      ],
+      "gate_first": false,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "AH-005",
+      "title": "WhatsApp command parser: create Tasks for explicit commands; Candidates for ambient actionable hints",
+      "acceptance": [
+        "Implement deterministic parsing for explicit capture commands (configurable prefixes, default `task:`).",
+        "For explicit commands, create a Task in canonical `tasks` table with: assigned_role (routed), severity, due_at (defaulting), approval_required=false (unless source requires), and evidence_bundle linking to the message.",
+        "For non-explicit messages, if ambient capture is enabled and message matches configured trigger patterns, create a Task Candidate in `ah_task_candidates` (status=new) rather than a Task.",
+        "Prevent duplicate Tasks/Candidates via stable dedupe_key derived from (tenant_id, chat_id, message_id) for explicit, and (tenant_id, site_id, normalised_text_hash, day_bucket) for ambient.",
+        "All creations write audit_log entries with source + routing reason.",
+        "Contract tests validate: (a) explicit creates task, (b) ambient creates candidate, (c) non-actionable ignored, (d) idempotent replays do not duplicate rows."
+      ],
+      "gate_first": false,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "AH-006",
+      "title": "Candidate triage API + dashboard surface (accept / merge / dismiss)",
+      "acceptance": [
+        "Expose API endpoints to list candidates scoped by tenant+site and filtered by status (new/accepted/dismissed/merged).",
+        "Implement triage actions: accept (convert to Task), merge into existing Task (link evidence), dismiss (with reason).",
+        "Accept action creates a Task with routed owner role, due_at defaulting, and evidence bundle referencing candidate + original source.",
+        "Update candidate status accordingly and store linked_task_id when relevant.",
+        "RBAC: only roles with site approval rights (Owner, GM, Ops/Area Manager) can accept/merge/dismiss candidates.",
+        "Include a minimal dashboard UI (or stub endpoints consumed by existing UI shell) to perform triage.",
+        "Tests: candidate lifecycle and RBAC enforcement."
+      ],
+      "gate_first": false,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "AH-007",
+      "title": "Task meta layer: buckets, routing reason, acknowledgement SLA (due-date aware)",
+      "acceptance": [
+        "Create/maintain `ah_task_meta` rows for any task created/managed by Action Hub (and optionally for all tasks if enabled).",
+        "Implement bucket classification via deterministic keyword rules (configurable). Store bucket + routing_reason.",
+        "Implement acknowledgement policy per PRD: ack_required only when task is due-soon; default ack_window_hours=48; ack_due_soon_window_days configurable.",
+        "Define implicit acknowledgement events (status change, comment, due_date change, reassignment) and record acked_at/acked_by_role.",
+        "No separate acknowledgement notifications are sent by default.",
+        "Unit tests for ack_required computation with due dates 2 days vs 14 days, and implicit ack transitions."
+      ],
+      "gate_first": false,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "AH-008",
+      "title": "Weekly digest + lightweight check-ins via WhatsApp (service-window aware)",
+      "acceptance": [
+        "Scheduled workflow `weekly.pack.action_hub` compiles per-site per-role digest: top N open tasks, due-soon tasks needing attention, and new candidates count.",
+        "Digest respects notifications_policy: no P1/P2 during service; quiet hours; rate limits; one message per role per site per week by default.",
+        "Include deep link to dashboard filtered view and evidence context.",
+        "Parse simple WhatsApp replies for quick updates (e.g., `done <task_id>`, `blocked <task_id> <reason>`, `snooze <task_id> <days>`), update tasks + meta, and audit log.",
+        "Tests: digest content selection, service-window gating, reply parsing and idempotent processing."
+      ],
+      "gate_first": false,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "AH-009",
+      "title": "Escalation engine (overdue / due-soon / blocked-stale) with configurable chain",
+      "acceptance": [
+        "Implement scheduled scan (daily by default) to identify: overdue tasks, due-soon tasks without updates, and blocked tasks stale beyond threshold.",
+        "Escalate according to configured role chain (e.g., GM -> Ops/Area Manager -> Owner; default GM -> Owner).",
+        "Escalation severity follows PRD mapping (typically P1; P0 only for configured emergency buckets).",
+        "Prevent escalation spam via cooldown windows and max escalations per task per week.",
+        "Tests: escalation selection, chain routing, cooldown/idempotency.",
+        "Audit log every escalation with snapshot of task state."
+      ],
+      "gate_first": false,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "AH-010",
+      "title": "Continuous improvement loop on closure: prevent recurrence prompt + follow-up candidates",
+      "acceptance": [
+        "When a task is marked resolved/dismissed in dashboard, capture resolution notes and whether a 'system fix' is required (UI prompt for management roles).",
+        "If 'system fix' required, create a follow-up Task Candidate (not auto-task) for checklist/SOP update, audit, or root-cause review, linked to the closed task.",
+        "If closure occurs via WhatsApp, generate the follow-up candidate deterministically based on bucket + repeat detection (no extra WhatsApp prompt).",
+        "Store closure metadata in `ah_task_meta` (closure_reason, followup_candidate_id).",
+        "Tests: follow-up candidate creation rules and linking."
+      ],
+      "gate_first": false,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "AH-011",
+      "title": "Repeat detection + institutional memory (deterministic signatures + lookback windows)",
+      "acceptance": [
+        "Compute deterministic repeat signatures for tasks/candidates (bucket + normalised keywords).",
+        "Maintain a small aggregate table/view for repeat counts by signature over a configurable lookback window.",
+        "When a new task/candidate matches a signature that crosses threshold (default 3 occurrences in 60 days), annotate the item with a 'repeat_issue' flag and recommended escalation/follow-up.",
+        "Tests: signature generation and repeat threshold crossing behavior."
+      ],
+      "gate_first": false,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "AH-012",
+      "title": "Observability + cost controls (token logs, message logs, bytes processed)",
+      "acceptance": [
+        "Record agent_runs for each workflow run with input_ref/output_ref pointing to GCS/BQ artifacts.",
+        "Record WhatsApp sends and inbound replies in `ah_checkin_log` (or existing notification logs) with message_id and delivery status.",
+        "Implement basic cost metering fields: BigQuery bytes processed estimate per run; LLM tokens (if ever enabled).",
+        "Dashboards/metrics: candidates created/day, conversion rate, tasks overdue %, median time-to-close, escalations/week.",
+        "Tests: run record written for each workflow and includes token_usage=0 when LLM disabled."
+      ],
+      "gate_first": false,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "AH-013",
+      "title": "Docs updates (append-only) + event taxonomy schedules",
+      "acceptance": [
+        "Append-only updates to: `docs/decisions_log.md`, `docs/master_feature_ledger.md`, `docs/requirements_traceability.md`, `docs/notifications_policy.md`, `docs/rbac_matrix.md`.",
+        "Update `docs/event_taxonomy.md` and `docs/event_taxonomy.yaml` to add `whatsapp.message.received` and Action Hub schedules.",
+        "Add `docs/GOLDEN_SCENARIOS_ACTION_HUB.md`.",
+        "Add/Update `docs/prd_index.md` to include action_hub PRD pointer.",
+        "CI validates schemas still parse and required files exist."
+      ],
+      "gate_first": false,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "AH-014",
+      "title": "Golden scenario fixtures + contract tests + cleanroom gate",
+      "acceptance": [
+        "Create fixture datasets for WhatsApp inbound messages, candidates, and tasks.",
+        "Implement golden scenarios GS-AH-01..GS-AH-06 (see docs/GOLDEN_SCENARIOS_ACTION_HUB.md) as automated tests.",
+        "Add cleanroom gate script that runs all Action Hub tests without external services (Twilio/GCP mocked).",
+        "Validate that idempotency holds across replayed webhook payloads and repeated scheduled runs."
+      ],
+      "gate_first": false,
+      "passes": false,
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    }
+  ]
+}

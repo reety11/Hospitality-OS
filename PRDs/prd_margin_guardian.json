@@ -1,0 +1,589 @@
+{
+  "product": "Hospo-OS Margin Guardian (F&B Margin Control) \u2014 Full PRD",
+  "version": "0.2",
+  "stories": [
+    {
+      "id": "MG-001",
+      "title": "Margin Guardian module scaffold + healthcheck + linting",
+      "acceptance": [
+        "Repo passes `./scripts/validate.sh` (ruff + pytest).",
+        "FastAPI app continues to expose GET /healthz returning {ok:true}.",
+        "Create `hospo_os/margin_guardian/` package with __init__.py and README.md describing purpose and non-goals.",
+        "Add minimal import test for `hospo_os.margin_guardian`."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-002",
+      "title": "Canonical Margin Guardian schemas + BigQuery DDL",
+      "acceptance": [
+        "Define Pydantic models for: InventoryItem, Supplier, PurchaseHeader, PurchaseLine, StockCountEvent, StockCountLine, Recipe, RecipeComponent, BatchRecipeRun, WasteEvent, TransferEvent.",
+        "Define Pydantic models for POS: PosCheck, PosCheckLine (support voids/comps/discounted lines).",
+        "Define Pydantic models for computed outputs: TheoreticalUsage, ActualUsage, AvtVariance, Finding, Recommendation, ProposedTask, MarginReport, MenuEngineeringItem, MenuEngineeringSummary.",
+        "Create BigQuery DDL strings (or migration objects) for canonical tables (tenant-scoped dataset):",
+        "- pos_checks, pos_check_lines",
+        "- inv_items, suppliers",
+        "- purchases_headers, purchases_lines",
+        "- stock_counts_headers, stock_counts_lines",
+        "- recipes, recipe_components, batch_recipe_runs",
+        "- waste_events, transfer_events",
+        "- theoretical_usage, actual_usage, avt_variances",
+        "- menu_engineering_items, menu_engineering_summaries",
+        "- findings, recommendations, proposed_tasks, audit_log",
+        "- mg_config (tenant/site config) and mg_baselines (derived baselines).",
+        "Include stable primary keys and partitioning guidance (by site_id + date)."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-003",
+      "title": "Margin Guardian config + adjustment policy model",
+      "acceptance": [
+        "Implement `MarginGuardianConfig` model with per-tenant defaults and per-site overrides, stored in BigQuery table `mg_config`.",
+        "Config must include at minimum:",
+        "- food_gp_target_pct (default 70, operator-adjustable)",
+        "- bev_gp_target_pct (default 78, operator-adjustable)",
+        "- avt_investigate_threshold_pp (default 2.0) AND adaptive mode (learn from history)",
+        "- variance_materiality_gbp (default None; use adaptive materiality by size)",
+        "- popularity_window_days (default 90) and menu_review_cadence_days (default 90)",
+        "- allow_prep_labour_mode: off|on_if_data|on (default on_if_data).",
+        "Implement `UsageAdjustmentPolicy` model to handle client-specific treatment of:",
+        "- staff_meals, comps/voids, transfers, supplier_credits/returns.",
+        "Default policy should be conservative and transparent (no hidden adjustments): include comps/voids as consumption if represented in POS; transfers affect actual usage if present; credits reduce purchases if present.",
+        "Add unit tests for config validation and defaults."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-004",
+      "title": "BigQuery adapter extensions for Margin Guardian (offline-testable)",
+      "acceptance": [
+        "Extend or create a BigQuery adapter that supports:",
+        "- tenant dataset resolution (dataset per tenant_id)",
+        "- parameterised query execution",
+        "- idempotent upserts (MERGE) for canonical tables used by Margin Guardian.",
+        "All adapter logic must be testable without real GCP (mock BigQuery client).",
+        "Add unit tests covering dataset naming + MERGE statement generation for at least 2 tables."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-005",
+      "title": "Deterministic units + UoM conversion library for inventory/recipes",
+      "acceptance": [
+        "Implement a `uom` module that supports conversions across common hospitality units:",
+        "- weight: kg, g",
+        "- volume: l, ml",
+        "- count: each, bottle, case/pack (with pack_size metadata).",
+        "Conversion must be deterministic and explainable; if conversion requires missing metadata (e.g., case->each), return an error object with reason instead of guessing.",
+        "Add tests for the top failure modes you listed: wrong units (bottle vs litre), and correct conversions for standard pairs."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-006",
+      "title": "Connector interfaces + fixture-driven ingestion (Toast + MarketMan)",
+      "acceptance": [
+        "Implement connector interfaces for:",
+        "- Toast sales export (checks + check lines) (mock-first)",
+        "- MarketMan inventory export (items, recipes, purchases, stock counts, waste, transfers) (mock-first).",
+        "Provide fixture loaders under `tests/fixtures/` for both sources (JSON) and ingestion pipelines that write to in-memory stores in tests (no real APIs).",
+        "Ingestion must normalise into the canonical Pydantic models and then persist via BigQuery adapter (mocked).",
+        "Add tests that ingest fixtures and assert row counts and key fields for at least: pos_check_lines, recipes, purchases_lines, stock_counts_lines."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-007",
+      "title": "Recipe normalisation + batch recipe graph resolution",
+      "acceptance": [
+        "Implement recipe normalisation that treats the inventory system recipes as source of truth, but supports:",
+        "- direct ingredients per dish",
+        "- batch/prep components used inside other recipes (multi-level DAG).",
+        "Provide `resolve_recipe_components(menu_item_id)` that returns fully expanded base ingredient requirements with unit-normalised quantities.",
+        "Detect and fail safely on cycles (batch A includes batch B includes batch A).",
+        "Add tests with fixtures including at least one batch recipe used by two menu items."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-008",
+      "title": "Theoretical usage engine (sales \u2192 ingredient usage)",
+      "acceptance": [
+        "Implement `compute_theoretical_usage(site_id, start_date, end_date)` that:",
+        "- pulls sales lines for the period",
+        "- maps each sold menu item to recipe components (expanded batches)",
+        "- multiplies by quantity sold and sums per ingredient",
+        "- outputs TheoreticalUsage rows with evidence (inputs, recipe version).",
+        "Handle POS voids/comps according to UsageAdjustmentPolicy (default: include as consumption if item was prepared).",
+        "Add tests that validate theoretical usage totals for at least 3 ingredients across multiple items."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-009",
+      "title": "Actual usage engine (stock movement accounting between stocktakes)",
+      "acceptance": [
+        "Implement `compute_actual_usage_between_counts(site_id, count_a_id, count_b_id)` that calculates actual usage by ingredient using:",
+        "opening_count (A) + purchases - closing_count (B) +/- transfers - returns/credits - waste adjustments (configurable).",
+        "If required inputs are missing (e.g., purchases not ingested), return a low-confidence result with explicit missing-data flags.",
+        "Add tests using fixtures for weekly stocktake scenario and ensure actual usage is computed correctly."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-010",
+      "title": "Deterministic cost basis + weighted average costing (WAC) per ingredient",
+      "acceptance": [
+        "Implement WAC cost basis per ingredient over the analysis period (default) with support for last-purchase cost as an option.",
+        "Store computed cost basis in BigQuery table (or derived view) with timestamps.",
+        "Add tests demonstrating WAC changes when a new purchase at different price is added."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-011",
+      "title": "Actual vs theoretical variance computation + rollups",
+      "acceptance": [
+        "Implement `compute_avt_variance(site_id, period)` producing:",
+        "- variance by ingredient (qty + \u00a3)",
+        "- variance by category (food vs beverage if category metadata exists)",
+        "- variance by menu item (optional, if recipe mapping is reliable).",
+        "Variance output must include: theoretical_cost, actual_cost, variance_cost, variance_pct_points, and confidence score.",
+        "Add tests for a fixture where variance is >2pp and the agent flags it as investigate-worthy."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-012",
+      "title": "Baseline calibration: learn normal AvT + GP targets from history",
+      "acceptance": [
+        "Implement a baseline builder that computes trailing baselines per site for:",
+        "- typical food GP%, beverage GP%",
+        "- typical AvT variance pp distribution (median, p75, p90).",
+        "Default investigate threshold should be max(config.avt_investigate_threshold_pp, p90 baseline) and must be explainable.",
+        "Store baselines to `mg_baselines` and include in reports.",
+        "Add tests for baseline calculation on synthetic multi-week fixtures."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-013",
+      "title": "Stock count data-quality checks (incorrect entry / wrong units / missing items)",
+      "acceptance": [
+        "Implement deterministic checks that flag likely stock count issues:",
+        "- fat-finger entries (e.g., 100 vs 10) using rolling z-score and step-change detection",
+        "- unit mismatch (count unit expects litres but entered as bottles) using UoM metadata + historical typical values",
+        "- missing items (items historically counted but missing this count).",
+        "Each check must produce a Finding with evidence (what changed, when, why suspicious) and confidence.",
+        "Add tests covering all three failure modes using small fixtures."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-014",
+      "title": "Recipe integrity checks (unit mismatch, extreme portion sizes, missing mappings)",
+      "acceptance": [
+        "Implement recipe checks that flag:",
+        "- component units inconsistent with item UoM (e.g., litres used where grams expected without conversion metadata)",
+        "- extreme portion sizes vs historical consumption (e.g., 500g beef per dish when typical is 200g)",
+        "- missing ingredient mapping (POS item sold but no recipe found).",
+        "Checks must propose operator actions: 'confirm recipe', 'update unit', 'map missing item'.",
+        "Add tests with fixtures demonstrating a bad recipe unit and a missing recipe mapping."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-015",
+      "title": "Purchase price history + price creep detection",
+      "acceptance": [
+        "Maintain a per-supplier, per-item price history table derived from purchases_lines.",
+        "Detect price creep using trailing 8-week baseline and flag:",
+        "- absolute % increase",
+        "- \u00a3 impact estimate based on recent volume.",
+        "Produce Findings and Recommendations (suggest negotiate, seek alternatives, or consider menu price review).",
+        "Add tests where one ingredient price rises 15% and triggers a finding."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-016",
+      "title": "Waste/spoilage signal detection (when data exists) + safe fallbacks",
+      "acceptance": [
+        "If waste logs exist in inventory source, aggregate waste \u00a3 and qty by ingredient and period.",
+        "If waste logs do not exist, infer 'unexplained usage' bucket and label carefully (do NOT accuse theft).",
+        "Create Findings that distinguish: logged waste vs unaccounted usage.",
+        "Add tests for both cases (with waste fixture and without)."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-017",
+      "title": "Variance attribution engine: combine checks into ranked likely causes",
+      "acceptance": [
+        "Implement `attribute_variance(ingredient_variance)` that combines evidence from:",
+        "- stock count anomalies",
+        "- recipe integrity issues",
+        "- price creep",
+        "- waste/spoilage/unaccounted usage",
+        "- transfers/credits mismatches (when configured).",
+        "Output ranked causes with confidence and 'next best check'.",
+        "Add tests that for a known 'fat finger' scenario, the top cause is stock count error with high confidence."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-018",
+      "title": "Agentic investigation orchestrator for top variances (multi-check autonomous loop)",
+      "acceptance": [
+        "Implement `run_margin_investigation(site_id, period)` that:",
+        "- selects top N variance drivers by \u00a3 impact (configurable, default 10)",
+        "- runs a sequence of checks per driver until confidence >= threshold or max_checks reached",
+        "- produces a structured InvestigationResult containing findings, recommendations, and proposed tasks.",
+        "Orchestrator must be deterministic in control flow (no LLM deciding what to do), but may call LLM for summarising after results are known.",
+        "Add tests verifying the orchestrator stops early when confidence is high, and continues when low."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-019",
+      "title": "Menu engineering engine v1: contribution margin + popularity by menu category",
+      "acceptance": [
+        "Compute per-menu-item metrics over a configurable window (default 90 days):",
+        "- units sold, revenue, avg price (net), popularity (share of category sales)",
+        "- theoretical ingredient cost and contribution margin (\u00a3 and %).",
+        "Classify items into Stars / Plough Horses / Puzzles / Dogs using contribution margin and popularity thresholds.",
+        "Compute matrices per menu category (starters, mains, desserts, drinks) rather than a single global matrix.",
+        "Add tests with fixtures showing at least one item in each quadrant.",
+        "Reference: menu engineering should prioritise contribution margin alongside GP% and segment by menu category."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-020",
+      "title": "Prep labour costing option (PPP integration interface + uncertainty)",
+      "acceptance": [
+        "Implement optional prep labour attribution that can be enabled per site:",
+        "- If PPP prep-time data exists (per batch or per menu item), compute prep labour \u00a3 per unit using configured labour rate.",
+        "- If no data, do not guess; mark prep labour as 'unknown' and keep CM-only metrics.",
+        "Expose menu engineering outputs in both modes and clearly label which mode is used.",
+        "Add tests where prep labour data is present and changes the ranking of two items."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-021",
+      "title": "Menu price change suggestions (analysis only) with impact modelling",
+      "acceptance": [
+        "Given menu engineering outputs, propose price adjustments for 'Plough Horses' (popular but low CM) and 'Puzzles' (high CM low popularity) with guardrails:",
+        "- default max suggested increase 5% unless operator overrides",
+        "- do not suggest price decreases by default (fine dining brand risk) unless explicitly enabled",
+        "- always include estimated impact on revenue and contribution margin assuming constant demand (label assumption).",
+        "No automatic price changes; output suggestions only.",
+        "Add tests verifying guardrails and output structure."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-022",
+      "title": "Beverage variance patterns: by-the-glass pour size vs actual depletion signals",
+      "acceptance": [
+        "When beverage recipes map POS by-the-glass items to pour sizes, compute theoretical volume usage.",
+        "Flag sustained negative beverage AvT variances as potential overpour/training issue (language: 'portion control / training') not theft.",
+        "Include recommendations: retrain on jigger/measure use, verify pour size mapping, consider periodic measure checks.",
+        "Add tests for a wine-by-glass fixture with over-usage."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-023",
+      "title": "Cross-site benchmarking for variance and menu performance",
+      "acceptance": [
+        "For tenants with multiple sites, compute benchmarks for:",
+        "- food GP, beverage GP",
+        "- AvT variance pp",
+        "- top 10 variance ingredients by \u00a3 per 100 covers (normalisation).",
+        "Flag outliers (site deviates materially from tenant median).",
+        "Add tests for a two-site synthetic dataset."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-024",
+      "title": "Reporting: weekly margin pack + daily monitors (price creep/watchlist)",
+      "acceptance": [
+        "Generate two report types:",
+        "- Weekly Margin Pack (triggered after stocktake): top 5 issues + actions, with \u00a3 impact estimates and confidence.",
+        "- Daily Watchlist (scheduled): price creep changes, items newly missing recipes, and data quality alerts.",
+        "Output must include both structured JSON (for dashboard) and WhatsApp-friendly text.",
+        "Add tests validating report stability and maximum WhatsApp length constraints."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-025",
+      "title": "Task proposal + approvals (no auto-create until approved)",
+      "acceptance": [
+        "Implement ProposedTask objects generated by investigations (e.g., yield check, recipe review, portion training).",
+        "Implement approval endpoints so an Owner/GM/Head Chef can approve a batch of proposed tasks.",
+        "Only after approval should tasks be created in persistent store; otherwise remain proposals.",
+        "Add RBAC: site GM cannot approve tasks for other sites.",
+        "Add tests covering: propose \u2192 approve \u2192 persisted."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-032",
+      "title": "Yield check capture flow (web form) + yield variance metrics",
+      "acceptance": [
+        "Implement a lightweight yield-check capture API + model so staff can record:",
+        "- input weight/volume, output weight/portion count, wastage, and optional photo evidence (GCS URI).",
+        "Compute yield % and compare against historical baseline per ingredient/prep process.",
+        "Yield check results must be linkable to variance investigations as supporting evidence.",
+        "Do not require mobile app; basic web form JSON endpoints are sufficient for v1.",
+        "Add tests for yield % calculation and baseline comparison."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-033",
+      "title": "Ingredient substitution + pack/price optimisation suggestions (analysis only)",
+      "acceptance": [
+        "Using purchase price history and pack size metadata, flag cases where:",
+        "- a different pack size yields lower unit cost for the same ingredient, or",
+        "- the same ingredient appears under multiple SKUs/suppliers with materially different unit costs.",
+        "Generate substitution/standardisation recommendations (analysis only) with estimated \u00a3 impact and required approvals.",
+        "Do NOT suggest new dishes or recipes; suggestions are about ingredient sourcing and spec standardisation.",
+        "Add tests with fixtures containing two pack sizes and two suppliers for same ingredient."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-026",
+      "title": "Notification adapter: Twilio WhatsApp (stubbed) for Margin Guardian",
+      "acceptance": [
+        "Reuse or implement a notification interface and TwilioWhatsApp adapter using env vars (no real sending in tests).",
+        "Send weekly pack summary and critical alerts to configured recipients.",
+        "Store a message log record for every attempted send (who, what, why, evidence).",
+        "Add tests with mocked HTTP calls."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-027",
+      "title": "Dashboard endpoints: variances, menu engineering, tasks, approvals (per-site RBAC)",
+      "acceptance": [
+        "Implement minimal JSON endpoints:",
+        "- GET /api/mg/summary?site_id=...&period=...",
+        "- GET /api/mg/variances?site_id=...&period=... (ingredient-level)",
+        "- GET /api/mg/menu?site_id=...&window_days=...",
+        "- GET /api/mg/tasks?site_id=...",
+        "- POST /api/mg/tasks/approve (batch approve).",
+        "Implement auth using IAP email header when present, with local-dev fallback header.",
+        "Enforce per-site access controls and role-based permissions."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-028",
+      "title": "Audit logging & governance for Margin Guardian",
+      "acceptance": [
+        "Write audit log entries for:",
+        "- ingestion runs",
+        "- theoretical/actual/variance computations",
+        "- investigation decisions",
+        "- menu engineering outputs",
+        "- task approvals",
+        "- notifications sent.",
+        "Audit log must include who/what/when/why and references to evidence (source IDs).",
+        "Add tests for audit log schema + insertion."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-029",
+      "title": "LLM summariser (Vertex Gemini) with strict schemas and cost guardrails",
+      "acceptance": [
+        "Add an optional LLM path used only when enable_llm=true to:",
+        "- summarise investigation findings into operator-friendly language",
+        "- draft recommendation rationale and 'how to action' steps.",
+        "LLM must output JSON schema (strict) and must not invent numbers: all numeric values must come from provided context.",
+        "All LLM calls must be mockable; tests must not require real credentials.",
+        "Include simple token/cost guardrails: do not call LLM if no material findings; cap context size."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-030",
+      "title": "Gemini File Search integration stub for evidence discovery (optional)",
+      "acceptance": [
+        "Implement a FileSearch adapter interface (stub) that can:",
+        "- index a document reference (GCS URI + metadata)",
+        "- retrieve relevant snippets for a query (mocked in tests).",
+        "Use this for attaching 'evidence excerpts' to findings when the evidence is in docs (e.g., recipe spec sheet).",
+        "Do not use File Search for numeric extraction; only for discovery/citation.",
+        "Add tests with mocked retrieval."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-031",
+      "title": "Infra skeleton for Margin Guardian (Terraform + safe validation script)",
+      "acceptance": [
+        "Add/extend infra/terraform modules to include Margin Guardian services and storage:",
+        "- Pub/Sub topics: mg_stocktake_completed, mg_daily_watchlist, mg_reports_ready",
+        "- Cloud Run placeholders for mg-api and mg-worker",
+        "- BigQuery tables/dataset notes for mg_* tables",
+        "- GCS bucket prefixes for mg artifacts (exports).",
+        "Provide `./scripts/validate_infra.sh` that runs terraform fmt/validate if terraform is installed, else exits 0 with a clear message.",
+        "Update repo README with infra prerequisites and how to deploy later."
+      ],
+      "verify": [
+        "./scripts/validate.sh",
+        "./scripts/validate_infra.sh"
+      ],
+      "passes": false,
+      "gate_first": false
+    },
+    {
+      "id": "MG-999",
+      "title": "Cleanroom (fresh venv) test pass",
+      "acceptance": [
+        "A fresh venv can install requirements and run pytest successfully."
+      ],
+      "verify": [
+        "./scripts/cleanroom_test.sh"
+      ],
+      "passes": false,
+      "gate_first": true
+    }
+  ]
+}

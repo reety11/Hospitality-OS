@@ -1,0 +1,852 @@
+{
+  "context": {
+    "goals": [
+      "Create a repeatable, low-friction onboarding flow that results in a validated tenant_config/site_config and a working Telegram-first operating model.",
+      "Connect initial systems (OpenTable, Toast, Xero) with deterministic health checks and backfills.",
+      "Establish correct role + site mappings and Telegram group bindings so Action Hub and Cadence can route correctly from day 1.",
+      "Run a deterministic cleanroom gate so we only mark a tenant LIVE when core flows work end-to-end.",
+      "Support ongoing BAU changes (add/remove staff, add sites, adjust config knobs) with RBAC + audit logging."
+    ],
+    "non_goals": [
+      "Not a CRM or sales pipeline tool.",
+      "Not a replacement for POS/reservations/accounting/inventory systems; onboarding only connects and normalises data from them.",
+      "No write-back to accounting systems (Xero) in v0.1; read-only plus pre-drafted clarification messages only.",
+      "No automatic creation of Telegram groups or forced user provisioning; onboarding can generate invite links and guide admins, but users must join.",
+      "No full 'client self-serve admin portal' in v0.1; provider-led with minimal client prompts."
+    ],
+    "operating_assumptions": [
+      "Provider (you) is the primary onboarding operator in v0.1; client confirms only what's necessary.",
+      "Telegram is used as primary operator channel for site teams; a lightweight mobile web dashboard exists for oversight and audit.",
+      "Integrations can fail; onboarding must degrade gracefully and produce a clear list of blockers and follow-ups.",
+      "Clients differ; onboarding must be configurable per tenant/site and store decisions so they are recallable."
+    ],
+    "problem_statement": "Client onboarding is inconsistent: systems access, configuration, Telegram groups, and finance mappings are often ad hoc, undocumented, and hard to recall. This causes long go-lives, brittle integrations, misrouted tasks/alerts, and heavy provider support load.",
+    "target_customer_segment": "UK premium casual + fine dining restaurants and small groups (1\u201310 sites)."
+  },
+  "data_contracts": {
+    "canonical_tables": {
+      "audit_log": {
+        "description": "Immutable audit log of approvals, overrides, notifications, and task/candidate lifecycle changes.",
+        "primary_key": [
+          "tenant_id",
+          "audit_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "audit_id",
+          "actor_role",
+          "action_type",
+          "target_type",
+          "target_id",
+          "created_at",
+          "details_json"
+        ]
+      },
+      "onboarding_clarification_requests": {
+        "description": "Clarifications needed to resolve mappings or config ambiguities (provider-first).",
+        "primary_key": [
+          "tenant_id",
+          "clarification_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "clarification_id",
+          "status",
+          "question",
+          "asked_to_user_id",
+          "asked_at",
+          "evidence_json",
+          "resolution_json"
+        ]
+      },
+      "onboarding_connector_status": {
+        "description": "Connector auth/backfill/health status per tenant (and optionally per site).",
+        "primary_key": [
+          "tenant_id",
+          "connector_name",
+          "external_account_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "connector_name",
+          "external_account_id",
+          "status",
+          "last_success_at",
+          "last_checked_at",
+          "failure_reason",
+          "secret_ref"
+        ]
+      },
+      "onboarding_gate_runs": {
+        "description": "Cleanroom gate runs with pass/fail per check.",
+        "primary_key": [
+          "tenant_id",
+          "gate_run_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "gate_run_id",
+          "onboarding_run_id",
+          "started_at",
+          "completed_at",
+          "status",
+          "report_json"
+        ]
+      },
+      "onboarding_runs": {
+        "description": "One row per onboarding run (attempt), with step statuses and timestamps.",
+        "primary_key": [
+          "tenant_id",
+          "onboarding_run_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "onboarding_run_id",
+          "status",
+          "started_at",
+          "updated_at",
+          "steps_json",
+          "created_by_user_id"
+        ]
+      },
+      "site_config": {
+        "description": "Site configuration JSON (validated).",
+        "primary_key": [
+          "tenant_id",
+          "site_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "site_id",
+          "config_json",
+          "validated_at",
+          "schema_ref"
+        ]
+      },
+      "tenant_config": {
+        "description": "Tenant configuration JSON (validated).",
+        "primary_key": [
+          "tenant_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "config_json",
+          "validated_at",
+          "schema_ref"
+        ]
+      }
+    },
+    "connectors": [
+      {
+        "contract": {
+          "required_capabilities": [
+            "send_dm",
+            "send_group_message",
+            "edit_message",
+            "pin_message",
+            "unpin_message",
+            "delete_own_message",
+            "deep_links"
+          ],
+          "required_fields": [
+            "telegram_user_id",
+            "telegram_chat_id",
+            "message_id",
+            "timestamp",
+            "text",
+            "attachments"
+          ],
+          "security": "Verify webhook secrets; validate update signatures if supported; store minimal PII; respect RBAC mapping."
+        },
+        "direction": "bidirectional",
+        "name": "Telegram Bot Adapter",
+        "purpose": "Primary operator UI: DMs, inline buttons, group bindings, message capture for tag-based task creation."
+      },
+      {
+        "contract": {
+          "idempotency": "Upsert by opentable_reservation_id + updated_at.",
+          "mode": "read_only_v0_1",
+          "required_outputs": [
+            "reservations",
+            "covers",
+            "booking_pace_snapshots"
+          ]
+        },
+        "direction": "bidirectional",
+        "name": "OpenTable Connector",
+        "purpose": "Reservations and booking pace inputs for forecasting and service context."
+      },
+      {
+        "contract": {
+          "idempotency": "Upsert by toast_check_id + updated_at.",
+          "mode": "read_only_v0_1",
+          "required_outputs": [
+            "checks",
+            "sales_by_daypart",
+            "covers_if_available",
+            "labour_hours_if_available"
+          ]
+        },
+        "direction": "bidirectional",
+        "name": "Toast Connector",
+        "purpose": "POS sales, payments, and (if available) labour hours for daily performance and forecasting context."
+      },
+      {
+        "contract": {
+          "idempotency": "Upsert by xero_id + updated_at.",
+          "mode": "read_only_v0_1",
+          "required_outputs": [
+            "gl_snapshots",
+            "bills",
+            "contacts",
+            "tracking_categories_if_any"
+          ]
+        },
+        "direction": "bidirectional",
+        "name": "Xero Connector",
+        "purpose": "Read-only accounting data for Virtual Controller and overhead monitoring; onboarding focuses on mapping and hygiene."
+      }
+    ],
+    "dataset_convention": "Per decisions_log:D-006: dataset-per-tenant, e.g., `hospo_{tenant_slug}`; no per-tenant GCP projects.",
+    "tables": [
+      {
+        "optional_fields": [
+          "display_name_hint",
+          "claimed_by_telegram_user_id",
+          "claimed_at",
+          "revoked_at",
+          "revoked_by_user_id"
+        ],
+        "primary_key": [
+          "tenant_id",
+          "invite_token"
+        ],
+        "purpose": "Single-use invite tokens for secure Telegram identity binding (staff onboarding).",
+        "required_fields": [
+          "tenant_id",
+          "invite_token",
+          "status",
+          "created_at",
+          "expires_at",
+          "site_ids",
+          "roles",
+          "created_by_user_id"
+        ],
+        "table": "onboarding_invites"
+      }
+    ]
+  },
+  "guardrails": {
+    "cost_controls": [
+      "Backfills must be windowed and incremental; avoid full historical loads by default.",
+      "LLM usage is threshold-gated and capped per onboarding run; if cap exceeded create a single provider follow-up task rather than continuing to call LLM."
+    ],
+    "non_negotiable_boundaries": [
+      "Hospo-OS is an augmentation layer and does not replace POS/inventory/accounting/reservations.",
+      "Humans stay in the loop: onboarding clarifications and activation require approval; no silent automation that impacts the business.",
+      "Deterministic-first: schema validation, health checks, and gates are deterministic and testable.",
+      "No agent may write to another agent\u2019s internal tables; communicate via events and shared canonical tables only."
+    ],
+    "privacy_security": [
+      "Store OAuth tokens and secrets only in Secret Manager; store references in BQ/DB.",
+      "Minimise PII: store Telegram user ids and role mappings; avoid storing phone numbers in cleartext.",
+      "Retention: onboarding raw payloads (connector raw extracts) stored in GCS with lifecycle policies; operational configs retained for audit."
+    ]
+  },
+  "llm_policy": {
+    "allowed_uses": [
+      "Explain-to-human summaries for ambiguous mapping candidates (e.g., supplier duplicates).",
+      "Drafting candidate classifications when deterministic rules are low confidence (must be labelled with confidence)."
+    ],
+    "disallowed_uses": [
+      "Do not invent or guess supplier mappings; require human confirmation when ambiguous.",
+      "Do not invent thresholds, dates, or financial figures.",
+      "Do not mark tenant LIVE automatically without explicit approval."
+    ],
+    "gating": [
+      "LLM calls must be enabled via `tenant_config.agents.onboarding.llm.enabled`.",
+      "LLM calls must be capped per onboarding run (max calls and max tokens in config).",
+      "All outputs must validate against strict JSON schemas when used (e.g., mapping suggestion schema)."
+    ],
+    "logging": [
+      "Log per-call: model, tokens_in, tokens_out, cost_estimate, latency, purpose tag, and correlation_id (onboarding_run_id)."
+    ]
+  },
+  "meta": {
+    "agent_id": "onboarding",
+    "agent_name": "Onboarding Agent (Telegram-first tenant + connector setup)",
+    "approved_date": "2026-01-27",
+    "authors": [
+      "GPT-5.2 Pro (spec drafter)"
+    ],
+    "checksum_sha256": "8daf8669005c4373ff951c91ee9963440cdc401fe5c13190448c711cd65ce015",
+    "doc_type": "implementation_prd",
+    "last_updated": "2026-01-27",
+    "notes": [
+      "Purpose: make new tenants go live reliably (Telegram + connectors + validated config) without provider becoming permanent support.",
+      "Deterministic-first: schema validation, connector health checks, and cleanroom gates are deterministic and testable.",
+      "Humans stay in loop: mapping clarifications and go-live activation are approval-gated.",
+      "Messaging-first onboarding: Telegram is the primary interaction UI for staff onboarding and confirmations; web UI is optional (provider convenience) and may be added later.",
+      "Checksum method: sha256(json_dumps(sort_keys=true, indent=2) of this document with meta.checksum_sha256 omitted).",
+      "v0.1.1 update: secure Telegram identity binding via single-use invite tokens (deep-link /start payload). No self-serve role/site selection by default."
+    ],
+    "operator_approver": "User (operator)",
+    "product": "Hospo-OS",
+    "source_pack_version": "hospo-os-core-pack-v2.1",
+    "status": "approved_for_build",
+    "updated_at": "2026-01-27",
+    "version": "0.1.1"
+  },
+  "notifications_and_escalation": {
+    "channels": [
+      "telegram_dm",
+      "mobile_web_dashboard"
+    ],
+    "default_recipients": [
+      {
+        "recipient_role": "provider_onboarding_admin",
+        "type": "onboarding_blocker"
+      },
+      {
+        "recipient_role": "client_admin",
+        "type": "go_live_request"
+      },
+      {
+        "recipient_role": "gm",
+        "type": "site_group_missing"
+      }
+    ],
+    "quiet_hours": "Use tenant_config.notification_policy; in quiet hours only send P0.",
+    "rate_limits": [
+      "No more than 3 onboarding DMs per user per day by default (configurable).",
+      "Bundle non-urgent connector warnings into a single daily message."
+    ],
+    "severity_policy": [
+      {
+        "default_channel": "telegram_dm",
+        "definition": "Blocks onboarding/go-live or indicates broken connector; immediate attention.",
+        "severity": "P0"
+      },
+      {
+        "default_channel": "telegram_dm",
+        "definition": "Onboarding blocked but not urgent; needs resolution within 24h.",
+        "severity": "P1"
+      },
+      {
+        "default_channel": "dashboard",
+        "definition": "Advisory items or upcoming expiry; can be in daily digest.",
+        "severity": "P2"
+      },
+      {
+        "default_channel": "dashboard",
+        "definition": "Informational.",
+        "severity": "P3"
+      }
+    ]
+  },
+  "observability": {
+    "alerts": [
+      "If a required connector fails health check 2 consecutive days \u2192 create P1 onboarding blocker and DM provider.",
+      "If gate fails due to Telegram permission issues \u2192 create P1 with clear remediation checklist."
+    ],
+    "dashboards": [
+      "Onboarding Ops dashboard: tenant status, step completion, connector health, gate results, open clarifications.",
+      "Connector health dashboard: last success, expiry, failure reasons, retry counts."
+    ],
+    "metrics": [
+      "onboarding_runs_started",
+      "onboarding_runs_completed",
+      "onboarding_time_to_live_hours (p50/p90)",
+      "connector_auth_success_rate",
+      "connector_health_failures_count",
+      "backfill_bytes_processed",
+      "clarifications_open_count",
+      "clarifications_time_to_resolve_hours (p50/p90)",
+      "gate_pass_rate",
+      "gate_fail_reasons_top",
+      "llm_tokens_used (if enabled)"
+    ]
+  },
+  "open_questions": [
+    "Do we ship a minimal provider web console in v0.1 or rely solely on Telegram + logs?",
+    "Secret storage policy details: rotation cadence and who can trigger re-auth.",
+    "Exact default backfill windows for OpenTable/Toast (90 vs 180 days) for first pilots.",
+    "How do we handle multi-entity accounting setups in Xero (multiple organisations) in v0.1?",
+    {
+      "default_if_unknown": "Telegram /invite_staff is sufficient; dashboard generation is deferred.",
+      "id": "OQ-ONB-011",
+      "question": "Do we require a web dashboard to generate invite links, or is Telegram /invite_staff sufficient for v0.1?"
+    }
+  ],
+  "personas_and_routing": {
+    "roles": [
+      {
+        "notes": "Provider operator (you) during v0.1; can run onboarding steps and see all onboarding diagnostics.",
+        "role": "provider_onboarding_admin",
+        "scope": "tenant-wide"
+      },
+      {
+        "notes": "Owner/Ops Director-type; can approve go-live and manage staff onboarding.",
+        "role": "client_admin",
+        "scope": "tenant-wide or multi-site"
+      },
+      {
+        "notes": "Site general manager; primary triager for FOH/BAR/finance clarifications.",
+        "role": "gm",
+        "scope": "site"
+      },
+      {
+        "notes": "BOH lead; triager for BOH staffing and kitchen equipment issues.",
+        "role": "head_chef",
+        "scope": "site"
+      }
+    ],
+    "routing_defaults": [
+      {
+        "notes": "Provider-first. Escalate to client_admin only if provider marks 'needs client input'.",
+        "route_to": "provider_onboarding_admin",
+        "type": "onboarding_clarification"
+      },
+      {
+        "notes": "Final activation requires client_admin approval in v0.1 (or provider override if configured).",
+        "route_to": "client_admin",
+        "type": "go_live_approval"
+      },
+      {
+        "notes": "GM helps ensure site teams join correct groups; provider can support.",
+        "route_to": "gm",
+        "type": "telegram_group_binding_needed"
+      }
+    ]
+  },
+  "rbac_and_approvals": {
+    "approval_requirements": [
+      {
+        "action": "mark_tenant_live",
+        "notes": "Must see cleanroom gate pass report before approving.",
+        "required_role": "client_admin"
+      },
+      {
+        "action": "connect_or_disconnect_connector",
+        "notes": "In v0.1 provider runs connector setup; can optionally delegate to client_admin.",
+        "required_role": "provider_onboarding_admin"
+      },
+      {
+        "action": "update_role_mapping",
+        "notes": "Client-admin may manage staff roles; provider may assist during onboarding.",
+        "required_role": "client_admin"
+      }
+    ],
+    "principles": [
+      "RBAC is per-site by default; tenant-wide roles exist (Owner/Ops).",
+      "Onboarding Admin is a special role with elevated permissions for connectors and config validation.",
+      "All mutating actions must write audit_log entries."
+    ]
+  },
+  "scope": {
+    "could": [
+      "Multi-platform messaging adapters (WhatsApp/Slack) as optional connectors (defer until Telegram v0.1 proves value).",
+      "Auto-detection of service windows from reservation patterns (suggested defaults).",
+      "Auto-generation of shift report template presets per restaurant type (fine dining vs casual)."
+    ],
+    "explicit_exclusions": [
+      "No automated external comms (suppliers/guests) without explicit approval.",
+      "No direct payroll setup or bank payment execution.",
+      "No deep custom workflow scripting per client in v0.1; only config knobs under schemas."
+    ],
+    "must": [
+      "Tenant + site provisioning records and initial config blocks (tenant_config + site_config) validated against schema pointers (`docs/schemas/tenant_config.schema.latest.json`, `docs/schemas/site_config.schema.latest.json`).",
+      "Telegram bot registration per tenant; group binding (site managers group; optional BOH managers group; optional ops leadership group).",
+      "User first-run DM flow: confirm identity (name), select site(s), select role; send correct group invite links and confirm joined.",
+      "Connector onboarding + health checks for: OpenTable (reservations), Toast (POS), Xero (accounting).",
+      "Initial backfill windows (configurable; defaults: Xero 12 months; OpenTable/Toast 90\u2013180 days).",
+      "Xero supplier/contact normalisation + dedupe suggestion workflow with clarification loop (provider first; client only if needed).",
+      "Config capture for Cadence basics (service windows; shift report mode single vs FOH/BOH; shift report modules selection) and Action Hub routing defaults (GM vs Head Chef) as config outputs (no hardcoded thresholds).",
+      "Cleanroom gate runner: deterministic tests for Telegram permissions + connector sample pulls + one end-to-end shift report \u2192 follow-ups \u2192 Action Hub candidates routing.",
+      "Activation step: mark site/tenant LIVE only after cleanroom gate passes; pin versioned config at activation.",
+      "Audit logging for every onboarding step, connector state change, and mapping/clarification decision.",
+      "Minimal Provider/SuperAdmin web view showing onboarding and connector status by tenant."
+    ],
+    "should": [
+      "Provider convenience web console for viewing onboarding run status, connector health, and manual overrides (read/write) (can be minimal).",
+      "Scheduled connector health checks (daily) and token expiry reminders.",
+      "Ability to re-run any onboarding step idempotently (e.g., rebind Telegram group, re-run Xero backfill window).",
+      "Optional baseline value-capture inputs (e.g., 'before Hospo-OS average task completion time') stored as narrative notes for later reporting.",
+      "Bulk import staff list (CSV) to pre-create user invites and role mappings."
+    ],
+    "tenant_site_configurables": [
+      {
+        "config_pointer": "docs/schemas/onboarding_config.schema.latest.json",
+        "location": "tenant_config.agents.onboarding",
+        "notes": "Tenant-level onboarding knobs: required connectors, backfill windows, LLM budgets, cleanroom gate requirements."
+      },
+      {
+        "config_pointer": "docs/schemas/onboarding_site_overrides.schema.latest.json",
+        "location": "site_config.agents.onboarding",
+        "notes": "Site-level overrides: Telegram group bindings, onboarding status per site, optional per-site connector overrides."
+      }
+    ]
+  },
+  "state_and_memory_plan": {
+    "idempotency_keys": [
+      "tenant_id:onboarding_run_id for run lifecycle",
+      "tenant_id:connector_name:external_account_id for connector auth",
+      "tenant_id:site_id:group_type for Telegram group binding",
+      "tenant_id:gate_run_id for cleanroom runs"
+    ],
+    "must_store": [
+      "Onboarding run state per tenant (steps, timestamps, outcomes).",
+      "Connector status (auth health, last_success_at, failure reasons).",
+      "Clarification requests and mapping decisions (immutable decisions with supersession).",
+      "Pinned config versions at activation (tenant_config_version, site_config_version).",
+      "Audit log entries for every state transition and approval."
+    ],
+    "retry_policy": {
+      "backoff_seconds": [
+        5,
+        30,
+        120,
+        600,
+        1800
+      ],
+      "dead_letter": "Write failed payload refs to GCS + audit_log with error summary.",
+      "max_retries": 5,
+      "strategy": "At-least-once with idempotent upserts."
+    }
+  },
+  "test_plan": {
+    "contract_tests": [
+      "Validate tenant_config and site_config JSON against latest schema pointers and against pinned version at activation.",
+      "Telegram adapter contract test: can send DM, edit message, pin/unpin in a test group, and parse inline button callbacks.",
+      "Connector contract tests: OpenTable/Toast/Xero sample pulls return required fields and are idempotently upserted.",
+      "Gate runner test: fails when any required check fails; passes when all succeed."
+    ],
+    "fixtures": [
+      "Fixture tenant with 1 site and mocked Telegram groups (IDs) for permission tests.",
+      "Fixture connectors with mocked auth success and sample data payloads.",
+      "Fixture Xero snapshot with duplicate suppliers to test dedupe + clarification flow."
+    ],
+    "golden_scenarios": [
+      "Onboarding happy path: tenant created \u2192 groups bound \u2192 connectors authed \u2192 backfills complete \u2192 gate passes \u2192 activation.",
+      "Blocked path: Xero auth fails; onboarding creates a single clear blocker with remediation steps.",
+      "Clarification path: supplier duplicates require provider decision; once resolved, mapping pipeline continues."
+    ]
+  },
+  "triggers": {
+    "event_triggers": [
+      {
+        "event_type": "onboarding.started",
+        "notes": "Initial setup often begins with group binding.",
+        "source": "OnboardingAgent",
+        "workflow": "WF-ONB-TELEGRAM-GROUP-BIND"
+      },
+      {
+        "event_type": "telegram.user.started_bot",
+        "notes": "First-run DM flow.",
+        "source": "TelegramBotAdapter",
+        "workflow": "WF-ONB-TELEGRAM-USER-FIRST-RUN"
+      },
+      {
+        "event_type": "connector.oauth.callback",
+        "notes": "Connector auth completion event.",
+        "source": "ConnectorFramework",
+        "workflow": "WF-ONB-CONNECTOR-AUTH"
+      },
+      {
+        "event_type": "ledger.snapshot.ready",
+        "notes": "Triggers mapping run when new ledger snapshot arrives.",
+        "source": "XeroConnector",
+        "workflow": "WF-ONB-XERO-MAPPING"
+      }
+    ],
+    "manual_triggers": [
+      {
+        "channel": "telegram",
+        "name": "/run_gate",
+        "rbac": "provider_onboarding_admin or client_admin",
+        "workflow": "WF-ONB-CLEANROOM-GATE"
+      },
+      {
+        "channel": "dashboard",
+        "name": "Activate tenant",
+        "rbac": "client_admin",
+        "workflow": "WF-ONB-ACTIVATE"
+      }
+    ],
+    "scheduled_triggers": [
+      {
+        "default_cron": "0 8 * * *",
+        "notes": "Daily health check run using stored tokens; does not re-auth.",
+        "schedule_id": "daily.onboarding.connector_health",
+        "timezone": "Europe/London",
+        "workflow": "WF-ONB-CONNECTOR-AUTH"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "deterministic_steps": [
+        "Create tenant_id and initial tenant record.",
+        "Create site_id records for each site.",
+        "Create initial tenant_config and site_config JSON from templates; validate against `tenant_config.schema.latest` and `site_config.schema.latest`.",
+        "Create onboarding_run record with status=IN_PROGRESS and step list.",
+        "Emit event `onboarding.started` with correlation_id=onboarding_run_id."
+      ],
+      "id": "WF-ONB-TENANT-INIT",
+      "idempotency": {
+        "dedupe_strategy": "If tenant_id already exists, do not recreate; create a new onboarding_run record instead.",
+        "idempotency_key": "tenant_id:onboarding_run_id:WF-ONB-TENANT-INIT"
+      },
+      "name": "Create tenant + site(s) + onboarding run",
+      "outputs": [
+        "onboarding_run",
+        "tenant_config_draft",
+        "site_config_draft",
+        "onboarding.started event"
+      ],
+      "trigger": "dashboard.onboarding.create_tenant (or admin API)",
+      "type": "manual"
+    },
+    {
+      "deterministic_steps": [
+        "Collect Telegram group IDs for: site managers group (required), BOH managers group (optional), ops leadership group (optional).",
+        "Verify bot is present in each group and has required permissions (post, edit, pin/unpin, delete own messages).",
+        "Write group bindings to `site_config.agents.onboarding.telegram`.",
+        "Emit event `telegram.group.bound` for each bound group."
+      ],
+      "id": "WF-ONB-TELEGRAM-GROUP-BIND",
+      "idempotency": {
+        "dedupe_strategy": "Upsert bindings by (site_id, group_type).",
+        "idempotency_key": "tenant_id:site_id:group_type:WF-ONB-TELEGRAM-GROUP-BIND"
+      },
+      "name": "Bind Telegram groups to site(s) + validate bot permissions",
+      "outputs": [
+        "site_config update",
+        "telegram.group.bound events"
+      ],
+      "trigger": "telegram.command:/bind_site_group (admin only) or dashboard",
+      "type": "manual"
+    },
+    {
+      "deterministic_steps": [
+        "Parse Telegram /start payload. If invite_token is missing: respond with 'Not onboarded \u2014 ask your manager for an invite link' and stop (do not allow commands).",
+        "Validate invite_token (exists, not expired, not already claimed if single_use). If invalid: respond with 'Invite link invalid or expired' and stop.",
+        "Bind telegram_user_id \u2192 hospo_user_id (create employee record if not exists) scoped to tenant_id from invite; store mapping in canonical user_role mapping table.",
+        "Assign roles + site_ids from invite record (not user-chosen); optionally ask user to confirm display name only.",
+        "Mark invite as claimed; emit event `onboarding.invite.claimed` and `telegram.user.onboarded`.",
+        "DM group invite links relevant to assigned role/site(s); prompt user to confirm joined."
+      ],
+      "id": "WF-ONB-TELEGRAM-USER-FIRST-RUN",
+      "idempotency": {
+        "dedupe_strategy": "Upsert mapping by (tenant_id, telegram_user_id). If invite already claimed by this user, re-run is safe. If claimed by a different user, block.",
+        "idempotency_key": "tenant_id:telegram_user_id:WF-ONB-TELEGRAM-USER-FIRST-RUN"
+      },
+      "name": "Telegram DM first-run identity binding via invite token (no self-serve role selection)",
+      "outputs": [
+        "user_role_mapping",
+        "telegram.user.onboarded event"
+      ],
+      "trigger": "telegram.user.started_bot",
+      "type": "event_driven"
+    },
+    {
+      "deterministic_steps": [
+        "Start OAuth (or API key) flow for connector.",
+        "Store secrets/tokens in Secret Manager; store only references in BQ/DB.",
+        "Run sample read-only query to verify connectivity and permissions.",
+        "Write connector_status row with last_success_at and failure_reason (if any).",
+        "Emit event `connector.auth.succeeded` or `connector.auth.failed`."
+      ],
+      "id": "WF-ONB-CONNECTOR-AUTH",
+      "idempotency": {
+        "dedupe_strategy": "Connector connection is unique per (tenant_id, connector_name, external_account_id).",
+        "idempotency_key": "tenant_id:connector_name:external_account_id:WF-ONB-CONNECTOR-AUTH"
+      },
+      "name": "Connector auth + health check (OpenTable/Toast/Xero)",
+      "outputs": [
+        "connector_status",
+        "connector.auth.* events"
+      ],
+      "trigger": "dashboard.onboarding.connect_connector or telegram.command:/connect",
+      "type": "manual"
+    },
+    {
+      "deterministic_steps": [
+        "Determine backfill windows from tenant_config.agents.onboarding.backfill defaults and overrides.",
+        "Run connector pulls with pagination and rate limits; store raw payloads to GCS raw zone.",
+        "Normalise into canonical BigQuery tables (reservations, pos_sales, ledger snapshots) using deterministic transforms.",
+        "Record watermarks and row counts; emit `connector.backfill.completed`."
+      ],
+      "id": "WF-ONB-BACKFILL",
+      "idempotency": {
+        "dedupe_strategy": "Use watermarking + idempotent MERGE to avoid duplicates.",
+        "idempotency_key": "tenant_id:connector_name:window_start:window_end:WF-ONB-BACKFILL"
+      },
+      "name": "Run initial backfills (OpenTable/Toast/Xero)",
+      "outputs": [
+        "canonical BQ rows",
+        "connector.backfill.completed events",
+        "audit_log entries"
+      ],
+      "trigger": "dashboard.onboarding.run_backfill",
+      "type": "manual"
+    },
+    {
+      "deterministic_steps": [
+        "Normalise supplier/contact names deterministically (case/whitespace/limited punctuation).",
+        "Propose duplicate clusters using deterministic similarity (exact, near-exact) + optional LLM suggestion when ambiguous.",
+        "Create clarification requests routed to provider_onboarding_admin first.",
+        "If provider marks 'needs client input', DM client_admin/GM with button choices and evidence.",
+        "Persist mapping decisions in mapping tables; emit `onboarding.mapping.decision_recorded`."
+      ],
+      "id": "WF-ONB-XERO-MAPPING",
+      "idempotency": {
+        "dedupe_strategy": "Mapping decisions keyed by (tenant_id, decision_type, entity_key) and immutable; new decisions supersede with timestamps.",
+        "idempotency_key": "tenant_id:xero_snapshot_id:WF-ONB-XERO-MAPPING"
+      },
+      "name": "Xero supplier/contact normalisation + clarification loop",
+      "outputs": [
+        "mapping tables",
+        "clarification_requests",
+        "onboarding.mapping.decision_recorded events"
+      ],
+      "trigger": "ledger.snapshot.ready (event) or manual run",
+      "type": "scheduled_or_manual"
+    },
+    {
+      "deterministic_steps": [
+        "Verify required connectors are authenticated and sample queries succeed.",
+        "Verify Telegram bot permissions in required groups (post/edit/pin/unpin).",
+        "Run a simulated shift report submission (or validate last real one) and confirm Action Hub candidate routing works.",
+        "Generate a gate report (pass/fail per check) and store it.",
+        "If all pass, emit `onboarding.gate.passed`; else `onboarding.gate.failed` with reasons."
+      ],
+      "id": "WF-ONB-CLEANROOM-GATE",
+      "idempotency": {
+        "dedupe_strategy": "A gate run is immutable; repeat runs create new gate_run_id records.",
+        "idempotency_key": "tenant_id:onboarding_run_id:gate_run_id:WF-ONB-CLEANROOM-GATE"
+      },
+      "name": "Cleanroom gate run (must pass before go-live)",
+      "outputs": [
+        "gate_report",
+        "onboarding.gate.* events"
+      ],
+      "trigger": "dashboard.onboarding.run_gate or telegram.command:/run_gate",
+      "type": "manual"
+    },
+    {
+      "deterministic_steps": [
+        "Require latest gate_run to be PASS unless provider override enabled in config.",
+        "Pin versioned tenant_config and site_config at activation timestamp.",
+        "Mark tenant and sites status=LIVE; record activated_at.",
+        "Emit `onboarding.completed` and schedule activation events for other agents."
+      ],
+      "id": "WF-ONB-ACTIVATE",
+      "idempotency": {
+        "dedupe_strategy": "Activation is once per tenant; repeated calls are no-ops unless deactivated.",
+        "idempotency_key": "tenant_id:WF-ONB-ACTIVATE"
+      },
+      "name": "Mark tenant/site LIVE + pin config versions",
+      "outputs": [
+        "tenant status LIVE",
+        "pinned config versions",
+        "onboarding.completed event"
+      ],
+      "trigger": "dashboard.onboarding.activate (approval-gated)",
+      "type": "manual"
+    },
+    {
+      "deterministic_steps": [
+        "For invite: choose site + role; generate time-limited invite link + instructions; log invite event.",
+        "For deactivate: mark user inactive, revoke assignment eligibility, stop DM notifications; audit log.",
+        "Emit `telegram.user.invited` or `telegram.user.deactivated`."
+      ],
+      "id": "WF-ONB-BAU-STAFF-CHANGE",
+      "idempotency": {
+        "dedupe_strategy": "Invites are keyed by (tenant_id, site_id, role, invited_user_handle) within a time window.",
+        "idempotency_key": "tenant_id:user_action:WF-ONB-BAU-STAFF-CHANGE"
+      },
+      "name": "Invite/deactivate staff (BAU)",
+      "outputs": [
+        "user_role_mapping updates",
+        "audit_log entries",
+        "telegram.user.* events"
+      ],
+      "trigger": "telegram.command:/invite_staff or /deactivate_staff (RBAC-gated)",
+      "type": "manual"
+    },
+    {
+      "deterministic_steps": [
+        "Enforce RBAC: only provider_onboarding_admin or client_admin may create invites.",
+        "Collect inputs: site(s), role(s), optional display_name_hint, expiry (uses config default).",
+        "Generate cryptographically random invite_token (url-safe).",
+        "Persist onboarding_invites row with status=OPEN, expires_at, created_by_user_id.",
+        "Return deep link: https://t.me/<bot_username>?start=<invite_token> plus short instructions to forward to staff.",
+        "Emit event `onboarding.invite.created`."
+      ],
+      "id": "WF-ONB-TELEGRAM-INVITE-CREATE",
+      "idempotency": {
+        "dedupe_strategy": "A repeated /invite_staff flow with same nonce returns the same invite_token; otherwise create a new token.",
+        "idempotency_key": "tenant_id:telegram_user_id:invite_request_nonce:WF-ONB-TELEGRAM-INVITE-CREATE"
+      },
+      "name": "Admin creates staff invite token (deep link) with role + site scope",
+      "outputs": [
+        "onboarding_invite_record",
+        "onboarding.invite.created event"
+      ],
+      "trigger": "telegram.command./invite_staff",
+      "type": "command_driven"
+    },
+    {
+      "deterministic_steps": [
+        "Enforce RBAC: only provider_onboarding_admin or client_admin may revoke invites.",
+        "Locate invite_token; if not found, respond 'not found'.",
+        "If invite is already claimed, do not revoke (must deactivate user instead).",
+        "Set invite status=REVOKED; emit event `onboarding.invite.revoked`."
+      ],
+      "id": "WF-ONB-TELEGRAM-INVITE-REVOKE",
+      "idempotency": {
+        "dedupe_strategy": "Upsert status to REVOKED; repeated calls safe.",
+        "idempotency_key": "tenant_id:invite_token:WF-ONB-TELEGRAM-INVITE-REVOKE"
+      },
+      "name": "Admin revokes an unclaimed invite token",
+      "outputs": [
+        "onboarding.invite.revoked event"
+      ],
+      "trigger": "telegram.command./revoke_invite",
+      "type": "command_driven"
+    },
+    {
+      "deterministic_steps": [
+        "Enforce RBAC: client_admin or provider_onboarding_admin only.",
+        "Lookup user by @username or telegram_user_id; confirm target in DM.",
+        "Set user_role_mapping.active=false; prevent new task assignment; stop reminders/DMs.",
+        "Emit event `security.telegram_user.deactivated`."
+      ],
+      "id": "WF-ONB-BAU-USER-DEACTIVATE",
+      "idempotency": {
+        "dedupe_strategy": "Upsert active=false.",
+        "idempotency_key": "tenant_id:telegram_user_id_target:WF-ONB-BAU-USER-DEACTIVATE"
+      },
+      "name": "Deactivate a Telegram-bound user (removes eligibility; stops DMs)",
+      "outputs": [
+        "user_deactivated",
+        "security.telegram_user.deactivated event"
+      ],
+      "trigger": "telegram.command./deactivate_user",
+      "type": "command_driven"
+    }
+  ],
+  "version": "0.1.2",
+  "changelog": [
+    {
+      "version": "0.1.2",
+      "date": "2026-01-27",
+      "changes": [
+        "Add minimal Provider SuperAdmin dashboard view for onboarding status across tenants (connector health, last sync, errors, gate status).",
+        "Clarify DM Home Panel mechanics: one pinned message per user; bot recreates if missing.",
+        "Explicitly document that onboarding is the survival mechanism; provider-led clarifications loop is first-class."
+      ]
+    }
+  ]
+}

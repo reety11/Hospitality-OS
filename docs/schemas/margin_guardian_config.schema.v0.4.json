@@ -1,0 +1,879 @@
+{
+  "$id": "https://hospo-os.local/schemas/margin_guardian_config.schema.v0.4.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Margin Guardian agent configuration block. v0.3 replaces absolute 'high-ticket' price thresholds with percentile-based definitions (premium-friendly).\n\nv0.4 updates: replaces legacy price_tracking thresholds with price_creep model (daily digest, percent-of-sales materiality, volatility handling).",
+  "properties": {
+    "config_version": {
+      "default": "0.4",
+      "description": "Config schema version (Margin Guardian tenant block).",
+      "type": "string"
+    },
+    "investigation": {
+      "additionalProperties": false,
+      "properties": {
+        "confidence_threshold_needs_confirmation": {
+          "default": 0.6,
+          "description": "Findings below this confidence must ask a confirm question and be labeled low-confidence.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "confidence_threshold_strong": {
+          "default": 0.85,
+          "description": "Findings at or above this confidence can auto-generate proposed tasks without extra confirmation questions.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "include_positive_variances": {
+          "default": false,
+          "description": "Whether to investigate positive variances (better than expected). Default false.",
+          "type": "boolean"
+        },
+        "min_driver_variance_gbp": {
+          "default": 250,
+          "description": "Minimum absolute \u00a3 variance for a driver to be investigated.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "min_driver_variance_pp": {
+          "default": 2.0,
+          "description": "Minimum percentage-point variance for a driver to be investigated (if provided by inventory export).",
+          "minimum": 0,
+          "type": "number"
+        },
+        "top_n_drivers": {
+          "default": 10,
+          "description": "Top variance drivers to investigate per pack.",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "top_n_drivers",
+        "min_driver_variance_gbp",
+        "min_driver_variance_pp",
+        "include_positive_variances"
+      ],
+      "type": "object"
+    },
+    "llm_summary": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Enable LLM summarisation (schema-validated).",
+          "type": "boolean"
+        },
+        "max_items": {
+          "default": 7,
+          "description": "Max drivers/items included in the LLM summary context.",
+          "maximum": 20,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_output_tokens": {
+          "default": 800,
+          "description": "LLM max output tokens (budget).",
+          "maximum": 4000,
+          "minimum": 50,
+          "type": "integer"
+        },
+        "min_variance_gbp": {
+          "default": 300,
+          "description": "Only run LLM summary if absolute variance for the pack exceeds this threshold.",
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "enabled",
+        "min_variance_gbp",
+        "max_items",
+        "max_output_tokens"
+      ],
+      "type": "object"
+    },
+    "mapping": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_accept_confidence": {
+          "default": 0.9,
+          "description": "Auto-accept mappings at or above this confidence.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "confirm_cap_per_cycle": {
+          "default": 20,
+          "description": "Maximum number of mapping confirmations requested per site per cycle/run.",
+          "maximum": 200,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "confirm_required_below": {
+          "default": 0.9,
+          "description": "Mappings below this confidence go to confirm queue (if above suggestions_min_confidence).",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "prioritisation": {
+          "additionalProperties": false,
+          "properties": {
+            "lookback_days": {
+              "default": 90,
+              "description": "How far back to consider invoices for mapping/price history.",
+              "maximum": 365,
+              "minimum": 7,
+              "type": "integer"
+            },
+            "prioritise_by_estimated_impact_gbp": {
+              "default": true,
+              "description": "Sort confirm queue by estimated \u00a3 impact first.",
+              "type": "boolean"
+            },
+            "use_po_bridge_if_available": {
+              "default": true,
+              "description": "Prefer invoice\u2194PO line matching path if PO data exists.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "use_po_bridge_if_available",
+            "prioritise_by_estimated_impact_gbp",
+            "lookback_days"
+          ],
+          "type": "object"
+        },
+        "suggestions_min_confidence": {
+          "default": 0.5,
+          "description": "Do not suggest mappings below this confidence.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "whatsapp_backlog_alert_threshold": {
+          "default": 60,
+          "description": "If confirm backlog exceeds this, send a P2 WhatsApp nudge (otherwise dashboard only).",
+          "maximum": 500,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "auto_accept_confidence",
+        "confirm_required_below",
+        "suggestions_min_confidence",
+        "confirm_cap_per_cycle",
+        "prioritisation"
+      ],
+      "type": "object"
+    },
+    "menu_engineering": {
+      "additionalProperties": false,
+      "properties": {
+        "classification_min_service_days": {
+          "default": 10,
+          "description": "Minimum distinct service days in primary window required for quadrant classification.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "classification_min_units": {
+          "default": 30,
+          "description": "Minimum units in primary window required for quadrant classification (Stars/Puzzles/etc). Items below this are still analysed but classified as 'low-sample'.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enable_prep_labour_overlay": {
+          "default": false,
+          "description": "If true and data exists, include prep labour cost in contribution margin.",
+          "type": "boolean"
+        },
+        "low_sales_review": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "default": true,
+              "description": "If true, flag low-sales items for menu review even if they don't meet classification sample sizes.",
+              "type": "boolean"
+            },
+            "high_ticket": {
+              "additionalProperties": false,
+              "description": "Defines what counts as 'high-ticket' for low-sales evaluation. Defaults to percentile-based within category to avoid fragile absolute \u00a3 thresholds across premium vs casual sites.",
+              "properties": {
+                "absolute_threshold_gbp": {
+                  "default": 0,
+                  "description": "If mode is absolute_gbp: avg selling price at or above this is high-ticket. Default 0 means 'not set' unless explicitly chosen.",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "low_units_threshold": {
+                  "default": 10,
+                  "description": "Low-sales units threshold used for high-ticket items (often lower than low_units_threshold).",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "min_items_in_category": {
+                  "default": 10,
+                  "description": "Minimum number of items in a category required to use within-category percentiles; otherwise fall back to global percentiles.",
+                  "maximum": 500,
+                  "minimum": 3,
+                  "type": "integer"
+                },
+                "mode": {
+                  "default": "price_percentile_within_category",
+                  "description": "How to decide high-ticket items.",
+                  "enum": [
+                    "price_percentile_within_category",
+                    "price_percentile_global",
+                    "absolute_gbp"
+                  ],
+                  "type": "string"
+                },
+                "price_percentile": {
+                  "default": 85,
+                  "description": "If mode is price_percentile_within_category or price_percentile_global: items at or above this percentile (by avg selling price) are high-ticket.",
+                  "maximum": 99,
+                  "minimum": 50,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "mode",
+                "price_percentile",
+                "min_items_in_category",
+                "absolute_threshold_gbp",
+                "low_units_threshold"
+              ],
+              "type": "object"
+            },
+            "low_popularity_percentile": {
+              "default": 20,
+              "description": "Popularity percentile (within category) below which an item is considered low popularity.",
+              "maximum": 99,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "low_total_contribution_percentile": {
+              "default": 25,
+              "description": "Total contribution percentile (within category) below which an item is considered low profit contribution.",
+              "maximum": 99,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "low_units_threshold": {
+              "default": 30,
+              "description": "Units in primary window below which an item is considered low sales (candidate for review).",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "enabled",
+            "low_units_threshold",
+            "low_popularity_percentile",
+            "low_total_contribution_percentile",
+            "high_ticket"
+          ],
+          "type": "object"
+        },
+        "pricing_suggestions": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_price_decrease_suggestions": {
+              "default": false,
+              "description": "Default false; price decreases can be brand-sensitive.",
+              "type": "boolean"
+            },
+            "max_price_increase_pct": {
+              "default": 0.05,
+              "description": "Guardrail for price increase suggestions (e.g., 0.05 = 5%).",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "max_price_increase_pct",
+            "allow_price_decrease_suggestions"
+          ],
+          "type": "object"
+        },
+        "primary_window_days": {
+          "default": 28,
+          "description": "Primary operational window used for classifications, alerts, and weekly packs.",
+          "maximum": 365,
+          "minimum": 7,
+          "type": "integer"
+        },
+        "windows_days": {
+          "default": [
+            7,
+            28,
+            90
+          ],
+          "description": "Reporting windows for menu engineering.",
+          "items": {
+            "maximum": 365,
+            "minimum": 7,
+            "type": "integer"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "windows_days",
+        "primary_window_days",
+        "classification_min_units",
+        "classification_min_service_days",
+        "enable_prep_labour_overlay",
+        "low_sales_review",
+        "pricing_suggestions"
+      ],
+      "type": "object"
+    },
+    "notifications": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline": {
+          "additionalProperties": false,
+          "properties": {
+            "lookback_periods": {
+              "default": 12,
+              "description": "How many most recent stocktake periods to use when computing baselines.",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "min_periods": {
+              "default": 6,
+              "description": "Minimum number of stocktake periods required before baseline thresholds are used.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "p1_percentile": {
+              "default": 95,
+              "description": "Percentile of historical variance distribution used as P1 threshold.",
+              "maximum": 99,
+              "minimum": 50,
+              "type": "integer"
+            },
+            "p2_percentile": {
+              "default": 90,
+              "description": "Percentile of historical variance distribution used as P2 threshold.",
+              "maximum": 99,
+              "minimum": 50,
+              "type": "integer"
+            },
+            "use_metrics": {
+              "default": [
+                "variance_pp",
+                "variance_pct_sales",
+                "variance_gbp"
+              ],
+              "description": "Which metrics participate in baseline thresholding.",
+              "items": {
+                "enum": [
+                  "variance_pp",
+                  "variance_pct_sales",
+                  "variance_gbp"
+                ],
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "min_periods",
+            "lookback_periods",
+            "p1_percentile",
+            "p2_percentile",
+            "use_metrics"
+          ],
+          "type": "object"
+        },
+        "cold_start": {
+          "additionalProperties": false,
+          "properties": {
+            "p1_min_variance_pct_sales": {
+              "default": 0.02,
+              "description": "Cold-start P1 threshold as % of sales when insufficient baseline history exists.",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "p1_min_variance_pp": {
+              "default": 3.0,
+              "description": "Cold-start P1 threshold (percentage points) when insufficient baseline history exists.",
+              "minimum": 0,
+              "type": "number"
+            },
+            "p2_min_variance_pct_sales": {
+              "default": 0.01,
+              "description": "Cold-start P2 threshold as % of sales when insufficient baseline history exists.",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "p2_min_variance_pp": {
+              "default": 2.0,
+              "description": "Cold-start P2 threshold (percentage points) when insufficient baseline history exists.",
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "p1_min_variance_pp",
+            "p1_min_variance_pct_sales",
+            "p2_min_variance_pp",
+            "p2_min_variance_pct_sales"
+          ],
+          "type": "object"
+        },
+        "during_service_default": {
+          "default": "queue_all",
+          "description": "Default during-service behaviour for margin notifications.",
+          "enum": [
+            "queue_all",
+            "allow_p0_only",
+            "allow_selected_p1"
+          ],
+          "type": "string"
+        },
+        "p2_default_bundle": {
+          "default": true,
+          "description": "Bundle non-urgent items into a single digest alert by default.",
+          "type": "boolean"
+        },
+        "static": {
+          "additionalProperties": false,
+          "description": "Static thresholds (used only when notifications.strategy is set to 'static').",
+          "properties": {
+            "p1_min_variance_pct_sales": {
+              "default": 0.02,
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "p1_min_variance_pp": {
+              "default": 3.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            "p2_min_variance_pct_sales": {
+              "default": 0.01,
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "p2_min_variance_pp": {
+              "default": 2.0,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "p1_min_variance_pp",
+            "p1_min_variance_pct_sales",
+            "p2_min_variance_pp",
+            "p2_min_variance_pct_sales"
+          ],
+          "type": "object"
+        },
+        "strategy": {
+          "default": "adaptive_baseline",
+          "description": "How to determine P1/P2 alert thresholds. adaptive_baseline uses per-site historical baselines; static uses fixed thresholds.",
+          "enum": [
+            "adaptive_baseline",
+            "static"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "strategy",
+        "baseline",
+        "cold_start",
+        "p2_default_bundle",
+        "during_service_default"
+      ],
+      "type": "object"
+    },
+    "price_tracking": {
+      "additionalProperties": false,
+      "properties": {
+        "material_increase_pct": {
+          "default": 0.1,
+          "description": "Material unit-cost increase threshold (e.g., 0.10 = +10%).",
+          "maximum": 5,
+          "minimum": 0,
+          "type": "number"
+        },
+        "material_weekly_impact_gbp": {
+          "default": 200,
+          "description": "Minimum estimated weekly \u00a3 impact to raise a P1 price creep alert.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "stale_cost_diff_pct": {
+          "default": 0.05,
+          "description": "If inventory stored cost differs from invoice-derived cost by more than this, flag as stale/inconsistent.",
+          "maximum": 5,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "material_increase_pct",
+        "material_weekly_impact_gbp",
+        "stale_cost_diff_pct"
+      ],
+      "type": "object",
+      "description": "DEPRECATED in v0.4. Use price_creep.* instead. This block is retained only to support older configs during migration.\n\n",
+      "deprecated": true
+    },
+    "recipe_integrity": {
+      "additionalProperties": false,
+      "properties": {
+        "missing_mapping_alert_threshold_pct_revenue": {
+          "default": 0.1,
+          "description": "If > this share of menu revenue is from unmapped items, raise P2 and create mapping tasks.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "portion_outlier_multiplier": {
+          "default": 2.0,
+          "description": "Flag recipe component portions that exceed this multiplier vs baseline/typical usage (where baseline exists).",
+          "minimum": 1,
+          "type": "number"
+        }
+      },
+      "required": [
+        "missing_mapping_alert_threshold_pct_revenue",
+        "portion_outlier_multiplier"
+      ],
+      "type": "object"
+    },
+    "stock_count_anomalies": {
+      "additionalProperties": false,
+      "properties": {
+        "step_change_pct_threshold": {
+          "default": 2.0,
+          "description": "Step change threshold (e.g., 2.0 = +200%) to flag likely fat-finger counts.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "zscore_threshold": {
+          "default": 3.5,
+          "description": "Z-score threshold to flag count outliers.",
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "zscore_threshold",
+        "step_change_pct_threshold"
+      ],
+      "type": "object"
+    },
+    "variance_source_mode": {
+      "default": "inventory_led",
+      "description": "Where AvT variance numbers come from. v0.1 default is inventory_led (MarketMan exports).",
+      "enum": [
+        "inventory_led",
+        "hospo_led"
+      ],
+      "type": "string"
+    },
+    "price_creep": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Controls supplier price creep detection and alerting. Uses invoice-derived unit costs as canonical. Materiality is expressed as % of weekly F&B sales (size-normalised).",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable price creep detection and reporting."
+        },
+        "surface_mode": {
+          "type": "string",
+          "enum": [
+            "immediate",
+            "daily_digest",
+            "weekly_only"
+          ],
+          "default": "daily_digest",
+          "description": "When to surface price creep to operators. Recommended: daily_digest to avoid batch-invoice spam."
+        },
+        "digest_time_local": {
+          "type": "string",
+          "default": "09:00",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "description": "Local time for daily digest when surface_mode=daily_digest (HH:MM, 24h)."
+        },
+        "include_price_decreases_in_report": {
+          "type": "boolean",
+          "default": true,
+          "description": "If true, price decreases are included in dashboard/weekly pack as 'wins' (no alert by default)."
+        },
+        "alert_on_price_decreases": {
+          "type": "boolean",
+          "default": false,
+          "description": "If true, price decreases can generate alerts (not recommended for v0.1/v0.4)."
+        },
+        "stale_cost_diff_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 5,
+          "default": 0.05,
+          "description": "Flag inventory-tool stored costs as stale/inconsistent when they differ from invoice-derived unit costs by more than this fraction (e.g., 0.05 = 5%)."
+        },
+        "baseline": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "How baseline unit cost is computed for each supplier item / inventory item.",
+          "properties": {
+            "method": {
+              "type": "string",
+              "enum": [
+                "median_last_n_invoices"
+              ],
+              "default": "median_last_n_invoices"
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 6,
+              "description": "Number of prior invoices to use for baseline."
+            },
+            "min_invoices_required": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20,
+              "default": 3,
+              "description": "Minimum invoices required to compute a baseline; otherwise treat as cold-start/noise and report without alert unless change is extreme."
+            },
+            "lookback_days": {
+              "type": "integer",
+              "minimum": 7,
+              "maximum": 365,
+              "default": 90
+            }
+          },
+          "required": [
+            "method",
+            "n",
+            "min_invoices_required",
+            "lookback_days"
+          ]
+        },
+        "impact_estimation": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "How to estimate expected weekly \u00a3 impact and normalise by sales.",
+          "properties": {
+            "quantity_basis": {
+              "type": "string",
+              "enum": [
+                "avg_weekly_purchased_qty_last_28d",
+                "avg_weekly_invoice_qty_last_28d"
+              ],
+              "default": "avg_weekly_purchased_qty_last_28d",
+              "description": "Preferred basis for typical weekly quantity. If purchase qty is unavailable, fall back to invoice qty."
+            },
+            "sales_denominator": {
+              "type": "string",
+              "enum": [
+                "avg_weekly_fnb_sales_last_28d",
+                "avg_weekly_food_sales_last_28d",
+                "avg_weekly_bev_sales_last_28d"
+              ],
+              "default": "avg_weekly_fnb_sales_last_28d",
+              "description": "Sales denominator used for impact_pct_sales."
+            }
+          },
+          "required": [
+            "quantity_basis",
+            "sales_denominator"
+          ]
+        },
+        "alerting": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Materiality thresholds and gating for alerts. Defaults are starting points and should be tuned using site history.",
+          "properties": {
+            "min_pct_increase": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 5,
+              "default": 0.08,
+              "description": "Do not alert on increases below this fraction (e.g., 0.08=8%) unless impact thresholds are exceeded by a large margin."
+            },
+            "min_confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0.85,
+              "description": "Minimum confidence to alert (depends on mapping confidence + unit normalisation + quantity basis quality)."
+            },
+            "p1_item_impact_pct_sales": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0.002,
+              "description": "PROPOSED starting default: P1 if a single item\u2019s expected weekly impact exceeds this fraction of weekly F&B sales (e.g., 0.002=0.2%)."
+            },
+            "p1_total_impact_pct_sales": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0.005,
+              "description": "PROPOSED starting default: P1 if total expected weekly impact across price increases exceeds this fraction of weekly F&B sales (e.g., 0.005=0.5%)."
+            },
+            "p2_item_impact_pct_sales": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0.001,
+              "description": "PROPOSED starting default: P2 if a single item\u2019s expected weekly impact exceeds this fraction of weekly F&B sales (e.g., 0.001=0.1%)."
+            },
+            "p2_total_impact_pct_sales": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0.0025,
+              "description": "PROPOSED starting default: P2 if total expected weekly impact across price increases exceeds this fraction of weekly F&B sales (e.g., 0.0025=0.25%)."
+            },
+            "max_items_in_digest": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 10,
+              "description": "Cap items included in daily digest WhatsApp summary; dashboard/weekly pack can show more."
+            }
+          },
+          "required": [
+            "min_pct_increase",
+            "min_confidence",
+            "p1_item_impact_pct_sales",
+            "p1_total_impact_pct_sales",
+            "p2_item_impact_pct_sales",
+            "p2_total_impact_pct_sales",
+            "max_items_in_digest"
+          ]
+        },
+        "volatility_handling": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Controls noise reduction for volatile categories/items (e.g., fish/produce).",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "require_consecutive_invoices",
+                "none"
+              ],
+              "default": "require_consecutive_invoices"
+            },
+            "consecutive_invoices": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 10,
+              "default": 2
+            },
+            "apply_to": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "category_list",
+                "all_items"
+              ],
+              "default": "auto",
+              "description": "auto = treat items as volatile based on measured unit-cost volatility OR explicit category list; category_list = only items in volatile_categories_default; all_items = apply persistence gate to all items."
+            },
+            "volatile_categories_default": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "description": "Optional category names considered volatile. Matching is case-insensitive exact match by default (implementation)."
+            },
+            "auto_detect": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "lookback_invoices": {
+                  "type": "integer",
+                  "minimum": 3,
+                  "maximum": 50,
+                  "default": 8
+                },
+                "min_invoices_required": {
+                  "type": "integer",
+                  "minimum": 3,
+                  "maximum": 20,
+                  "default": 5
+                },
+                "unit_cost_cv_threshold": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 2,
+                  "default": 0.06,
+                  "description": "Coefficient of variation threshold (std/mean of unit cost over lookback) above which an item is treated as volatile."
+                }
+              },
+              "required": [
+                "enabled",
+                "lookback_invoices",
+                "min_invoices_required",
+                "unit_cost_cv_threshold"
+              ]
+            }
+          },
+          "required": [
+            "mode",
+            "consecutive_invoices",
+            "apply_to",
+            "volatile_categories_default",
+            "auto_detect"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "surface_mode",
+        "digest_time_local",
+        "include_price_decreases_in_report",
+        "alert_on_price_decreases",
+        "stale_cost_diff_pct",
+        "baseline",
+        "impact_estimation",
+        "alerting",
+        "volatility_handling"
+      ]
+    }
+  },
+  "required": [
+    "config_version",
+    "variance_source_mode",
+    "investigation",
+    "mapping",
+    "menu_engineering",
+    "llm_summary",
+    "notifications",
+    "price_creep"
+  ],
+  "title": "Margin Guardian Config (Tenant block) v0.4",
+  "type": "object"
+}

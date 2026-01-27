@@ -1,0 +1,128 @@
+{
+  "$id": "https://hospo-os.local/schemas/action_hub_config.schema.latest.json",
+  "$ref": "action_hub_config.schema.v0.2.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Action Hub Config v0.4",
+  "properties": {
+    "alerts_inbox": {
+      "type": "object",
+      "description": "Controls the Alerts Inbox experience in Telegram DM for agent-generated alerts.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "badge_counts_include_read_unhandled": {
+          "type": "boolean",
+          "default": true
+        },
+        "assign_enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "allow_dismiss_by_severity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "info": {
+              "type": "boolean",
+              "default": true
+            },
+            "warning": {
+              "type": "boolean",
+              "default": true
+            },
+            "urgent": {
+              "type": "boolean",
+              "default": false
+            },
+            "safety": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        },
+        "max_alerts_in_burst_before_bundle": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 5
+        },
+        "bundle_window_seconds": {
+          "type": "integer",
+          "minimum": 10,
+          "default": 120
+        },
+        "p1_unread_reminder_after_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 2,
+          "description": "Send one reminder if a P1 alert remains NEW longer than this."
+        },
+        "p1_unread_reminder_repeat_max": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 1
+        },
+        "p1_unread_escalate_after_hours": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "If >0, escalate/reassign after this many hours unread."
+        },
+        "p1_unread_escalate_to_role": {
+          "type": "string",
+          "default": "OWNER",
+          "description": "Role to notify or assign to on escalation when enabled."
+        },
+        "include_web_history_links": {
+          "type": "boolean",
+          "default": true
+        },
+        "undo_window_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 10
+        },
+        "require_open_before_create_task": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "config_version": {
+      "type": "string",
+      "const": "0.4",
+      "default": "0.4"
+    },
+    "drafts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pending_confirm_ttl_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 24
+        },
+        "auto_expire_enabled": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "idempotency": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "telegram_update_id_dedupe_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 24
+        }
+      }
+    }
+  },
+  "required": [
+    "config_version"
+  ]
+}

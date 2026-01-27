@@ -1,0 +1,84 @@
+{
+  "$id": "https://hospo-os.local/schemas/onboarding_site_overrides.schema.v0.1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Site-level overrides and bindings needed for Telegram-first operation (group IDs, etc.).",
+  "properties": {
+    "config_version": {
+      "const": "0.1",
+      "default": "0.1",
+      "type": "string"
+    },
+    "enabled": {
+      "default": true,
+      "type": "boolean"
+    },
+    "site_onboarding_status": {
+      "default": "not_started",
+      "enum": [
+        "not_started",
+        "in_progress",
+        "gate_failed",
+        "ready_to_activate",
+        "live"
+      ],
+      "type": "string"
+    },
+    "telegram": {
+      "additionalProperties": false,
+      "properties": {
+        "bind_status": {
+          "default": "unbound",
+          "enum": [
+            "unbound",
+            "bound",
+            "needs_attention"
+          ],
+          "type": "string"
+        },
+        "boh_managers_group_id": {
+          "default": null,
+          "description": "Telegram chat_id for BOH managers group (optional).",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "ops_leadership_group_id": {
+          "default": null,
+          "description": "Telegram chat_id for ops leadership group (optional).",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "site_managers_group_id": {
+          "default": null,
+          "description": "Telegram chat_id for the site managers group (required for most site flows).",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "site_managers_group_id",
+        "boh_managers_group_id",
+        "ops_leadership_group_id",
+        "bind_status"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "config_version",
+    "enabled",
+    "telegram",
+    "site_onboarding_status"
+  ],
+  "title": "Onboarding Site Overrides (site block) v0.1",
+  "type": "object"
+}

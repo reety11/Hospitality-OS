@@ -1,0 +1,459 @@
+{
+  "project": "Hospo-OS",
+  "branchName": "ralph/virtual-controller-v0-1",
+  "description": "Virtual Controller v0.1 — invoices + statements + overheads + VAT advisory + GRN discrepancies (read-only accounting).",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "VC-001: Project scaffold + healthcheck + linting",
+      "description": "As a developer, I want to implement Project scaffold + healthcheck + linting so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Repo passes `./scripts/validate.sh` (lint + unit tests).",
+        "API service exposes GET /healthz returning {ok:true}.",
+        "Core settings exist in hospo_os/config.py with GCP defaults (project Hospo-OS, region europe-west2).",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "VC-002: Canonical Virtual Controller schemas (Pydantic) + JSON Schemas",
+      "description": "As a developer, I want to implement Canonical Virtual Controller schemas (Pydantic) + JSON Schemas so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Define Pydantic models and JSON Schemas for: EventEnvelope, EvidenceBundle, Task, Alert, InvoiceHeader, InvoiceLine, StatementInvoiceRef, GRNDiscrepancy, TenantConfig, SiteConfig.",
+        "Schemas include required fields and are versioned (schema_version).",
+        "Unit tests validate schema round-trip for fixtures (loads/dumps).",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "VC-003: Canonical BigQuery table DDLs for Virtual Controller",
+      "description": "As a developer, I want to implement Canonical BigQuery table DDLs for Virtual Controller so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Create BigQuery DDL definitions (or migrations) for core tables: invoice_ingest_events, invoice_documents, invoice_headers, invoice_lines, supplier_statement_refs, category_predictions, category_overrides, tasks, alerts, audit_log, agent_runs, covers_daily, sales_daily, bank_balance_snapshots, vat_periods, vat_snapshots, grn_discrepancies, tenant_config, site_config.",
+        "Tables use dataset-per-tenant naming convention hospo_{tenant_slug}.",
+        "Schema contract tests confirm required columns exist.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "VC-004: BigQuery adapter (offline-testable)",
+      "description": "As a developer, I want to implement BigQuery adapter (offline-testable) so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Implement a BigQuery client wrapper with dataset/table name helpers and parameterised query execution.",
+        "Support idempotent upserts (MERGE) for key tables.",
+        "Adapter logic is unit-testable without real GCP (mock client).",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "VC-005: GCS adapter (store PDFs + signed URLs)",
+      "description": "As a developer, I want to implement GCS adapter (store PDFs + signed URLs) so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Implement GCS helper to store raw documents under tenant/site prefixes with lifecycle-compatible paths.",
+        "Compute and persist SHA256 for each uploaded file.",
+        "Provide signed URL generation for evidence links (time-limited).",
+        "Unit tests use fake GCS client.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "VC-006: Inbound document ingestion via email webhook (fixture-driven)",
+      "description": "As a developer, I want to implement Inbound document ingestion via email webhook (fixture-driven) so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Add webhook endpoint for inbound email provider payload (SendGrid/Mailgun-style) that accepts email metadata + attachments.",
+        "Store raw email payload as evidence (GCS) and store attachments to GCS.",
+        "Write invoice_ingest_events + invoice_documents rows with stable idempotency key (tenant_id + provider_message_id + attachment_sha256).",
+        "Emit hospo-events event_type=invoice.received with event envelope.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "VC-007: Bulk manual upload endpoint + UI (multi-file)",
+      "description": "As a developer, I want to implement Bulk manual upload endpoint + UI (multi-file) so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Add dashboard UI for bulk document upload (multiple PDFs).",
+        "On upload, store each file to GCS and create invoice_documents rows and a parent invoice_ingest_event row.",
+        "Emit hospo-events event_type=invoice.received for each uploaded document.",
+        "RBAC: only Owner/Finance can upload by default.",
+        "UI verified manually (dev-browser skill).",
+        "Typecheck passes",
+        "Tests pass",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "VC-008: Document type classification (invoice / credit note / supplier statement / other)",
+      "description": "As a developer, I want to implement Document type classification (invoice / credit note / supplier statement / other) so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Implement deterministic first-pass classification (filename hints, keywords, totals patterns).",
+        "Optional model-assisted classification adapter behind schema guardrails.",
+        "Persist document_type and classification_confidence on invoice_documents.",
+        "Unit tests cover invoice vs statement fixtures.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "VC-009: Invoice & credit note extraction pipeline (header + line items) with validation",
+      "description": "As a developer, I want to implement Invoice & credit note extraction pipeline (header + line items) with validation so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Implement extraction pipeline that produces InvoiceHeader + InvoiceLines for a document_id.",
+        "Preferred extractor: Document AI invoice parser (stubbed for tests); fallback: Gemini extraction adapter behind schema and validation.",
+        "Deterministic validation: net + VAT ≈ gross; line totals ≈ net; VAT plausibility.",
+        "On mismatch or low confidence: create task invoice.extraction.review_needed with evidence and mismatch summary.",
+        "On success: write invoice_headers + invoice_lines rows and emit invoice.processed.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-010",
+      "title": "VC-010: Supplier statement parsing (Option B): extract referenced invoice list",
+      "description": "As a developer, I want to implement Supplier statement parsing (Option B): extract referenced invoice list so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "For document_type=supplier_statement, extract list of referenced invoices: invoice_number, date, amount, paid/unpaid (if present).",
+        "Store rows in supplier_statement_refs with evidence link to statement PDF.",
+        "Statements are explicitly excluded from spend calculations.",
+        "Emit event supplier_statement.processed.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "VC-011: Statement reconciliation: missing invoices task to GM",
+      "description": "As a developer, I want to implement Statement reconciliation: missing invoices task to GM so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Implement reconciliation job triggered by supplier_statement.processed.",
+        "For each statement-referenced invoice not found in invoice_headers for the supplier, create task invoice.missing_from_statement routed to GM.",
+        "Task includes: supplier, statement period, missing invoice list with amounts/dates, and suggested action.",
+        "Idempotent: repeated runs do not duplicate tasks.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-012",
+      "title": "VC-012: Deterministic line categorisation v1 (taxonomy + confidence)",
+      "description": "As a developer, I want to implement Deterministic line categorisation v1 (taxonomy + confidence) so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Define overhead taxonomy categories and deterministic mapping rules (supplier + keywords).",
+        "Write category_predictions for invoice_lines with confidence scores.",
+        "Ensure mapping output is explainable (reason codes).",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-013",
+      "title": "VC-013: Category overrides + learning",
+      "description": "As a developer, I want to implement Category overrides + learning so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Add endpoints/UI to override category for an invoice line.",
+        "Persist overrides in category_overrides and apply to future categorisations (supplier+keyword mapping updates).",
+        "Audit log override actions.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 13,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-014",
+      "title": "VC-014: Model-assisted categorisation adapter (Vertex Gemini) with schema guardrails",
+      "description": "As a developer, I want to implement Model-assisted categorisation adapter (Vertex Gemini) with schema guardrails so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Implement LLM categoriser adapter that takes line text + context and returns category_id + confidence + reasons under schema.",
+        "LLM calls are threshold-gated and logged (token usage).",
+        "Unit tests use stub responses (no live calls).",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 14,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-015",
+      "title": "VC-015: Duplicate invoice detection",
+      "description": "As a developer, I want to implement Duplicate invoice detection so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Detect possible duplicates using supplier_key + invoice_number + gross_total and fuzzy matching on dates.",
+        "Create task invoice.duplicate_suspected routed to Finance/Owner with evidence links.",
+        "Idempotent detection (no duplicate tasks).",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 15,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-016",
+      "title": "VC-016: Recurring charge detection + owner notification by % of sales",
+      "description": "As a developer, I want to implement Recurring charge detection + owner notification by % of sales so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Detect recurring charges by supplier + description repeating weekly/monthly.",
+        "Compute run-rate and change vs baseline; create task recurring_charge.new_or_changed routed to GM.",
+        "Notify Owner only if run-rate impact exceeds configured percent-of-sales threshold (not absolute).",
+        "Include evidence and impact calculation.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 16,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-017",
+      "title": "VC-017: Overhead anomaly detection v1 (weekly variable, monthly fixed, covers/sales normalisation)",
+      "description": "As a developer, I want to implement Overhead anomaly detection v1 (weekly variable, monthly fixed, covers/sales normalisation) so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Compute weekly overhead spend per site/category net of credit notes.",
+        "Normalise by configured driver (covers or net_sales) with fallback to net_sales when covers missing.",
+        "Baseline from trailing window (default 8 weeks) and variance calculation; materiality floor uses percent-of-sales primarily (optional GBP).",
+        "If invoice coverage incomplete, still create alerts but label low confidence (not suppressed).",
+        "Create/update tasks overhead.anomaly routed to GM and alert_cards for dashboard/WhatsApp.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 17,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-018",
+      "title": "VC-018: Supplier invoice coverage monitor (cadence learning + missing tasks)",
+      "description": "As a developer, I want to implement Supplier invoice coverage monitor (cadence learning + missing tasks) so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Learn supplier cadence from invoice_headers history and classify weekly/fortnightly/monthly.",
+        "Daily job checks for missing expected invoices; creates task invoice.cadence_missing routed to GM.",
+        "Emit data_quality.invoice_coverage.low event when coverage degrades.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 18,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-019",
+      "title": "VC-019: GRN discrepancy ingestion + immediate GM tasks (inventory connector contract)",
+      "description": "As a developer, I want to implement GRN discrepancy ingestion + immediate GM tasks (inventory connector contract) so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Define inventory connector contract for GRN discrepancies and create grn_discrepancies table rows.",
+        "On grn.discrepancy.detected event, create task grn.under_delivery routed to GM immediately.",
+        "Task includes discrepancy qty and estimated credit value when available.",
+        "Support closing the loop when a matching credit note is later ingested (basic matching rules).",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 19,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-020",
+      "title": "VC-020: VAT foundations: entity/site model, VAT period config, canonical BQ tables",
+      "description": "As a developer, I want to implement VAT foundations: entity/site model, VAT period config, canonical BQ tables so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Add VAT config tables and models (vat_periods, vat_snapshots).",
+        "Support VAT scheme as required onboarding field; if unknown, VAT module runs advisory-only.",
+        "Unit tests cover model validation and idempotent schema creation.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 20,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-021",
+      "title": "VC-021: VAT reminders + advisory cash buffer risk (read-only)",
+      "description": "As a developer, I want to implement VAT reminders + advisory cash buffer risk (read-only) so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Daily vat.reminders job checks due dates and configured reminder offsets (default 21/7/2).",
+        "Compute buffer risk using Xero bank balance snapshots if available and configured buffer rule.",
+        "Create tasks/alerts to Owner (P0 for near-due buffer risk).",
+        "No filing or payments; language includes 'check with accountant'.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 21,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-022",
+      "title": "VC-022: Controller packs: daily flash + weekly pack + month-end pack",
+      "description": "As a developer, I want to implement Controller packs: daily flash + weekly pack + month-end pack so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Generate daily flash summary: new invoices, open tasks, key alerts, VAT due date/position.",
+        "Generate weekly pack: overhead watchlist, recurring charges, missing invoice coverage summary.",
+        "Generate month-end pack: rollups, biggest anomalies, and evidence-backed narrative.",
+        "Outputs written to BQ (or stored JSON) and rendered in dashboard; WhatsApp summary links to dashboard.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 22,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-023",
+      "title": "VC-023: Notification adapter: Twilio WhatsApp (stubbed) + during-service policy",
+      "description": "As a developer, I want to implement Notification adapter: Twilio WhatsApp (stubbed) + during-service policy so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Implement WhatsApp notification adapter interface (stubbed for tests).",
+        "Enforce severity rules: P0 always send; P2 queued; selected P1 allowed during service (configurable).",
+        "Log notification sends to audit_log.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 23,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-024",
+      "title": "VC-024: Dashboard endpoints: invoices, statements, tasks, alerts, approvals (auth + RBAC)",
+      "description": "As a developer, I want to implement Dashboard endpoints: invoices, statements, tasks, alerts, approvals (auth + RBAC) so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Expose dashboard endpoints to list invoices, invoice lines, statements and statement refs, tasks, alerts.",
+        "Implement approvals/acknowledgement endpoints for tasks.",
+        "RBAC enforces: GM sees their site tasks and statement summaries; financial PDFs restricted to Owner/Finance unless enabled.",
+        "UI verified manually (dev-browser skill).",
+        "Typecheck passes",
+        "Tests pass",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 24,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-025",
+      "title": "VC-025: Audit logging & governance",
+      "description": "As a developer, I want to implement Audit logging & governance so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Implement audit_log writes for: document ingest, extraction outcomes, task creation, overrides, approvals, notifications.",
+        "Audit entries include evidence links and actor role/user id.",
+        "Unit tests verify audit entries created.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 25,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-026",
+      "title": "VC-026: Xero connector scaffold (mock-first, read-only)",
+      "description": "As a developer, I want to implement Xero connector scaffold (mock-first, read-only) so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Implement Xero connector interface for read-only: bank balance snapshots, VAT report snapshot, ledger snapshot (optional).",
+        "All connector calls are mocked in tests; no live credentials required.",
+        "Persist snapshots to canonical tables with evidence links and source_record_id.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 26,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-027",
+      "title": "VC-027: Covers + sales ingestion stubs (CSV + connector interfaces)",
+      "description": "As a developer, I want to implement Covers + sales ingestion stubs (CSV + connector interfaces) so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Implement sales_daily ingestion (POS) and covers_daily ingestion (reservations/POS) via CSV fixtures and connector stubs.",
+        "Config supports covers source priority and fallback behaviour.",
+        "Unit tests cover ingest and normalisation usage in overhead monitoring.",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 27,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-028",
+      "title": "VC-028: Terraform skeleton (validate-only) aligned to single hospo-events topic",
+      "description": "As a developer, I want to implement Terraform skeleton (validate-only) aligned to single hospo-events topic so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "Add infra/terraform skeleton to provision: GCS buckets (raw/processed), BigQuery dataset per tenant and tables, Pub/Sub topics hospo-events and hospo-agent-runs, Cloud Run placeholders.",
+        "terraform validate and fmt are runnable; apply is not required.",
+        "Tooling rule: validation must not require tools not present in local loops (skip gracefully).",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 28,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-029",
+      "title": "VC-999: Cleanroom (fresh venv) test pass",
+      "description": "As a developer, I want to implement Cleanroom (fresh venv) test pass so that the Virtual Controller PRD requirements can be delivered.",
+      "acceptanceCriteria": [
+        "In a fresh virtualenv, install dependencies and run ./scripts/validate.sh successfully.",
+        "All golden scenario tests pass using fixtures.",
+        "Typecheck passes.",
+        "Tests pass"
+      ],
+      "priority": 29,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

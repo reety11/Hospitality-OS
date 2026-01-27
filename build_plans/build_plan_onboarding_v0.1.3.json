@@ -1,0 +1,248 @@
+{
+  "agent_id": "onboarding",
+  "product": "Hospo-OS",
+  "stories": [
+    {
+      "acceptance": [
+        "Repo passes `./scripts/validate.sh` (lint + unit tests).",
+        "API service exposes GET /healthz returning {ok:true}.",
+        "Create `hospo_os/onboarding/` package with README describing purpose, non-goals, and how it interacts with Telegram + connectors.",
+        "Register agent_id 'onboarding' in any agent discovery list used by the platform runtime (if present)."
+      ],
+      "gate_first": true,
+      "id": "ONB-001",
+      "passes": false,
+      "title": "Onboarding agent scaffold + healthcheck + linting",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Use schema pointers (do not hardcode versions): `docs/schemas/onboarding_config.schema.latest.json` and `docs/schemas/onboarding_site_overrides.schema.latest.json`.",
+        "Never regress tenant/site config schema pointers; always use `docs/schemas/tenant_config.schema.latest.json` and `docs/schemas/site_config.schema.latest.json`.",
+        "Contract tests validate config parsing + deep-merge behaviour across tenant_config + site_config overrides."
+      ],
+      "gate_first": false,
+      "id": "ONB-002",
+      "passes": false,
+      "title": "Schema pointers: onboarding config latest + site overrides latest + tenant/site config pointers",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Create/extend BigQuery DDL migrations for onboarding tables defined in `prds/prd_onboarding_v0.1.json`: onboarding_runs, onboarding_connector_status, onboarding_gate_runs, onboarding_clarification_requests.",
+        "Implement idempotent MERGE patterns enforcing logical primary keys for each onboarding table.",
+        "Add contract tests ensuring required_fields exist and that inserts are idempotent under retry."
+      ],
+      "gate_first": false,
+      "id": "ONB-003",
+      "passes": false,
+      "title": "Canonical onboarding tables (BQ DDL + idempotent merge patterns)",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Implement onboarding_run lifecycle: create run, update step status, attach artifacts (gate report), mark completed.",
+        "Expose endpoints (or internal functions) to: create_tenant, create_site, update_config_draft, run_gate, activate.",
+        "All mutating operations write audit_log entries.",
+        "Idempotency keys implemented as per PRD state_and_memory_plan."
+      ],
+      "gate_first": false,
+      "id": "ONB-004",
+      "passes": false,
+      "title": "Onboarding run state machine + API endpoints (provider-led)",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Implement `/start` first-run DM flow using Telegram deep-link start payload.",
+        "If invite token missing/invalid/expired: respond with 'Not onboarded — ask your manager for an invite link' and do not allow further commands.",
+        "If invite token valid: bind telegram_user_id → hospo_user_id and assign roles/site_ids from invite (not user-chosen).",
+        "Mark invite as claimed (single-use) and emit onboarding.invite.claimed + telegram.user.onboarded events.",
+        "Generate and DM invite links for required groups and record user confirmation.",
+        "Add contract tests for start payload parsing, token expiry, and single-use enforcement."
+      ],
+      "gate_first": false,
+      "id": "ONB-005",
+      "passes": false,
+      "title": "Telegram identity binding: /start invite token flow + mapping persistence",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Implement admin-only command `/bind_site_group` (or dashboard flow) to bind group IDs to site_config.agents.onboarding.telegram.*",
+        "Validate bot permissions in group: can post, edit, pin/unpin, delete its own messages.",
+        "Write binding results and emit `telegram.group.bound` events.",
+        "Idempotent upsert by (site_id, group_type)."
+      ],
+      "gate_first": false,
+      "id": "ONB-006",
+      "passes": false,
+      "title": "Telegram group binding + permission validation (pin/unpin/edit/delete)",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Implement connector auth state storage: store tokens in Secret Manager; store only secret refs in BQ/DB.",
+        "Implement per-connector sample read-only query for health check; record status row in onboarding_connector_status.",
+        "Emit events: connector.auth.succeeded / connector.auth.failed.",
+        "Implement daily scheduled connector health check job (no re-auth)."
+      ],
+      "gate_first": false,
+      "id": "ONB-007",
+      "passes": false,
+      "title": "Connector auth + health checks framework (OpenTable, Toast, Xero)",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Implement backfill runner that reads windows from tenant_config.agents.onboarding.backfill.*",
+        "Store raw payloads to GCS with deterministic object keys; record pointers in audit_log.",
+        "Normalise into canonical BQ tables with idempotent merges; record watermarks.",
+        "Emit connector.backfill.completed events with counts."
+      ],
+      "gate_first": false,
+      "id": "ONB-008",
+      "passes": false,
+      "title": "Initial backfills (windowed) + raw zone storage + canonical normalisation hooks",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Implement deterministic normalisation of supplier/contact names.",
+        "Generate candidate duplicate clusters; create clarification requests routed to provider_onboarding_admin.",
+        "Implement escalation path: provider can mark 'needs client input' to DM client_admin with button choices and evidence.",
+        "Persist mapping decisions immutably with supersession timestamps.",
+        "LLM usage (if enabled) is bounded: explain-to-human only; no auto-merge without confirmation."
+      ],
+      "gate_first": false,
+      "id": "ONB-009",
+      "passes": false,
+      "title": "Xero supplier/contact normalisation + dedupe suggestions + provider-first clarifications",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Implement gate checks: required connectors healthy, Telegram permissions valid, config validates, and at least one end-to-end smoke flow passes (shift report → action hub candidates routing) via existing integration points.",
+        "Persist gate_run record and report JSON; emit onboarding.gate.passed/failed events.",
+        "Expose gate report in dashboard or via Telegram DM link."
+      ],
+      "gate_first": false,
+      "id": "ONB-010",
+      "passes": false,
+      "title": "Cleanroom gate runner (deterministic) + gate report artefacts",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Activation requires a passing latest gate run unless provider override is enabled in onboarding config.",
+        "Pin versioned tenant_config and site_config at activation timestamp.",
+        "Mark tenant and sites LIVE; emit onboarding.completed event.",
+        "Write audit_log entries for activation and config pinning."
+      ],
+      "gate_first": false,
+      "id": "ONB-011",
+      "passes": false,
+      "title": "Activation flow: pin config versions and mark tenant LIVE (approval-gated)",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Implement /invite_staff and /deactivate_staff commands for client_admin.",
+        "Invites generate time-limited links and are audited.",
+        "Deactivated users stop receiving DMs and cannot be assigned tasks; mapping retained for audit.",
+        "All actions audit logged."
+      ],
+      "gate_first": false,
+      "id": "ONB-012",
+      "passes": false,
+      "title": "BAU staff management: invite + deactivate flows (RBAC gated)",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Emit structured logs and metrics listed in PRD observability section.",
+        "Create minimal dashboard queries/views (BQ) for onboarding run status and connector health.",
+        "Alert when required connector fails health check 2 consecutive days (P1 to provider)."
+      ],
+      "gate_first": false,
+      "id": "ONB-013",
+      "passes": false,
+      "title": "Observability: onboarding metrics + connector health dashboard plumbing",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Append new decisions to docs/decisions_log.* for onboarding agent and Telegram-first operator channel update.",
+        "Update docs/agent_registry.* to include onboarding agent and Telegram-first channel override (append-only or additive keys).",
+        "Append entries to master_feature_ledger.md and requirements_traceability.md for onboarding.",
+        "Append onboarding event types to event_taxonomy.md and event_taxonomy.yaml.",
+        "Update rbac_matrix.md and notifications_policy.md to reflect onboarding role and Telegram-first notifications."
+      ],
+      "gate_first": false,
+      "id": "ONB-014",
+      "passes": false,
+      "title": "Docs & registry updates (append-only) for onboarding agent",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Create `onboarding_invites` table and write idempotent upsert/claim logic.",
+        "Implement `/invite_staff` DM flow for admins to create single-use invite tokens and return deep-link.",
+        "Implement `/revoke_invite` (unclaimed only) and `/deactivate_user` commands with RBAC checks.",
+        "Enforce whitelist: bot ignores all non-onboarded telegram_user_ids for mutating commands and sensitive reads.",
+        "Emit audit_log + event_log rows for invite created/claimed/revoked and user deactivated.",
+        "Add unit tests for RBAC and idempotency; add fixtures for invite claim."
+      ],
+      "gate_first": true,
+      "id": "ONB-015",
+      "passes": false,
+      "title": "Admin staff invites: /invite_staff, /revoke_invite, /deactivate_user (whitelist enforcement)",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "ONB-016",
+      "title": "Provider SuperAdmin onboarding status view (minimal web dashboard)",
+      "type": "feature",
+      "depends_on": [
+        "ONB-001",
+        "ONB-005"
+      ],
+      "acceptance_criteria": [
+        "Provider role can view list of tenants with connector status (Xero/Toast/OpenTable/Email/Telegram) and last sync timestamps.",
+        "Shows cleanroom gate status and last error summary per connector.",
+        "Links to tenant detail and connector troubleshooting view; non-provider roles blocked by RBAC."
+      ]
+    }
+  ],
+  "version": "0.1.3"
+}

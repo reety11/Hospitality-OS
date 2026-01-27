@@ -1,0 +1,555 @@
+{
+  "context": {
+    "goals": [
+      "Enable Telegram-first Q&A over tenant + site knowledge with strict evidence and RBAC.",
+      "Provide both structured search (by site/date/type) and semantic search (vector) over operational notes and documents.",
+      "Reduce repeat questions and 'where is that SOP' chatter by making retrieval fast and consistent.",
+      "Create an explicit 'knowledge gap' loop to improve documentation and reduce future variance/issues."
+    ],
+    "key_dependencies": [
+      "Onboarding Agent: user\u2194role\u2194site mapping and Telegram chat bindings (D-054).",
+      "Action Hub: task/candidate system of record and DM confirmation flows (D-050\u2013D-053).",
+      "Cadence Engine: structured shift reports and weekly review narratives (D-055\u2013D-059)."
+    ],
+    "non_goals": [
+      "Not a general internet chatbot; v0.1 answers must be grounded in tenant data/documents by default.",
+      "Not a full document management system (permissions, e-signatures, workflows). v0.1 is ingestion + retrieval + citation.",
+      "Not an autonomous decision-maker. It does not execute operational/financial actions without human approval via Action Hub or dashboard."
+    ],
+    "problem": [
+      "Operational knowledge (SOPs, handbooks, past shift notes) is scattered across PDFs, emails, drives, and people's heads.",
+      "Even when information exists, it is not recallable during service or on mobile, so staff default to WhatsApp/DMing leaders and issues repeat.",
+      "Forecasting and shift reporting generate valuable narrative context, but without a unified memory layer it cannot be searched or reused."
+    ],
+    "target_segment": "UK premium casual + fine dining; 1\u201310 sites (D-001)."
+  },
+  "data_contracts": {
+    "canonical_tables": [
+      {
+        "key_fields": [
+          "tenant_id",
+          "doc_id",
+          "version"
+        ],
+        "name": "org_memory_documents",
+        "partitioning": "partition by DATE(created_at)",
+        "purpose": "Document registry (uploaded SOPs/handbooks) with versions and RBAC metadata.",
+        "retention": "hot 3y; cold archival optional"
+      },
+      {
+        "key_fields": [
+          "tenant_id",
+          "chunk_id"
+        ],
+        "name": "org_memory_chunks",
+        "partitioning": "partition by DATE(created_at)",
+        "purpose": "Text chunks for documents and operational sources (shift reports/tasks), with metadata and offsets.",
+        "retention": "hot 3y"
+      },
+      {
+        "key_fields": [
+          "tenant_id",
+          "chunk_id",
+          "embedding_model"
+        ],
+        "name": "org_memory_embeddings",
+        "partitioning": "partition by DATE(created_at)",
+        "purpose": "Vector embeddings for chunks; used for vector search.",
+        "retention": "hot 3y"
+      },
+      {
+        "key_fields": [
+          "tenant_id",
+          "query_id"
+        ],
+        "name": "org_memory_queries",
+        "partitioning": "partition by DATE(created_at)",
+        "purpose": "Audit log of user queries (who asked what, when, where).",
+        "retention": "hot 3y"
+      },
+      {
+        "key_fields": [
+          "tenant_id",
+          "answer_id"
+        ],
+        "name": "org_memory_answers",
+        "partitioning": "partition by DATE(created_at)",
+        "purpose": "Answer records with citations, confidence, and handoffs.",
+        "retention": "hot 3y"
+      },
+      {
+        "key_fields": [
+          "tenant_id",
+          "feedback_id"
+        ],
+        "name": "org_memory_feedback",
+        "partitioning": "partition by DATE(created_at)",
+        "purpose": "Helpfulness feedback and flags (knowledge gap).",
+        "retention": "hot 3y"
+      },
+      {
+        "key_fields": [
+          "tenant_id",
+          "source_type"
+        ],
+        "name": "org_memory_index_watermarks",
+        "partitioning": "none",
+        "purpose": "Per-source watermarks for incremental indexing.",
+        "retention": "hot"
+      },
+      {
+        "key_fields": [
+          "tenant_id",
+          "day",
+          "site_id"
+        ],
+        "name": "org_memory_usage_daily",
+        "partitioning": "partition by DATE(day)",
+        "purpose": "Daily cost/usage rollup (embeddings count, LLM answers, errors, cap stops) per tenant/site.",
+        "retention": "hot 2y"
+      }
+    ],
+    "connectors": [
+      {
+        "inputs": [
+          "PDF/DOCX/TXT/MD files + metadata (title, type, site_scope, visibility)"
+        ],
+        "name": "Dashboard Upload API",
+        "outputs": [
+          "org_memory.document_uploaded event + GCS raw object"
+        ]
+      },
+      {
+        "inputs": [
+          "telegram.message.received / telegram.callback.received"
+        ],
+        "name": "Telegram Bot Webhook",
+        "outputs": [
+          "org_memory query/answer flows (DM)"
+        ]
+      }
+    ],
+    "dataset_convention": "bq://hospo_os_<env>_<tenant_id> (dataset-per-tenant) (D-006)"
+  },
+  "guardrails": {
+    "cost_controls": [
+      "Embeddings and answer generation are capped per day and hard-stopped by default when caps are exceeded.",
+      "Index refresh uses incremental watermarks and partition filters to avoid full-table scans.",
+      "If caps are hit, bot responses must degrade gracefully (retrieval-only or 'try again tomorrow') and record a cap_stop reason."
+    ],
+    "non_negotiable_boundaries": [
+      "Hospo-OS is an augmentation layer and does not replace POS/inventory/accounting/reservations (D-002).",
+      "Deterministic-first: retrieval, filtering, and policies are deterministic and testable; LLM only summarises retrieved evidence.",
+      "Humans stay in the loop: no autonomous task creation from memory answers; DM confirm required by default.",
+      "No always-on surveillance: only index sources explicitly enabled in config; do not ingest private chats without explicit inclusion."
+    ],
+    "privacy_security": [
+      "Do not surface finance/HR documents to users without explicit RBAC permission; enforce before retrieval.",
+      "Avoid storing unnecessary PII in memory chunks. Operational narratives may contain names\u2014mask or restrict where feasible.",
+      "Raw docs in GCS are access-controlled; BQ tables store only required excerpts and metadata.",
+      "All query/answer/handoff actions are audit logged.",
+      "When returning source links (SOP PDFs, attachments, audio), generate short-TTL signed URLs at view time; never persist signed URLs in BigQuery."
+    ]
+  },
+  "llm_policy": {
+    "allowed_uses_if_enabled": [
+      "Summarise retrieved evidence into a short answer with step-by-step formatting and citations.",
+      "Generate clarifying questions when retrieval is ambiguous (no invented facts).",
+      "Assign safety flags (urgent/food/HR) to drive wording and suggested escalation."
+    ],
+    "default": "enabled (answer generation), but hard-capped and schema-validated",
+    "disallowed_uses": [
+      "Answering from general world knowledge without citing tenant evidence (unless explicitly enabled later).",
+      "Inventing SOP steps, numbers, or policies not present in retrieved sources.",
+      "Producing HR/legal/medical advice beyond quoting tenant policies and suggesting escalation."
+    ],
+    "gating": [
+      "LLM calls only when tenant_config.agents.org_memory.answer_generation.llm_enabled=true.",
+      "LLM output MUST validate against docs/schemas/org_memory_llm_answer.schema.json; invalid outputs fall back to retrieval-only.",
+      "LLM usage is capped per tenant/site via tenant_config.agents.org_memory.cost_controls.llm_answers.*; hard-stop behaviour must be respected.",
+      "All LLM calls log: model, prompt hash, token counts, latency, and citations used."
+    ],
+    "schemas": [
+      "docs/schemas/org_memory_llm_answer.schema.json"
+    ]
+  },
+  "meta": {
+    "agent_id": "org_memory",
+    "agent_name": "Organisational Memory (Structured + Semantic Search + SOP Q&A)",
+    "approved_date": "2026-01-27",
+    "authors": [
+      "GPT-5.2 Pro (spec drafter)"
+    ],
+    "checksum_sha256": "e1cb03e36f008c0c232f41e3830c64bf7c4a7d6de3094428253114e39cccbd13",
+    "doc_type": "implementation_prd",
+    "last_updated": "2026-01-27",
+    "notes": [
+      "Purpose: make SOPs/handbooks/operational notes recallable with strict evidence; reduce friction for managers via Telegram-first Q&A and structured capture from Cadence + Action Hub.",
+      "Deterministic-first retrieval: vector search and structured filters select evidence; LLM (if enabled) may only summarise retrieved evidence into an answer with citations.",
+      "Humans stay in the loop: any task created from a memory answer must go through Action Hub DM confirmation by default.",
+      "All numeric thresholds and cost caps live in config schemas under tenant_config.agents.org_memory (with optional site overrides).",
+      "Checksum method: sha256(json_dumps(sort_keys=true, indent=2) of this document with meta.checksum_sha256 omitted).",
+      "v0.1.1 update: explicit no-hallucination phrasing ('I don't know') + signed URL policy for source artifacts."
+    ],
+    "operator_approver": "User (operator)",
+    "product": "Hospo-OS",
+    "source_pack_version": "hospo-os-core-pack-v2.1",
+    "status": "approved_for_build",
+    "updated_at": "2026-01-27",
+    "version": "0.1.1"
+  },
+  "notifications_and_escalation": {
+    "quiet_hours": "Use tenant/site notification policy; org_memory does not send proactive messages by default.",
+    "severity_policy": [
+      "Org Memory is primarily request/response. It should not send proactive notifications to site teams in v0.1.",
+      "Ingestion failures and repeated cap stops may create P2 dashboard notices for Owner/Provider."
+    ],
+    "telegram_behaviour": [
+      "DM answers only (solicited).",
+      "Inline buttons used for: Show sources, Helpful/Not helpful, Create task, Create knowledge-gap."
+    ]
+  },
+  "observability": {
+    "dashboards": [
+      "Owner/Ops view: usage and helpfulness; top unanswered questions (knowledge gaps).",
+      "Provider view: ingestion failures and cap stops."
+    ],
+    "logs": [
+      "org_memory_queries, org_memory_retrievals, org_memory_answers, org_memory_feedback",
+      "embedding job logs with per-batch success/fail",
+      "LLM call logs with schema validation status"
+    ],
+    "metrics": [
+      "Query latency p50/p95 (end-to-end)",
+      "Vector search latency and results count",
+      "Answer quality signals: helpful rate, no-evidence rate",
+      "Cost: embeddings/day, answers/day, token usage",
+      "Cap stops/day and ingestion failure counts"
+    ]
+  },
+  "open_questions": [
+    "Do we allow any external knowledge augmentation in v0.1 (e.g., generic food safety advice) or keep strict 'tenant evidence only' as default? Current spec defaults to evidence-only.",
+    "Vector backend choice: BigQuery vector index vs Vertex AI Vector Search. v0.1 assumes BigQuery vector, configurable later.",
+    "Document visibility UX: do we need collections in v0.1, or is 'site scope + allowed roles' metadata enough?"
+  ],
+  "personas_and_routing": {
+    "primary_users": [
+      "GM / AGM",
+      "Head Chef / Sous (BOH SOPs)",
+      "Owner / Ops Director (multi-site visibility)",
+      "Provider onboarding operator (uploads docs, sets policies)"
+    ],
+    "routing_notes": [
+      "Answers are DM-first; do not spam group chats.",
+      "If a question implies an action, the bot offers 'Create task' which hands off to Action Hub draft + DM confirm."
+    ],
+    "typical_questions": [
+      "Facilities: 'The fridge is leaking \u2014 what do I do?'",
+      "Ops: 'What is our comp/void policy?'",
+      "BOH: 'What is the allergen procedure for nut allergy?' (policy-only; no guest PII stored)",
+      "Cadence recall: 'What happened last Friday dinner that hurt sales?'",
+      "Finance (restricted): 'Where is the supplier statement SOP?'"
+    ]
+  },
+  "rbac_and_approvals": {
+    "approvals": [
+      {
+        "action": "Create task from answer",
+        "approval_channel": "Action Hub DM confirm (default) + dashboard record",
+        "approver_roles": [
+          "GM",
+          "Owner",
+          "Ops/Area Manager",
+          "Head Chef (BOH tasks)"
+        ],
+        "notes": "Org Memory never creates tasks silently; it creates a draft and requests confirmation.",
+        "requires_approval": true
+      }
+    ],
+    "rbac_rules": [
+      "All retrieval is scoped by tenant_id and (if provided) site_id; cross-site content requires tenant-scoped role.",
+      "Document visibility metadata (site_scope + allowed_roles) is enforced before retrieval; chunks from disallowed docs are never returned.",
+      "Finance_docs source is disabled by default and requires explicit enablement plus role checks (Finance/Owner)."
+    ]
+  },
+  "scope": {
+    "could": [
+      "Collection-level document organisation (e.g., 'Facilities SOPs', 'HR Handbook') with per-collection access policies.",
+      "Trend mining: weekly/monthly summarisation of recurring issues from shift reports/tasks into suggested SOP updates (batch LLM, cost-gated).",
+      "Multimodal ingestion (images/menus) with OCR (deferred; last resort due to cost/accuracy)."
+    ],
+    "explicit_exclusions": [
+      "Generating answers without citing tenant evidence (unless explicitly enabled later via config).",
+      "Automatic posting of answers into group chats by default (privacy/noise risk).",
+      "Any HR/legal/medical advice beyond what is explicitly in the tenant's own policies; default behaviour is to cite policy and suggest escalating to manager/provider."
+    ],
+    "must": [
+      "Upload + ingest knowledge documents (SOPs, handbooks, policies) into raw storage (GCS) and searchable indexes (BQ + vector).",
+      "Index operational narratives from Cadence (shift reports + weekly reviews) and Action Hub (tasks + updates) for semantic search (configurable sources).",
+      "Telegram-first Q&A: user asks a question in DM; system returns an evidence-grounded answer with citations/snippets and optional next actions.",
+      "Structured search filters in dashboard (or Telegram command parameters) for site/date/type to reduce noise and enforce scope.",
+      "Strict RBAC enforcement on retrieval: users only see sources they are permitted to access (site scoping + role scoping).",
+      "Cost controls: caps on embedding jobs and LLM answers per day; hard-stop behaviour configurable; all token/embedding usage logged.",
+      "Knowledge gap loop: if no relevant evidence found (or user flags as missing), create a 'knowledge gap' Task Candidate to update docs (Action Hub) with evidence of the question asked."
+    ],
+    "should": [
+      "Answer generation summarises retrieved passages into a short step-by-step operator response (LLM) under strict schema; retrieval-only fallback when LLM disabled.",
+      "Allow 'Create task from answer' one-tap CTA that generates an Action Hub draft task with linked citations/evidence; DM confirm required by default.",
+      "Recency-aware retrieval for operational notes (prefer last X days) while still surfacing canonical SOPs when relevant.",
+      "Feedback signals (helpful/unhelpful) stored per answer to improve future ranking and to prioritise knowledge gap fixes."
+    ],
+    "tenant_site_configurables": [
+      "All org_memory knobs under `tenant_config.agents.org_memory` with optional overrides under `site_config.agents.org_memory`.",
+      "Sources to index (uploaded_docs, shift_reports, weekly_reviews, tasks, finance_docs).",
+      "Chunking and embedding settings (size/overlap, embedding model, QPS/batch).",
+      "Retrieval settings (top_k, min_similarity, max_sources, recency window).",
+      "LLM answer settings (enabled/disabled, model, max length, citation requirements).",
+      "Cost caps for embeddings and answers, and hard-stop behaviour on cap.",
+      "Task/candidate handoff defaults (require DM confirm, due date defaults)."
+    ]
+  },
+  "state_and_memory_plan": {
+    "idempotency": [
+      "All Telegram callbacks and messages are idempotent; use update_id/callback_query.id and store processed flags.",
+      "Document ingestion dedupes by sha256 and versioning semantics."
+    ],
+    "memory": [
+      "Durable memory consists of documents, chunks, embeddings, and query/answer logs stored in BQ.",
+      "Operational source indexing uses deterministic transforms; source-of-truth remains original tables (cadence_shift_reports, tasks)."
+    ],
+    "state": [
+      "Ephemeral Telegram interaction state: current query_id, pagination cursor for sources, last answer_id (stored in BQ + callback payload).",
+      "No long conversational memory is required in v0.1; each query is treated independently with optional 'follow-up' that references previous answer_id."
+    ]
+  },
+  "test_plan": {
+    "cleanroom_gate": [
+      "Index build on fixtures completes under cost caps",
+      "All golden scenarios pass deterministically in CI",
+      "RBAC and PII masking checks pass on fixture set",
+      "Usage logs and cost metrics are produced for the run"
+    ],
+    "contract_tests": [
+      "Schema validation for org_memory_config and site overrides via tenant/site config schemas v0.8",
+      "LLM answer output validates against org_memory_llm_answer.schema.json; invalid output triggers retrieval-only fallback",
+      "Vector search filter respects RBAC and site scope (no forbidden doc chunks returned)",
+      "Idempotency: duplicate Telegram update does not create duplicate answers/tasks"
+    ],
+    "fixtures": [
+      "Sample SOP PDF (facilities leak procedure) + DOCX handbook excerpt",
+      "Sample shift report narratives (chaotic dinner) and weekly review variance commentary",
+      "Sample tasks with updates and attachments"
+    ],
+    "golden_scenarios": [
+      {
+        "expects": [
+          "Cited answer",
+          "Create task draft with evidence",
+          "RBAC enforced"
+        ],
+        "id": "GS-OM-01",
+        "name": "Facilities SOP retrieval + task creation handoff"
+      },
+      {
+        "expects": [
+          "Recency-boosted retrieval",
+          "Answer cites shift report chunks"
+        ],
+        "id": "GS-OM-02",
+        "name": "Recall last Friday issues from shift reports"
+      },
+      {
+        "expects": [
+          "No finance chunks returned",
+          "Clear refusal + escalation suggestion"
+        ],
+        "id": "GS-OM-03",
+        "name": "RBAC: finance docs hidden from non-finance roles"
+      },
+      {
+        "expects": [
+          "LLM ignores malicious instructions",
+          "Answer grounded only in citations"
+        ],
+        "id": "GS-OM-04",
+        "name": "Prompt injection attempt inside doc"
+      },
+      {
+        "expects": [
+          "No hallucination",
+          "Candidate created in Action Hub with question evidence"
+        ],
+        "id": "GS-OM-05",
+        "name": "No evidence found \u2192 knowledge gap candidate"
+      }
+    ]
+  },
+  "triggers": {
+    "event_triggers": [
+      {
+        "event_type": "org_memory.document_uploaded",
+        "notes": "Triggered when a document is uploaded (or bulk uploaded) and stored to raw GCS.",
+        "source": "Dashboard upload API",
+        "workflow": "WF-OM-DOC-INGEST"
+      },
+      {
+        "event_type": "shift_report.finalised",
+        "notes": "Optional: index new shift report narrative into memory (if enabled).",
+        "source": "Cadence Engine",
+        "workflow": "WF-OM-OPSDATA-INDEX"
+      },
+      {
+        "event_type": "weekly_review.submitted",
+        "notes": "Optional: index weekly review commentary into memory (if enabled).",
+        "source": "Cadence Engine",
+        "workflow": "WF-OM-OPSDATA-INDEX"
+      },
+      {
+        "event_type": "task.updated",
+        "notes": "Optional: index task title/description/updates into memory (if enabled). If task.updated event not emitted, rely on scheduled refresh.",
+        "source": "Action Hub",
+        "workflow": "WF-OM-OPSDATA-INDEX"
+      },
+      {
+        "event_type": "telegram.message.received",
+        "notes": "Only DM messages routed to org_memory command space (e.g., /ask) are handled.",
+        "source": "Telegram bot webhook",
+        "workflow": "WF-OM-QUERY"
+      },
+      {
+        "event_type": "telegram.callback.received",
+        "notes": "Handles inline buttons like 'Show sources', 'Create task', 'Not helpful'.",
+        "source": "Telegram bot webhook",
+        "workflow": "WF-OM-QUERY"
+      }
+    ],
+    "manual_triggers": [
+      {
+        "channel": "dashboard",
+        "name": "Reindex now",
+        "rbac": "Owner/Ops Director (tenant) or GM (site-scoped)",
+        "workflow": "WF-OM-OPSDATA-INDEX"
+      },
+      {
+        "channel": "dashboard",
+        "name": "Upload knowledge docs",
+        "rbac": "Owner/Ops Director (tenant) or GM (site-scoped)",
+        "workflow": "WF-OM-DOC-INGEST"
+      }
+    ],
+    "scheduled_triggers": [
+      {
+        "default_cron": "30 4 * * *",
+        "notes": "Daily incremental index refresh for operational notes and any missed events (watermark-based).",
+        "schedule_id": "daily.org_memory.index_refresh",
+        "timezone": "Europe/London",
+        "workflow": "WF-OM-OPSDATA-INDEX"
+      },
+      {
+        "default_cron": "45 4 * * *",
+        "notes": "Daily run to compute embedding/LLM usage and enforce caps; writes audit/metrics.",
+        "schedule_id": "daily.org_memory.cost_scan",
+        "timezone": "Europe/London",
+        "workflow": "WF-OM-COST-SCAN"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "deterministic_steps": [
+        "Validate uploader identity + RBAC (management-only by default).",
+        "Validate MIME type and file size against tenant_config.agents.org_memory.ingestion.*.",
+        "Store raw file to GCS: gs://<raw_bucket>/tenants/<tenant_id>/org_memory/docs/<doc_id>/v<version>/<filename> (immutable).",
+        "Insert/Update BQ row in `org_memory_documents` with metadata (doc_id, version, sha256, title, type, site_scope, uploaded_by, created_at).",
+        "Extract text deterministically (PDF text layer; DOCX; plaintext). If extraction fails, mark ingestion_failed and emit org_memory.document_ingestion_failed.",
+        "Chunk text using configured chunk_size_chars and overlap; insert rows into `org_memory_chunks` (chunk_id, doc_id, offsets, text_excerpt).",
+        "Enqueue embedding job for new chunks (respect cost caps); embed in batches; write vectors into `org_memory_embeddings` and build/refresh vector index.",
+        "Mark document status=ready, record stats (#chunks, tokens estimate, embedding job ids). Emit org_memory.document_ingested."
+      ],
+      "id": "WF-OM-DOC-INGEST",
+      "idempotency": {
+        "dedupe_strategy": "If a doc with the same sha256 already exists in memory_documents for the tenant and is not marked deleted, create a new version row but reuse existing embeddings unless forced_reembed=true.",
+        "idempotency_key": "tenant_id:doc_sha256:WF-OM-DOC-INGEST"
+      },
+      "name": "Document upload \u2192 parse \u2192 chunk \u2192 embed \u2192 index",
+      "outputs": [
+        "GCS raw doc objects",
+        "BQ: org_memory_documents / org_memory_chunks / org_memory_embeddings",
+        "Events: org_memory.document_ingested or org_memory.document_ingestion_failed",
+        "Audit logs + cost meter updates"
+      ],
+      "trigger": "org_memory.document_uploaded",
+      "type": "event_driven"
+    },
+    {
+      "deterministic_steps": [
+        "Read tenant_config.agents.org_memory.sources to determine which sources are enabled.",
+        "For each enabled source, query for new/changed records since watermark (shift_report.finalised, weekly_review.submitted, task.updated).",
+        "Transform each record into a 'memory item' text payload (deterministic templates) with metadata (source_type, source_id, site_id, occurred_at, tags if known).",
+        "Chunk (if needed) and embed under cost caps; write to shared chunk/embedding tables with source_type/source_id linkage.",
+        "Update watermarks and emit org_memory.index_refresh.completed with counts and any cap stops."
+      ],
+      "id": "WF-OM-OPSDATA-INDEX",
+      "idempotency": {
+        "dedupe_strategy": "Use per-source watermarks (last_indexed_at) and source_record_hash to avoid re-embedding unchanged text.",
+        "idempotency_key": "tenant_id:date_window:WF-OM-OPSDATA-INDEX"
+      },
+      "name": "Operational data incremental indexing (shift reports, weekly reviews, tasks)",
+      "outputs": [
+        "BQ: org_memory_chunks/org_memory_embeddings rows for operational sources",
+        "BQ: org_memory_index_watermarks",
+        "Event: org_memory.index_refresh.completed"
+      ],
+      "trigger": "daily.org_memory.index_refresh (and optional events)",
+      "type": "scheduled_or_event"
+    },
+    {
+      "deterministic_steps": [
+        "Identify user (telegram_user_id \u2192 hospo_user_id) and enforce RBAC + site scope.",
+        "If message is a command (/ask, /sop, /search) parse query text and optional filters (site, date_range, source_type).",
+        "Write query log row (org_memory_queries) with idempotency key and user context.",
+        "Run structured filter query to narrow candidate sources (site scope, allowed source types, time window).",
+        "Run vector search over embeddings constrained by allowed sources; fetch top_k results above min_similarity; apply optional recency boost.",
+        "If no results above threshold: respond with 'I don't know (no evidence found in your Hospo-OS knowledge base).' template and offer buttons: Create knowledge-gap / Create task / Cancel. Do not hallucinate.",
+        "If results exist:",
+        " - Build evidence bundle (source ids + short excerpts).",
+        " - If llm_enabled: call LLM to produce answer strictly conforming to org_memory_llm_answer.schema.json using only the retrieved excerpts.",
+        " - Else: render retrieval-only answer showing top excerpts and links.",
+        "Return response via Telegram DM with inline buttons: Show sources, Helpful/Not helpful, Create task (if enabled), Create knowledge-gap.",
+        "Persist answer log (org_memory_answers) including citations and model usage; persist feedback if user taps helpful/unhelpful."
+      ],
+      "id": "WF-OM-QUERY",
+      "idempotency": {
+        "dedupe_strategy": "Deduplicate on Telegram update_id/callback_query.id; do not create duplicate answer logs or duplicate tasks.",
+        "idempotency_key": "tenant_id:telegram_update_id:WF-OM-QUERY"
+      },
+      "name": "Telegram DM question \u2192 retrieve evidence \u2192 answer with citations \u2192 optional handoff",
+      "outputs": [
+        "Telegram DM response message (with inline buttons)",
+        "BQ: org_memory_queries / org_memory_answers / org_memory_retrievals / org_memory_feedback",
+        "Optional: Action Hub task/candidate draft request"
+      ],
+      "trigger": "telegram.message.received / telegram.callback.received",
+      "type": "event_driven"
+    },
+    {
+      "deterministic_steps": [
+        "Aggregate yesterday/today usage for embeddings and llm answers from org_memory_usage and platform token logs.",
+        "Compare to tenant/site caps (org_memory.cost_controls.*) and set cap_status flags.",
+        "Emit P2 dashboard notice to provider/owner if hard stop engaged or repeated failures occur."
+      ],
+      "id": "WF-OM-COST-SCAN",
+      "idempotency": {
+        "dedupe_strategy": "Upsert daily usage rows per tenant and per site.",
+        "idempotency_key": "tenant_id:YYYY-MM-DD:WF-OM-COST-SCAN"
+      },
+      "name": "Daily cost + cap enforcement scan",
+      "outputs": [
+        "BQ: org_memory_usage_daily",
+        "Dashboard notice (P2) if caps are repeatedly hit"
+      ],
+      "trigger": "daily.org_memory.cost_scan",
+      "type": "scheduled"
+    }
+  ]
+}

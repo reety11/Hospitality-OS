@@ -1,0 +1,569 @@
+envelope_schema:
+  event_id: string (uuid)
+  event_type: string (dot-separated)
+  occurred_at: RFC3339 timestamp
+  received_at: RFC3339 timestamp
+  tenant_id: string
+  site_id: string | null
+  source_system: string
+  source_record_id: string | null
+  correlation_id: string | null
+  idempotency_key: string
+  payload: object (event-type specific)
+topics:
+- name: hospo-events
+  routing: single topic; consumers filter by event_type attribute
+- name: hospo-agent-runs
+  routing: optional topic for agent run requests and status
+events:
+- event_type: invoice.received
+  domain: finance
+  description: Inbound provider received message with one or more invoice attachments;
+    raw files stored to GCS.
+  typical_producers:
+  - InboundEmailIngestor
+  typical_consumers:
+  - VirtualController
+  - OverheadSentinel
+- event_type: invoice.processed
+  domain: finance
+  description: Invoice successfully extracted and normalised into BigQuery.
+  typical_producers:
+  - InvoiceExtractor
+  typical_consumers:
+  - VirtualController
+  - OverheadSentinel
+- event_type: ledger.snapshot.ready
+  domain: finance
+  description: Accounting ledger snapshot imported (e.g., Xero GL extract).
+  typical_producers:
+  - AccountingConnector
+  typical_consumers:
+  - VirtualController
+- event_type: vat.period.updated
+  domain: finance
+  description: VAT period config or snapshot updated for a tenant/entity.
+  typical_producers:
+  - VirtualController
+  typical_consumers:
+  - VirtualController
+- event_type: stocktake.completed
+  domain: inventory
+  description: A stocktake has been completed and posted in inventory system.
+  typical_producers:
+  - InventoryConnector
+  typical_consumers:
+  - MarginGuardian
+  - VirtualController
+- event_type: purchase.order.received
+  domain: inventory
+  description: Purchase order or delivery note imported.
+  typical_producers:
+  - InventoryConnector
+  typical_consumers:
+  - MarginGuardian
+  - PrepPlanner
+- event_type: recipe.updated
+  domain: inventory
+  description: Recipe/BOM changed in inventory system.
+  typical_producers:
+  - InventoryConnector
+  typical_consumers:
+  - MarginGuardian
+  - PrepPlanner
+  - BasketBuilder
+- event_type: supplier.price.updated
+  domain: inventory
+  description: Supplier item price changed materially (or detected from invoices).
+  typical_producers:
+  - InventoryConnector
+  - InvoiceExtractor
+  typical_consumers:
+  - MarginGuardian
+  - OverheadSentinel
+  - VirtualController
+- event_type: pos.check.closed
+  domain: pos
+  description: A check/bill is closed in POS.
+  typical_producers:
+  - POSConnector
+  typical_consumers:
+  - ServiceSentinel
+  - MarginGuardian
+  - VirtualController
+  - LabourOptimizer
+- event_type: pos.item.voided
+  domain: pos
+  description: Item void/comp recorded (with reason if available).
+  typical_producers:
+  - POSConnector
+  typical_consumers:
+  - ServiceSentinel
+  - VirtualController
+- event_type: kds.backlog.changed
+  domain: service
+  description: Kitchen backlog/ticket-time proxy updated (from KDS if integrated).
+  typical_producers:
+  - KDSConnector
+  typical_consumers:
+  - ServiceSentinel
+- event_type: reservation.created
+  domain: reservations
+  description: New reservation created.
+  typical_producers:
+  - ReservationsConnector
+  typical_consumers:
+  - ReservationsYRO
+  - ServiceSentinel
+  - DemandDriver
+- event_type: reservation.updated
+  domain: reservations
+  description: Reservation modified (party size/time/notes).
+  typical_producers:
+  - ReservationsConnector
+  typical_consumers:
+  - ReservationsYRO
+  - ServiceSentinel
+- event_type: reservation.cancelled
+  domain: reservations
+  description: Reservation cancelled.
+  typical_producers:
+  - ReservationsConnector
+  typical_consumers:
+  - ReservationsYRO
+  - DemandDriver
+- event_type: table.status.changed
+  domain: service
+  description: Table status changed (seated/ordered/mains/dessert/paid).
+  typical_producers:
+  - TableMgmtConnector
+  - POSConnector
+  typical_consumers:
+  - ServiceSentinel
+  - ReservationsYRO
+- event_type: rota.published
+  domain: labour
+  description: Schedule published in rota tool.
+  typical_producers:
+  - RotaConnector
+  typical_consumers:
+  - LabourOptimizer
+  - ServiceSentinel
+- event_type: timeclock.shift.closed
+  domain: labour
+  description: Shift clock-out recorded.
+  typical_producers:
+  - RotaConnector
+  typical_consumers:
+  - LabourOptimizer
+  - VirtualController
+- event_type: campaign.sent
+  domain: marketing
+  description: A marketing campaign was sent (email/SMS).
+  typical_producers:
+  - MarketingConnector
+  typical_consumers:
+  - DemandDriver
+  - ExecutiveAdvisor
+- event_type: direct_booking.share.changed
+  domain: marketing
+  description: Direct vs aggregator booking share changed materially.
+  typical_producers:
+  - ReservationsConnector
+  typical_consumers:
+  - ReservationsYRO
+  - DemandDriver
+- event_type: haccp.check.submitted
+  domain: compliance
+  description: HACCP checklist submitted (with optional photos).
+  typical_producers:
+  - ComplianceConnector
+  - Dashboard
+  typical_consumers:
+  - ComplianceGuardian
+  - ExecutiveAdvisor
+- event_type: temperature.reading.recorded
+  domain: compliance
+  description: Temperature reading recorded (manual or IoT).
+  typical_producers:
+  - ComplianceConnector
+  - IoTGateway
+  typical_consumers:
+  - ComplianceGuardian
+- event_type: energy.meter.reading.ingested
+  domain: facilities
+  description: Smart meter interval data ingested.
+  typical_producers:
+  - EnergyConnector
+  typical_consumers:
+  - FacilitiesOptimizer
+  - VirtualController
+- event_type: utility.bill.ingested
+  domain: facilities
+  description: Utility bill ingested (PDF or structured).
+  typical_producers:
+  - InvoiceExtractor
+  - UtilitiesConnector
+  typical_consumers:
+  - FacilitiesOptimizer
+  - OverheadSentinel
+  - VirtualController
+- event_type: supplier_statement.processed
+  domain: finance
+  description: Supplier monthly account statement has been classified and parsed to
+    extract referenced invoice list into BigQuery. Statements are not treated as spend.
+  typical_producers:
+  - VirtualController
+  typical_consumers:
+  - VirtualController
+  - DataQualityMonitor
+- event_type: data_quality.invoice_coverage.low
+  domain: data_quality
+  description: Signal that invoice coverage for a site/supplier is incomplete or degraded
+    (e.g., expected cadence missed). Downstream agents should reduce confidence and
+    annotate outputs.
+  typical_producers:
+  - VirtualController
+  typical_consumers:
+  - MarginGuardian
+  - VirtualController
+- event_type: grn.discrepancy.detected
+  domain: inventory
+  description: Goods Received discrepancy detected (received qty differs from PO qty).
+    Triggers under-delivery/credit recovery workflow.
+  typical_producers:
+  - InventoryConnector
+  typical_consumers:
+  - VirtualController
+- event_type: whatsapp.message.received
+  domain: messaging
+  description: Inbound WhatsApp message received via provider webhook (e.g., Twilio);
+    raw stored to GCS and normalised to BigQuery.
+  typical_producers:
+  - NotificationProviderWebhook
+  typical_consumers:
+  - ActionHub
+- event_type: task_candidate.created
+  domain: ops
+  description: A Task Candidate was created (triage queue item) from a low-signal
+    source (e.g., ambient WhatsApp).
+  typical_producers:
+  - ActionHub
+  typical_consumers:
+  - ActionHub
+  - Dashboard
+- event_type: telegram.message.received
+  domain: messaging
+  description: Inbound Telegram message update received via Telegram Bot webhook;
+    raw payload stored in GCS and normalised to BigQuery.
+  typical_producers:
+  - TelegramBotGateway
+  typical_consumers:
+  - ActionHub
+- event_type: telegram.callback.received
+  domain: messaging
+  description: Inbound Telegram callback query received from inline buttons (pagination,
+    confirm/create, task updates).
+  typical_producers:
+  - TelegramBotGateway
+  typical_consumers:
+  - ActionHub
+- event_type: email.action_forward.received
+  domain: messaging
+  description: Forwarded email received in the Action Hub capture inbox (Option B
+    first-line comment); raw email stored in GCS and normalised for draft creation.
+  typical_producers:
+  - InboundEmailIngestor
+  typical_consumers:
+  - ActionHub
+- event_type: shift_report.submitted
+  domain: cadence
+  description: A shift report was submitted (structured). Consumed by Action Hub to
+    create Task Candidates from the Follow Ups / Actions section.
+  typical_producers:
+  - CadenceEngine
+  typical_consumers:
+  - ActionHub
+  - CadenceEngine
+- event_type: shift_report.prompted
+  domain: cadence
+  description: Shift report claim prompt posted for a given site/service; may be pinned
+    until resolved.
+  typical_producers:
+  - CadenceEngine
+  typical_consumers:
+  - CadenceEngine
+- event_type: shift_report.claimed
+  domain: cadence
+  description: A user claimed responsibility for a shift report (single author) or
+    a FOH/BOH section (split mode).
+  typical_producers:
+  - CadenceEngine
+  typical_consumers:
+  - CadenceEngine
+- event_type: shift_report.section.submitted
+  domain: cadence
+  description: A FOH or BOH section was submitted in split mode.
+  typical_producers:
+  - CadenceEngine
+  typical_consumers:
+  - CadenceEngine
+- event_type: shift_report.finalised
+  domain: cadence
+  description: Shift report was finalised (full or partial) at submission or deadline
+    scan.
+  typical_producers:
+  - CadenceEngine
+  typical_consumers:
+  - CadenceEngine
+- event_type: forecast.prompted
+  domain: cadence
+  description: Weekly forecasting window opened/prompted; typically includes deep
+    link to forecast entry UI.
+  typical_producers:
+  - CadenceEngine
+  typical_consumers:
+  - CadenceEngine
+- event_type: forecast.submitted
+  domain: cadence
+  description: A forecast version was submitted for approval or direct use (depending
+    on config).
+  typical_producers:
+  - CadenceEngine
+  typical_consumers:
+  - CadenceEngine
+- event_type: forecast.approved
+  domain: cadence
+  description: A forecast version was approved by a configured approver.
+  typical_producers:
+  - CadenceEngine
+  typical_consumers:
+  - CadenceEngine
+- event_type: forecast.rejected
+  domain: cadence
+  description: A forecast version was rejected with comments; requires resubmission
+    as a new version.
+  typical_producers:
+  - CadenceEngine
+  typical_consumers:
+  - CadenceEngine
+- event_type: weekly_review.prompted
+  domain: cadence
+  description: Weekly review prompt sent to configured reviewer roles.
+  typical_producers:
+  - CadenceEngine
+  typical_consumers:
+  - CadenceEngine
+- event_type: weekly_review.submitted
+  domain: cadence
+  description: A weekly review version was submitted with snapshot metrics and commentary.
+  typical_producers:
+  - CadenceEngine
+  typical_consumers:
+  - CadenceEngine
+- event_type: cadence.booking_snapshot.created
+  domain: cadence
+  description: Booking snapshot stored for future service dates to enable booking
+    pace modelling.
+  typical_producers:
+  - CadenceEngine
+  typical_consumers:
+  - CadenceEngine
+- event_type: org_memory.document_uploaded
+  domain: memory
+  description: A knowledge document was uploaded and ingestion has been requested.
+  typical_producers:
+  - DashboardUploadAPI
+  - OnboardingAgent
+  typical_consumers:
+  - OrgMemory
+- event_type: org_memory.document_ingested
+  domain: memory
+  description: Document ingestion completed successfully; chunks/embeddings available.
+  typical_producers:
+  - OrgMemory
+  typical_consumers:
+  - OrgMemory
+  - Platform
+- event_type: org_memory.document_ingestion_failed
+  domain: memory
+  description: Document ingestion failed; includes failure reason.
+  typical_producers:
+  - OrgMemory
+  typical_consumers:
+  - OrgMemory
+  - Platform
+- event_type: org_memory.index_refresh.completed
+  domain: memory
+  description: Incremental indexing refresh finished (counts + cap stops).
+  typical_producers:
+  - OrgMemory
+  typical_consumers:
+  - OrgMemory
+  - Platform
+- event_type: org_memory.query_received
+  domain: memory
+  description: A user query was received (Telegram DM or dashboard search).
+  typical_producers:
+  - TelegramBot
+  - Dashboard
+  typical_consumers:
+  - OrgMemory
+- event_type: org_memory.answer_generated
+  domain: memory
+  description: An answer was returned (retrieval-only or LLM-generated) with citations.
+  typical_producers:
+  - OrgMemory
+  typical_consumers:
+  - OrgMemory
+  - Platform
+  - ActionHub (optional handoff)
+- event_type: org_memory.knowledge_gap_created
+  domain: memory
+  description: A knowledge gap was logged and handed off to Action Hub as candidate/task.
+  typical_producers:
+  - OrgMemory
+  typical_consumers:
+  - ActionHub
+  - OrgMemory
+- event_type: onboarding.invite.created
+  domain: onboarding
+  description: An admin created a staff invite token (Telegram deep link).
+  typical_producers:
+  - OnboardingAgent
+  typical_consumers:
+  - OnboardingAgent
+- event_type: onboarding.invite.claimed
+  domain: onboarding
+  description: A staff user claimed an invite token and was bound to a Hospo-OS user
+    record.
+  typical_producers:
+  - OnboardingAgent
+  typical_consumers:
+  - ActionHub
+  - CadenceEngine
+  - OrgMemory
+- event_type: onboarding.invite.revoked
+  domain: onboarding
+  description: An unclaimed invite token was revoked.
+  typical_producers:
+  - OnboardingAgent
+  typical_consumers:
+  - OnboardingAgent
+- event_type: security.telegram_user.deactivated
+  domain: security
+  description: A bound Telegram user was deactivated; no longer eligible for assignments/notifications.
+  typical_producers:
+  - OnboardingAgent
+  typical_consumers:
+  - ActionHub
+  - CadenceEngine
+  - Notifier
+- event_type: notification.queued
+  domain: notifications
+  description: A notification was queued (e.g., due to quiet hours).
+  typical_producers:
+  - Notifier
+  typical_consumers:
+  - Notifier
+- event_type: notification.delivered
+  domain: notifications
+  description: A notification was delivered successfully to a channel.
+  typical_producers:
+  - Notifier
+  typical_consumers:
+  - AuditLogger
+- event_type: notification.suppressed
+  domain: notifications
+  description: A notification was suppressed/dropped by policy.
+  typical_producers:
+  - Notifier
+  typical_consumers:
+  - AuditLogger
+schedules:
+- schedule_id: daily.flash.finance
+  cron: 0 7 * * *
+  timezone: Europe/London
+  description: Daily finance flash (controller).
+- schedule_id: weekly.pack.finance
+  cron: 0 7 * * MON
+  timezone: Europe/London
+  description: Weekly controller pack + overhead watchlist.
+- schedule_id: weekly.pack.margin
+  cron: 0 8 * * MON
+  timezone: Europe/London
+  description: Weekly margin pack; deeper analysis if recent stocktake.
+- schedule_id: daily.ops.digest
+  cron: 0 10 * * *
+  timezone: Europe/London
+  description: Daily ops digest (non-urgent insights).
+- schedule_id: month_end.close
+  cron: 0 8 1 * *
+  timezone: Europe/London
+  description: Month-end rollups and executive pack.
+- schedule_id: vat.reminders
+  cron: 0 9 * * *
+  timezone: Europe/London
+  description: VAT due-date reminder checks.
+- schedule_id: weekly.pack.action_hub
+  cron: 0 9 * * MON
+  timezone: Europe/London
+  description: Weekly Action Hub digest and triage reminders (bundled).
+- schedule_id: daily.action_hub.sla_scan
+  cron: 15 9 * * *
+  timezone: Europe/London
+  description: 'Daily SLA scan: due-soon/overdue detection, acknowledgement gates,
+    escalation decisions (service-window aware).'
+- schedule_id: daily.org_memory.index_refresh
+  cron: 30 4 * * *
+  timezone: Europe/London
+  description: Daily incremental index refresh for operational sources and missed
+    events.
+- schedule_id: daily.org_memory.cost_scan
+  cron: 45 4 * * *
+  timezone: Europe/London
+  description: Daily cost/cap scan and usage rollups for org_memory.
+notes:
+- Events should be idempotent. Consumers must dedupe using idempotency_key.
+- Workflows should write agent run records and Insight/Task outputs per system_contracts.md.
+- schedule_id: cadence.booking_pace.snapshot
+  cron: 0 6 * * *
+  timezone: Europe/London
+  description: Daily OpenTable booking snapshot capture for booking pace modelling
+    (default 06:00 local).
+- schedule_id: cadence.weekly_forecast.prompt
+  cron: 0 9 * * THU
+  timezone: Europe/London
+  description: Weekly forecast prompt (default Thu 09:00 local).
+- schedule_id: cadence.weekly_review.prompt
+  cron: 0 9 * * MON
+  timezone: Europe/London
+  description: Weekly review prompt (default Mon 09:00 local).
+- schedule_id: cadence.shift_report.deadline_scan
+  cron: 0 2 * * *
+  timezone: Europe/London
+  description: Shift report deadline scan/finalisation (default 02:00 local).
+
+- event: alert.created
+  description: Alert record persisted from an agent output.
+
+- event: alert.opened
+  description: User opened the alert detail view (NEW->READ).
+
+- event: alert.snoozed
+  description: User snoozed alert until a future time.
+
+- event: alert.dismissed
+  description: User dismissed alert with a reason.
+
+- event: alert.assigned
+  description: User assigned alert to another user's inbox.
+
+- event: alert.task_created
+  description: Task created from an alert; alert links to task.
+
+- event: alert.reminder.sent
+  description: Reminder DM sent for unread P1 alert beyond SLA.
+
+- event: task.status.undone
+  description: User performed Undo to reopen a recently completed task or revert a dismissed alert.

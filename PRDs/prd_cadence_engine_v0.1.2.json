@@ -1,0 +1,727 @@
+{
+  "context": {
+    "goals": [
+      "Make shift reporting fast enough that teams actually do it (voice-first for narrative modules; minimal typing).",
+      "Store forecasts/reports/reviews as structured records with full audit/version history and evidence context.",
+      "Provide forecast suggestions using deterministic, explainable methods (recent actuals + booking pace + SPH).",
+      "Circulate the right summary to the right people at the right time (service-window aware, low noise).",
+      "Create a recallable operational memory: semantic search over historical shift reports and weekly reviews.",
+      "Feed Action Hub with actionable follow-ups (candidates, not automatic tasks) so important items get done."
+    ],
+    "non_goals": [
+      "Not a replacement for BI/financial reporting tools; v0.1 provides operational snapshots and narrative context.",
+      "Not an autonomous staffing/rota builder (labour optimiser is a separate agent). Cadence can suggest labour targets only as guidance.",
+      "Not a POS/reservations/accounting replacement; Cadence reads data and captures operator inputs.",
+      "Not a compliance enforcement tool; it supports routines but cannot guarantee completion.",
+      "No LLM-generated numbers or forecasts; LLM may summarise and tag only."
+    ],
+    "operating_assumptions": [
+      "Primary daily users are managers (GM/AGM/Head Chef/Sous) and owners/ops leadership; staff role is out of scope for v0.1.",
+      "Businesses vary widely in how they currently forecast and report; v0.1 must be configurable and onboarding-led.",
+      "Forecasting is typically by day and service (lunch/dinner). Default driver is Covers \u00d7 SPH; sales-only mode supported.",
+      "Shift reports are most valuable on chaotic nights; the UX must keep friction low even then.",
+      "Approvals may be required for forecasts (owner/ops director) depending on client culture; approvals are configurable per tenant/site."
+    ],
+    "problem_statement": "Restaurants often run critical weekly and per-shift processes (forecasting, shift reports, weekly reviews) in unstructured formats (emails, WhatsApp, ad-hoc spreadsheets). This creates admin burden, poor recall, low-quality insight, and missed follow-ups. When reporting is slow/painful, details get glossed over and actions are lost. Cadence Engine standardises and streamlines these rituals while keeping them operator-friendly.",
+    "target_customer_segment": "UK premium casual + fine dining restaurants and small groups (1\u201310 sites)."
+  },
+  "data_contracts": {
+    "canonical_tables": {
+      "cadence_booking_snapshots": {
+        "description": "Daily snapshot of bookings for future dates to enable booking pace modelling.",
+        "primary_key": [
+          "tenant_id",
+          "site_id",
+          "snapshot_date",
+          "service_date",
+          "service_name"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "site_id",
+          "snapshot_date",
+          "service_date",
+          "service_name",
+          "booked_covers",
+          "booked_count",
+          "source",
+          "raw_gcs_uri"
+        ]
+      },
+      "cadence_forecast_versions": {
+        "description": "One row per submitted forecast version for a site+week; immutable versions with approval state.",
+        "primary_key": [
+          "tenant_id",
+          "forecast_version_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "forecast_version_id",
+          "site_id",
+          "week_start_date",
+          "status",
+          "created_at",
+          "created_by_user_id",
+          "submitted_at",
+          "approved_at",
+          "approved_by_user_id",
+          "driver_mode",
+          "payload_json",
+          "assumptions_text",
+          "evidence_bundle_json"
+        ]
+      },
+      "cadence_prompt_log": {
+        "description": "Audit log of prompts (claim prompts, DMs, reminders) for cadence workflows.",
+        "primary_key": [
+          "tenant_id",
+          "prompt_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "prompt_id",
+          "site_id",
+          "prompt_type",
+          "channel",
+          "sent_at",
+          "provider_message_id",
+          "related_record_id",
+          "payload_json"
+        ]
+      },
+      "cadence_shift_report_sections": {
+        "description": "Optional FOH/BOH section rows for split reports; links to parent shift_report_id.",
+        "primary_key": [
+          "tenant_id",
+          "shift_report_id",
+          "section_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "shift_report_id",
+          "section_id",
+          "section_type",
+          "status",
+          "claimed_by_user_id",
+          "started_at",
+          "submitted_at",
+          "module_answers_json",
+          "followups_text",
+          "audio_refs_json"
+        ]
+      },
+      "cadence_shift_reports": {
+        "description": "One row per shift report instance (per site, service_date, service). Versioned via shift_report_version.",
+        "primary_key": [
+          "tenant_id",
+          "shift_report_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "shift_report_id",
+          "site_id",
+          "service_date",
+          "service_name",
+          "status",
+          "created_at",
+          "created_by_user_id",
+          "submitted_at",
+          "covers_actual",
+          "sales_actual_gbp",
+          "bookings_snapshot_json",
+          "weather_snapshot_json",
+          "template_id",
+          "module_answers_json",
+          "followups_text",
+          "evidence_bundle_json"
+        ]
+      },
+      "cadence_weekly_review_versions": {
+        "description": "One row per weekly review version (comments + snapshot + followups).",
+        "primary_key": [
+          "tenant_id",
+          "weekly_review_version_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "weekly_review_version_id",
+          "site_id",
+          "week_start_date",
+          "status",
+          "created_at",
+          "created_by_user_id",
+          "submitted_at",
+          "snapshot_json",
+          "commentary_json",
+          "followups_text",
+          "evidence_bundle_json"
+        ]
+      }
+    },
+    "raw_storage": {
+      "gcs_paths": [
+        "gs://<tenant_bucket>/raw/telegram/<date>/... (messages + media)",
+        "gs://<tenant_bucket>/raw/cadence/shift_reports/audio/<shift_report_id>/<module_id>.ogg",
+        "gs://<tenant_bucket>/raw/opentable/bookings_snapshots/<snapshot_date>.json"
+      ],
+      "notes": [
+        "Raw payloads are immutable; BigQuery stores pointers and extracted fields.",
+        "Audio is restricted-access; do not leak links into group chats."
+      ]
+    }
+  },
+  "guardrails": {
+    "cost_control": [
+      "STT usage is capped per tenant/day (config). If cap is hit, bot falls back to typed inputs.",
+      "LLM trend summary is disabled by default; enabled only when tenant sets caps and schedules."
+    ],
+    "deterministic_first": [
+      "Forecast suggestions and KPI computations must be deterministic SQL (no LLM).",
+      "LLM may only summarise text already present; it must not invent numbers or commitments.",
+      "All computed fields must have evidence references (BQ query job IDs or materialised view names)."
+    ],
+    "human_in_loop": [
+      "Forecast approval (if enabled) requires a human approver; reject requires comments.",
+      "Shift report is user-submitted; Cadence does not auto-submit a blank report.",
+      "Action creation from reports is candidate-only by default; tasks require triage acceptance (Action Hub)."
+    ],
+    "privacy_and_safety": [
+      "Do not store guest PII in shift reports; allow a free-text VIP note but prohibit names by policy (warning + redaction optional).",
+      "Avoid posting report/task details into group chats by default; DM-first.",
+      "Redact phone numbers/emails detected in free text before long-term storage (optional, configurable)."
+    ]
+  },
+  "llm_policy": {
+    "allowed_use_cases": [
+      {
+        "gates": [
+          "Only after report is submitted (no draft leakage).",
+          "Must include a confidence note if data coverage is low.",
+          "Token cap per report (config)."
+        ],
+        "name": "report_summary",
+        "purpose": "Summarise a submitted shift report or weekly review into a short circulation message.",
+        "schema": "docs/schemas/<to_add> (optional; may use deterministic template instead)"
+      },
+      {
+        "gates": [
+          "Batch processing only (bulk API) to control cost.",
+          "Outputs are candidates; no automatic tasks.",
+          "Hard cap on candidate count per period (config)."
+        ],
+        "name": "trend_spotting",
+        "purpose": "Weekly/monthly scan of reports to surface repeated issues and suggest root causes (candidate-only)."
+      }
+    ],
+    "default": "disabled",
+    "prohibited": [
+      "Generating numeric forecasts or targets.",
+      "Changing submitted report content without explicit user confirmation.",
+      "Using report data to message external parties."
+    ]
+  },
+  "meta": {
+    "agent_id": "cadence_engine",
+    "agent_name": "Cadence Engine (Forecasting + Shift Reports + Weekly Review)",
+    "approved_date": "2026-01-27",
+    "authors": [
+      "GPT-5.2 Pro (spec drafter)"
+    ],
+    "checksum_sha256": "2a9acbb28101206313020e9065db4ce69735eaee820fe8bb297e32598d683cf2",
+    "doc_type": "implementation_prd",
+    "last_updated": "2026-01-27",
+    "notes": [
+      "Primary intent: reduce site admin workload while capturing high-quality operational context into structured + semantically searchable records.",
+      "Telegram-first pilot UX: shift reports and weekly reviews are primarily done in Telegram (DM + group claim prompts); forecasting uses a mobile-first web page with Telegram deep links.",
+      "Deterministic-first: forecasts, variances, and KPIs are calculated in BigQuery/SQL; LLM is optional and used only for summaries/trend spotting under strict schemas and spend caps.",
+      "Voice is supported for shift-report module responses via speech-to-text (STT). STT runs asynchronously with a 'record next answer while transcribing' UX; fallback is typed responses.",
+      "Every forecast/report/review is versioned and immutable; approvals (when required) create new versions and are auditable.",
+      "Cadence Engine emits events consumed by Action Hub: shift report and weekly review Follow Ups / Actions become Task Candidates (capped; overflow supported).",
+      "v0.1.1 update: Telegram voice-note persistence to GCS + signed URL policy; consistent data-freshness markers in report templates."
+    ],
+    "operator_approver": "User (operator)",
+    "product": "Hospo-OS",
+    "source_pack_version": "hospo-os-core-pack-v2.1",
+    "status": "approved_for_build",
+    "updated_at": "2026-01-27",
+    "version": "0.1.1"
+  },
+  "notifications_and_escalation": {
+    "forecast_policy": {
+      "approval_requests": "dm_to_approver_role",
+      "rejection": "dm_to_submitter_with_comment",
+      "weekly_prompt_channel": "dm"
+    },
+    "principles": [
+      "Telegram DM-first; avoid noise in busy group threads.",
+      "Gentle reminders; the goal is friction reduction, not policing.",
+      "Service-window aware: do not spam during service unless configured."
+    ],
+    "shift_report_default_policy": {
+      "deadline_time_local_default": "02:00",
+      "escalation_chain": "GM is default escalation for missed reports; Owner/Ops optional (config).",
+      "prompt_offset_mins_default": 45,
+      "reminders": [
+        {
+          "channel": "group",
+          "type": "claim_prompt",
+          "when": "prompt_time"
+        },
+        {
+          "channel": "dm_to_claimant_if_claimed",
+          "type": "gentle_nudge_if_not_started",
+          "when": "end_of_service_minus_0"
+        },
+        {
+          "channel": "dm_to_gm",
+          "type": "deadline_approaching_if_unsubmitted",
+          "when": "deadline_minus_60"
+        },
+        {
+          "channel": "dm_to_gm",
+          "type": "missed_or_partial_notice",
+          "when": "deadline"
+        }
+      ]
+    },
+    "weekly_review_policy": {
+      "missed_review": "single nudge next day; then stop (avoid policing).",
+      "weekly_prompt_channel": "dm"
+    }
+  },
+  "observability": {
+    "alerts": [
+      "STT failure spike (P3) to provider admin.",
+      "Booking snapshot job failures (P3).",
+      "Forecast approvals backlog (P2 digest)."
+    ],
+    "metrics": [
+      "Shift report completion rate (per service, per role).",
+      "Median time-to-submit after prompt.",
+      "Forecast accuracy: forecast vs actual variance by day/service.",
+      "Weekly review completion rate.",
+      "STT spend per tenant/week and average latency."
+    ],
+    "run_logs": [
+      "Every prompt send, submission, approval decision, and transcription job writes to agent_runs + cadence_prompt_log.",
+      "STT latency and failure rates logged per tenant to tune UX and cost."
+    ]
+  },
+  "open_questions": [
+    {
+      "configurable": false,
+      "default_assumption": "Web page for numeric entry; Telegram deep link; Telegram-only could be v0.2.",
+      "id": "CE-OQ-001",
+      "question": "Should forecasting be fully doable in Telegram (no web page) for v0.1, or keep web as default?"
+    },
+    {
+      "configurable": true,
+      "default_assumption": "Start capturing forward immediately; no backfill required; pace model is low-confidence until enough history accrues.",
+      "id": "CE-OQ-002",
+      "question": "What backfill window should booking pace snapshots use at onboarding (0 vs 30 days)?"
+    },
+    {
+      "configurable": true,
+      "default_assumption": "Approval off by default; enable per tenant when needed.",
+      "id": "CE-OQ-003",
+      "question": "Do we want weekly review approval by default, or only for larger multi-site groups?"
+    }
+  ],
+  "rbac_and_approvals": {
+    "forecast_permissions": {
+      "approve": {
+        "configurable": true,
+        "default_roles": [
+          "Owner",
+          "Ops/Area Manager"
+        ]
+      },
+      "edit_and_submit": [
+        "GM",
+        "Owner",
+        "Ops/Area Manager"
+      ],
+      "view_history": [
+        "GM",
+        "Owner",
+        "Ops/Area Manager"
+      ]
+    },
+    "roles_in_scope_v0_1": [
+      "Owner",
+      "Ops/Area Manager",
+      "GM",
+      "Head Chef",
+      "AGM (optional)"
+    ],
+    "shift_report_permissions": {
+      "claim_in_group": [
+        "GM",
+        "AGM",
+        "Head Chef",
+        "Sous (if configured)"
+      ],
+      "submit": [
+        "GM",
+        "AGM",
+        "Head Chef",
+        "Sous (if configured)"
+      ],
+      "view_all_site_reports": [
+        "GM",
+        "Owner",
+        "Ops/Area Manager"
+      ],
+      "view_boh_sections": [
+        "Head Chef",
+        "GM",
+        "Owner",
+        "Ops/Area Manager"
+      ]
+    },
+    "weekly_review_permissions": {
+      "approve_optional": {
+        "configurable": true,
+        "default_roles": [
+          "Owner"
+        ]
+      },
+      "submit": [
+        "GM",
+        "Owner",
+        "Ops/Area Manager"
+      ]
+    }
+  },
+  "scope": {
+    "configurables": [
+      "Shift report prompt offset, deadline time, reminder policy, and whether prompt messages may be pinned.",
+      "Shift report template modules (choose up to N modules; default cap N=7).",
+      "FOH/BOH split on/off; separate claim vs single author.",
+      "Forecast driver mode: covers\u00d7SPH vs sales-only; granularity day+service vs day-only.",
+      "Approval requirement for forecasts and weekly reviews (role list).",
+      "Booking pace model parameters (lookback, min history, fallback behaviour).",
+      "STT provider settings, max audio duration, and cost caps."
+    ],
+    "could": [
+      "Full semantic chat over operational records (primarily belongs to Organisational Memory agent).",
+      "Photo/attachment capture within shift reports (incidents, maintenance evidence) as first-class evidence bundles.",
+      "Forecast scenario planning (best/base/worst) and event overlays (private dining, holidays)."
+    ],
+    "explicit_exclusions": [
+      "No automated ordering or supplier comms from forecast output in v0.1.",
+      "No automatic task creation from narrative modules; only Follow Ups / Actions feed candidates by default.",
+      "No attempt to compute a full accrual P&L from incomplete data in v0.1; weekly review snapshots must label confidence/coverage."
+    ],
+    "must": [
+      "Shift reports for each service (lunch/dinner) with configurable templates (module selection) and optional FOH/BOH split.",
+      "Telegram group claim prompt (optional pin/unpin) + DM workflow to complete and submit report; deadline-aware nudges.",
+      "Voice input for shift report module responses (STT) with async transcription and typed fallback.",
+      "Autofill operational metrics (sales/covers/SPH/bookings/weather) from connectors where available; allow 'pending' where not.",
+      "Mandatory Follow Ups / Actions module; on submission, emit structured follow-up bullets for Action Hub candidate creation (capped).",
+      "Weekly forecasting entry UI (mobile-first web page) with preloaded context (recent actuals, variance, bookings/pace).",
+      "Deterministic forecast suggestion generation (baseline from recent actuals + booking pace adjustment when available).",
+      "Forecast submission and approval workflow (optional); every submission saved as a new immutable version.",
+      "Weekly review prompt and submission (Telegram-first) with snapshot metrics and commentary; versioned; follow-ups feed Action Hub."
+    ],
+    "should": [
+      "Weekly/monthly trend spotting over shift reports and weekly reviews (LLM summariser under strict caps).",
+      "Booking pace visualisation: show current bookings vs expected final bookings using stored booking snapshots.",
+      "Report circulation rules: configurable recipients per artefact type (shift report summary, weekly review summary, forecast approval request).",
+      "Detect repeated missing BOH/FOH section completion and surface to GM (behavioural analytics)."
+    ]
+  },
+  "state_and_memory_plan": {
+    "conversation_state": [
+      "Shift report DM flow uses a deterministic state machine keyed by (tenant_id, site_id, service_date, service_name, section_type).",
+      "State is persisted in BigQuery (or Redis) so bot can resume after interruptions.",
+      "Each step transition is idempotent and driven by callback IDs / message IDs."
+    ],
+    "semantic_memory": [
+      "Store narrative text and derived tags in BQ for later semantic indexing.",
+      "Emit optional memory.upsert events so Organisational Memory can build vectors without Cadence knowing vector DB details."
+    ],
+    "versioning": [
+      "Forecasts and weekly reviews are immutable versions; editing creates a new version.",
+      "Shift reports are immutable once submitted; post-submission corrections create a corrected version referencing prior id."
+    ]
+  },
+  "test_plan": {
+    "cleanroom_gate": [
+      "Create a synthetic tenant/site config; run 'shift report' E2E with fixtures; verify records and events.",
+      "Run forecast UI submission with sample data; verify versioning and approval routing.",
+      "Run weekly review submission; verify action-hub candidate feed created."
+    ],
+    "contract_tests": [
+      "BigQuery tables exist with required fields and idempotent MERGE semantics.",
+      "Config validation: tenant/site configs validate against latest pointers; overrides merge correctly.",
+      "State machine: repeated callbacks/messages do not duplicate submissions.",
+      "Shift report submission emits shift_report.submitted event with correct payload shape.",
+      "Forecast approval transitions are correct and audit logged."
+    ],
+    "fixtures": [
+      "Telegram update fixtures: group message with @bot tag, callback query for claim, voice note message, DM confirmation.",
+      "POS/reservations fixtures: daily sales/covers time series; bookings snapshots for pace modelling.",
+      "Edge-case fixtures: missing labour data until close; partial FOH/BOH submission; claimed-not-started; STT unavailable."
+    ]
+  },
+  "triggers": {
+    "event_driven": [
+      {
+        "event_type": "telegram.message.received",
+        "notes": "Inbound messages and voice notes are stored to GCS and normalised; cadence bot state machine consumes updates.",
+        "used_for": [
+          "shift_report_flow",
+          "weekly_review_flow",
+          "claim_prompt_interactions"
+        ]
+      },
+      {
+        "event_type": "telegram.callback.received",
+        "notes": "Inline button callbacks drive deterministic state transitions; must be idempotent.",
+        "used_for": [
+          "pagination",
+          "claim_buttons",
+          "confirm_submit",
+          "edit_requests"
+        ]
+      }
+    ],
+    "manual": [
+      {
+        "channel": "telegram_dm",
+        "command": "/shiftreport",
+        "notes": "Start a shift report manually (if prompt missed)."
+      },
+      {
+        "channel": "telegram_dm",
+        "command": "/forecast",
+        "notes": "Open forecast deep link or show status of latest forecast."
+      },
+      {
+        "channel": "telegram_dm",
+        "command": "/weeklyreview",
+        "notes": "Start weekly review manually (if prompt missed)."
+      }
+    ],
+    "scheduled": [
+      {
+        "description": "For each site/service window, send claim prompt prompt_offset_mins before scheduled end.",
+        "frequency": "per service window (dynamic schedule; uses site_config.service_windows)",
+        "schedule_id": "cadence.shift_report.prompter"
+      },
+      {
+        "description": "Scan for unsubmitted/partial shift reports at the configured deadline time and finalise/flag as needed.",
+        "frequency": "daily (site local time)",
+        "schedule_id": "cadence.shift_report.deadline_scan"
+      },
+      {
+        "description": "Pull future bookings and store daily snapshots for pace modelling.",
+        "frequency": "daily (configurable; default 06:00 local)",
+        "schedule_id": "cadence.booking_pace.snapshot"
+      },
+      {
+        "description": "Notify managers that next-week forecast window is open; provide deep link to forecast UI.",
+        "frequency": "weekly (configurable; default Thu 09:00 local)",
+        "schedule_id": "cadence.weekly_forecast.prompt"
+      },
+      {
+        "description": "Prompt weekly performance review and capture commentary.",
+        "frequency": "weekly (configurable; default Mon 09:00 local)",
+        "schedule_id": "cadence.weekly_review.prompt"
+      }
+    ]
+  },
+  "workflows": {
+    "semantic_index_feed": {
+      "behaviour_v0_1": [
+        "Store full report text in BigQuery with stable document_id.",
+        "Optionally (feature-flag) compute embeddings and store in BQ vector table or external vector DB.",
+        "Emit memory.upsert event for each submitted report/review (if memory pipeline exists)."
+      ],
+      "data_freshness": {
+        "required_fields": [
+          "as_of_utc",
+          "source_system",
+          "site_id"
+        ]
+      },
+      "overview": "Persist report/review narrative and structured tags so Organisational Memory can provide semantic search and chat later."
+    },
+    "shift_report": {
+      "dm_completion_flow": {
+        "steps": [
+          "Bot preloads metrics (covers, sales, bookings, weather, prior comparable).",
+          "Bot asks each configured module question in sequence (max N modules).",
+          "For narrative modules, user may reply by voice note or text. On receipt of a voice note, the system immediately downloads the audio binary and stores it in GCS (raw zone) and references only the gs:// URI thereafter.",
+          "Bot transcribes voice asynchronously; proceeds to next question immediately.",
+          "At end, bot renders a formatted draft report (module-by-module) and asks to Confirm Submit or Edit by module.",
+          "On confirm, bot writes canonical records and emits shift_report.submitted event."
+        ],
+        "voice_transcription": {
+          "enabled_default": true,
+          "fallback": "If STT fails or is unavailable, bot instructs: 'Voice transcription is currently unavailable, please type your response.'",
+          "media_persistence": "Telegram media/file URLs must not be relied upon. On voice note receipt, download to GCS immediately; store gs:// URI; generate signed URL only for dashboard display.",
+          "rerun_policy": "No automatic infinite re-runs; allow single 'Re-record' option that replaces the prior audio reference and cancels previous pending job.",
+          "scope_v0_1": "Shift report modules only (tasks remain text-only in v0.1).",
+          "signed_url_policy": "Signed URL TTL is controlled by tenant_config.storage_security.signed_url_ttl_seconds; never persist signed URLs in BigQuery."
+        },
+        "who": "The claimant (single author) or each section owner (FOH/BOH)."
+      },
+      "followups_to_action_hub": {
+        "emission": {
+          "event_type": "shift_report.submitted",
+          "notes": "Cadence Engine does not create tasks directly; Action Hub creates candidates with caps/overflow.",
+          "payload_contract": "ShiftReportFollowupsEnvelope (see docs/system_contracts.md additions)"
+        },
+        "required": true,
+        "source": "Follow Ups / Actions module"
+      },
+      "group_claim_prompt": {
+        "anti_burying": "Primary mitigation is pinning (optional) plus DM reminders to the relevant role after claim window elapses.",
+        "claim_buttons": [
+          {
+            "id": "claim_single",
+            "label": "I'll do it"
+          },
+          {
+            "id": "claim_foh",
+            "label": "FOH section (claim)"
+          },
+          {
+            "id": "claim_boh",
+            "label": "BOH section (claim)"
+          }
+        ],
+        "claim_hold_policy": {
+          "behaviour": "If claimed but not started within hold window, prompt re-opens for others to claim (gentle; avoid spam).",
+          "config_path": "site_config.agents.cadence_engine.shift_reports.claim_hold_mins",
+          "default": 60
+        },
+        "default_prompt_offset_mins": {
+          "config_path": "site_config.agents.cadence_engine.shift_reports.prompt_offset_mins",
+          "default": 45
+        },
+        "pinning": {
+          "behaviour": "If enabled and bot has permission, pin claim prompt until a section is submitted or deadline passes; unpin on resolution.",
+          "config_path": "site_config.agents.cadence_engine.shift_reports.prompt_pin_enabled",
+          "enabled_by_default": false
+        },
+        "where": "Telegram group thread bound to site managers (or FOH/BOH groups if split)."
+      },
+      "overview": "Per service (lunch/dinner), capture a structured report with minimal friction, autofill metrics, voice-enabled narrative modules, and a mandatory Follow Ups / Actions section.",
+      "partial_submission_policy": {
+        "foh_boh_split": {
+          "behaviour": "At deadline, if only one section is submitted, finalise report as partial with explicit missing section marker; store completion metrics by section owner.",
+          "enabled": "configurable"
+        },
+        "single_author": {
+          "behaviour": "Report is either submitted or missed; if started but not submitted by deadline, bot asks to confirm submit with missing modules flagged."
+        }
+      },
+      "rendering_contract": {
+        "data_freshness_line_required": true,
+        "example": "Data updated as of: 2026-01-27T01:30:00Z (local: 01:30)"
+      },
+      "states": [
+        "unprompted",
+        "prompted_unclaimed",
+        "claimed",
+        "in_progress",
+        "submitted_partial",
+        "submitted_final",
+        "missed"
+      ]
+    },
+    "weekly_forecast": {
+      "approval_workflow": {
+        "config_path": "tenant_config.agents.cadence_engine.forecasting.require_approval",
+        "default": false,
+        "optional": true,
+        "rejection": "Rejection includes comments and requires a new submission version.",
+        "states": [
+          "draft",
+          "submitted",
+          "approved",
+          "rejected"
+        ]
+      },
+      "overview": "Managers enter next week's forecast (day+service). Cadence preloads context, suggests a starting forecast, supports approvals and versioning, and stores every version.",
+      "suggestion_engine": {
+        "baseline_rules": [
+          "covers_baseline = avg(actual_covers for same DOW+service over last lookback_weeks, excluding closures/outliers where possible)",
+          "sph_baseline = avg(actual_sph for same DOW+service over last lookback_weeks)",
+          "sales_suggested = covers_suggested * sph_suggested",
+          "If booking pace model has sufficient history: covers_suggested = max(covers_baseline, expected_final_bookings)"
+        ],
+        "booking_pace_definition": "Booking pace visualisation compares 'booked so far' vs 'expected final bookings' based on historical pickup curves. This accounts for bookings added after the forecast is finalised (e.g., forecast built Thu for next Thu).",
+        "confidence": {
+          "inputs": [
+            "history_coverage",
+            "pace_history_coverage",
+            "data_quality_flags"
+          ],
+          "output": "A 0\u20131 confidence score displayed to user; low confidence triggers a banner and disables auto-approval."
+        },
+        "default_driver": "covers_x_sph",
+        "deterministic": true
+      },
+      "targets_from_forecast": {
+        "behaviour_v0_1": "If labour_target_pct and cogs_target_pct are configured (or budgets provided), show derived daily targets. No downstream execution.",
+        "notes": "Targets are guidance only in v0.1; labour optimiser / procurement agents may consume later.",
+        "optional": true
+      },
+      "ui": {
+        "primary": "mobile_first_web",
+        "required_widgets": [
+          "Editable grid: day \u00d7 service rows (covers, SPH, sales derived).",
+          "Context panel: last 4\u20138 comparable services actuals, last forecast vs actual variance.",
+          "Bookings panel: current bookings for each day/service + pace-adjusted expected final bookings (if pace model ready)."
+        ],
+        "telegram_entry": "Deep link from Telegram DM (/forecast or weekly prompt)."
+      }
+    },
+    "weekly_review": {
+      "action_hub_feed": {
+        "default": "Follow Ups / Actions module only \u2192 candidates",
+        "notes": "Same cap/overflow behaviour as shift report feed (Action Hub config)."
+      },
+      "commentary_modules": [
+        "Big wins",
+        "Big issues",
+        "Drivers of major variances",
+        "Follow Ups / Actions (mandatory)"
+      ],
+      "overview": "Weekly performance snapshot + variance commentary captured with minimal friction; creates memory and feeds Action Hub follow-ups.",
+      "prompt": {
+        "channel": "telegram_dm",
+        "default_schedule": "Mon 09:00 local",
+        "recipient_roles": [
+          "GM",
+          "Owner",
+          "Ops/Area Manager (optional)"
+        ]
+      },
+      "snapshot_metrics": [
+        "Sales (POS) for week",
+        "Covers (reservations/POS) for week",
+        "SPH and trend",
+        "Labour hours (if available) and proxy labour cost (hours \u00d7 configured hourly_rate) when real cost unavailable",
+        "Forecast vs actual variance (if forecast exists)",
+        "Key notes: data coverage flags (e.g., labour incomplete, invoices lagging)"
+      ]
+    }
+  },
+  "version": "0.1.2",
+  "changelog": [
+    {
+      "version": "0.1.2",
+      "date": "2026-01-27",
+      "changes": [
+        "Voice guardrails: default max_single_clip_seconds reduced to 60 via cadence_engine_config v0.2; long clips rejected deterministically.",
+        "Final review supports per-module text edit and bounded per-module re-record to correct mistakes without restarting.",
+        "Explicitly log STT metering and cap enforcement events."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "$id": "https://hospo-os.local/schemas/virtual_controller_config.schema.v0.2.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "description": "Virtual Controller agent configuration block. Derived from legacy tenant_config.schema.json but without global notification_policy.",
+  "properties": {
+    "cash_buffer_rule": {
+      "properties": {
+        "mode": {
+          "enum": [
+            "fixed_gbp",
+            "pct_monthly_sales",
+            "pct_weekly_sales"
+          ],
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "confidence_thresholds": {
+      "properties": {
+        "strong_recommendation": {
+          "default": 0.85,
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "warn": {
+          "default": 0.7,
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "warn",
+        "strong_recommendation"
+      ],
+      "type": "object"
+    },
+    "config_version": {
+      "default": "0.2",
+      "type": "string"
+    },
+    "enable_statement_invoice_list_extraction": {
+      "default": true,
+      "type": "boolean"
+    },
+    "invoice_processing_windows_per_day": {
+      "default": 4,
+      "maximum": 24,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "overhead_thresholds": {
+      "properties": {
+        "baseline_window_days": {
+          "default": 56,
+          "type": "integer"
+        },
+        "impact_floor_gbp": {
+          "default": null,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "impact_floor_pct_sales": {
+          "default": 0.003,
+          "type": "number"
+        },
+        "variance_pct_threshold": {
+          "default": 0.2,
+          "type": "number"
+        }
+      },
+      "required": [
+        "baseline_window_days",
+        "variance_pct_threshold",
+        "impact_floor_pct_sales"
+      ],
+      "type": "object"
+    },
+    "subscription_owner_notify_floor_pct_sales": {
+      "default": 0.003,
+      "description": "Owner also notified when run-rate impact >= this % of sales",
+      "type": "number"
+    },
+    "vat": {
+      "properties": {
+        "reminder_offsets_days": {
+          "default": [
+            21,
+            7,
+            2
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "scheme": {
+          "enum": [
+            null,
+            "standard",
+            "cash_accounting",
+            "flat_rate",
+            "annual"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "config_version",
+    "invoice_processing_windows_per_day",
+    "confidence_thresholds",
+    "overhead_thresholds"
+  ],
+  "title": "Virtual Controller Config (v0.2)",
+  "type": "object"
+}

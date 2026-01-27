@@ -1,0 +1,58 @@
+{
+  "$id": "https://hospo-os.local/schemas/action_hub_llm_digest.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Schema-validated output for optional LLM digest summarisation. Must not invent numbers; should summarise provided tasks only.",
+  "properties": {
+    "caveats": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "summary_bullets": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "type": "array"
+    },
+    "top_focus": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "headline": {
+            "type": "string"
+          },
+          "recommended_next_step": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "headline",
+          "why",
+          "recommended_next_step"
+        ],
+        "type": "object"
+      },
+      "maxItems": 10,
+      "minItems": 0,
+      "type": "array"
+    }
+  },
+  "required": [
+    "summary_bullets",
+    "top_focus"
+  ],
+  "title": "Action Hub LLM Digest Output",
+  "type": "object"
+}

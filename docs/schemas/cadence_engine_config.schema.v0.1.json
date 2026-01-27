@@ -1,0 +1,532 @@
+{
+  "$id": "https://hospo-os.local/schemas/cadence_engine_config.schema.v0.1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Tenant-level configuration for Cadence Engine (forecasting + shift reports + weekly review). Thresholds and golden rules live here (D-031).",
+  "properties": {
+    "circulation": {
+      "additionalProperties": false,
+      "properties": {
+        "forecast_recipient_roles": {
+          "default": [
+            "Owner",
+            "Ops/Area Manager"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "shift_report_recipient_roles": {
+          "default": [
+            "GM",
+            "Owner"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "weekly_review_recipient_roles": {
+          "default": [
+            "Owner",
+            "Ops/Area Manager"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "shift_report_recipient_roles",
+        "weekly_review_recipient_roles",
+        "forecast_recipient_roles"
+      ],
+      "type": "object"
+    },
+    "config_version": {
+      "default": "0.1",
+      "type": "string"
+    },
+    "enabled": {
+      "default": true,
+      "type": "boolean"
+    },
+    "forecasting": {
+      "additionalProperties": false,
+      "properties": {
+        "approvals": {
+          "additionalProperties": false,
+          "properties": {
+            "approver_roles": {
+              "default": [
+                "Owner"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "require_approval": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "require_approval",
+            "approver_roles"
+          ],
+          "type": "object"
+        },
+        "booking_pace": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "fallback_mode": {
+              "default": "baseline_only",
+              "enum": [
+                "baseline_only",
+                "use_current_bookings_only"
+              ],
+              "type": "string"
+            },
+            "horizon_days": {
+              "default": 14,
+              "maximum": 60,
+              "minimum": 7,
+              "type": "integer"
+            },
+            "min_history_weeks": {
+              "default": 6,
+              "maximum": 52,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pace_lookback_weeks": {
+              "default": 12,
+              "maximum": 52,
+              "minimum": 4,
+              "type": "integer"
+            },
+            "snapshot_time_local": {
+              "default": "06:00",
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "snapshot_time_local",
+            "horizon_days",
+            "pace_lookback_weeks",
+            "min_history_weeks",
+            "fallback_mode"
+          ],
+          "type": "object"
+        },
+        "driver_mode": {
+          "default": "covers_x_sph",
+          "enum": [
+            "covers_x_sph",
+            "sales_only"
+          ],
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "granularity": {
+          "default": "day_service",
+          "enum": [
+            "day_service",
+            "day_only"
+          ],
+          "type": "string"
+        },
+        "lookback_weeks": {
+          "default": 8,
+          "maximum": 52,
+          "minimum": 4,
+          "type": "integer"
+        },
+        "suggestion_use_booking_pace": {
+          "default": true,
+          "type": "boolean"
+        },
+        "targets": {
+          "additionalProperties": false,
+          "properties": {
+            "cogs_target_pct_of_sales": {
+              "default": null,
+              "description": "Optional; if set, derive daily COGS/procurement targets from sales forecast.",
+              "maximum": 1,
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "labour_target_pct_of_sales": {
+              "default": null,
+              "description": "Optional; if set, derive daily labour targets from sales forecast.",
+              "maximum": 1,
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "labour_target_pct_of_sales",
+            "cogs_target_pct_of_sales"
+          ],
+          "type": "object"
+        },
+        "weekly_prompt": {
+          "additionalProperties": false,
+          "properties": {
+            "day_of_week": {
+              "default": "thu",
+              "enum": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ],
+              "type": "string"
+            },
+            "time_local": {
+              "default": "09:00",
+              "type": "string"
+            }
+          },
+          "required": [
+            "day_of_week",
+            "time_local"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "enabled",
+        "driver_mode",
+        "granularity",
+        "lookback_weeks",
+        "suggestion_use_booking_pace",
+        "booking_pace",
+        "approvals",
+        "targets"
+      ],
+      "type": "object"
+    },
+    "shift_reports": {
+      "additionalProperties": false,
+      "properties": {
+        "claim_hold_mins": {
+          "default": 60,
+          "description": "If claimed but not started within this window, claim may be released/reopened.",
+          "maximum": 240,
+          "minimum": 15,
+          "type": "integer"
+        },
+        "deadline_time_local": {
+          "default": "02:00",
+          "description": "Local time HH:MM by which the report should be submitted (hard stop for prompts).",
+          "type": "string"
+        },
+        "default_modules_selected": {
+          "default": [
+            "service_overview",
+            "ops_issues",
+            "boh_quality",
+            "followups_actions"
+          ],
+          "description": "Tenant default module list (per shift report). Must include followups_actions if require_followups_module=true.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "max_modules": {
+          "default": 7,
+          "description": "Max modules enabled in a template (cap to control friction).",
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "modules_library": {
+          "default": [
+            "service_overview",
+            "guest_feedback",
+            "vip_notes",
+            "incidents",
+            "ops_issues",
+            "boh_quality",
+            "stock_86",
+            "labour_notes",
+            "maintenance",
+            "cash_variances",
+            "followups_actions"
+          ],
+          "description": "List of allowed module IDs that a tenant may choose from.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prompt_offset_mins": {
+          "default": 45,
+          "description": "Minutes before scheduled service end to post claim prompt.",
+          "maximum": 240,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "prompt_pin_enabled": {
+          "default": false,
+          "description": "If true and bot has permission, pin claim prompts until resolved.",
+          "type": "boolean"
+        },
+        "reminders": {
+          "additionalProperties": false,
+          "properties": {
+            "deadline_minus_mins_dm_to_gm": {
+              "default": 60,
+              "maximum": 360,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "enable_dm_nudges": {
+              "default": true,
+              "type": "boolean"
+            },
+            "max_nudges_per_report": {
+              "default": 3,
+              "maximum": 10,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "enable_dm_nudges",
+            "deadline_minus_mins_dm_to_gm",
+            "max_nudges_per_report"
+          ],
+          "type": "object"
+        },
+        "require_followups_module": {
+          "default": true,
+          "type": "boolean"
+        },
+        "template_mode": {
+          "default": "single",
+          "enum": [
+            "single",
+            "foh_boh_split"
+          ],
+          "type": "string"
+        },
+        "voice": {
+          "additionalProperties": false,
+          "properties": {
+            "daily_audio_seconds_cap": {
+              "default": 1800,
+              "maximum": 14400,
+              "minimum": 60,
+              "type": "integer"
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "max_single_clip_seconds": {
+              "default": 120,
+              "maximum": 300,
+              "minimum": 10,
+              "type": "integer"
+            },
+            "per_report_audio_seconds_cap": {
+              "default": 600,
+              "maximum": 3600,
+              "minimum": 30,
+              "type": "integer"
+            },
+            "stt_provider": {
+              "default": "faster_whisper_cloudrun",
+              "enum": [
+                "faster_whisper_cloudrun",
+                "openai_whisper_api",
+                "telegram_premium_native"
+              ],
+              "type": "string"
+            },
+            "stt_timeout_seconds": {
+              "default": 60,
+              "maximum": 300,
+              "minimum": 5,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "enabled",
+            "stt_provider",
+            "max_single_clip_seconds",
+            "per_report_audio_seconds_cap",
+            "daily_audio_seconds_cap",
+            "stt_timeout_seconds"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "enabled",
+        "prompt_offset_mins",
+        "deadline_time_local",
+        "claim_hold_mins",
+        "prompt_pin_enabled",
+        "max_modules",
+        "template_mode",
+        "require_followups_module",
+        "voice",
+        "reminders",
+        "modules_library",
+        "default_modules_selected"
+      ],
+      "type": "object"
+    },
+    "weekly_review": {
+      "additionalProperties": false,
+      "properties": {
+        "approvals": {
+          "additionalProperties": false,
+          "properties": {
+            "approver_roles": {
+              "default": [
+                "Owner"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "require_approval": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "require_approval",
+            "approver_roles"
+          ],
+          "type": "object"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "reviewer_roles": {
+          "default": [
+            "GM"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "schedule": {
+          "additionalProperties": false,
+          "properties": {
+            "day_of_week": {
+              "default": "mon",
+              "enum": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ],
+              "type": "string"
+            },
+            "time_local": {
+              "default": "09:00",
+              "type": "string"
+            }
+          },
+          "required": [
+            "day_of_week",
+            "time_local"
+          ],
+          "type": "object"
+        },
+        "variance_thresholds": {
+          "additionalProperties": false,
+          "properties": {
+            "covers_pct": {
+              "default": 0.05,
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "labour_pct_points": {
+              "default": 2.0,
+              "description": "Labour % variance threshold in percentage points (pp).",
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            "sales_pct": {
+              "default": 0.05,
+              "description": "Prompt for commentary when weekly sales variance exceeds this fraction (e.g., 0.05 = 5%).",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "sph_pct": {
+              "default": 0.05,
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "sales_pct",
+            "covers_pct",
+            "sph_pct",
+            "labour_pct_points"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "enabled",
+        "schedule",
+        "reviewer_roles",
+        "approvals",
+        "variance_thresholds"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "config_version",
+    "enabled",
+    "shift_reports",
+    "forecasting",
+    "weekly_review"
+  ],
+  "title": "Cadence Engine Config v0.1",
+  "type": "object"
+}

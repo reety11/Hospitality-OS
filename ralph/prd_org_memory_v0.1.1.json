@@ -1,0 +1,168 @@
+{
+  "branchName": "agent/org_memory/v0.1.1",
+  "description": "Implement org_memory v0.1.1 per PRD spec and build plan; Telegram-first v0.1 pack.",
+  "project": "Hospo-OS",
+  "userStories": [
+    {
+      "acceptanceCriteria": [
+        "Repo passes `./scripts/validate.sh` (lint + unit tests).",
+        "FastAPI app exposes GET /healthz returning {ok:true}.",
+        "Create `hospo_os/org_memory/` package with README describing mission, non-goals (not a general internet chatbot; not a DMS).",
+        "Register agent_id 'org_memory' in any agent discovery list used by the platform runtime (if present)."
+      ],
+      "description": "See Build Plan acceptance criteria; implement without drift.",
+      "id": "OM-001",
+      "notes": "Verify with: ./scripts/validate.sh",
+      "passes": false,
+      "priority": "P0",
+      "title": "Org Memory scaffold + healthcheck + linting"
+    },
+    {
+      "acceptanceCriteria": [
+        "Config loader reads `tenant_config.agents.org_memory` and applies `site_config.agents.org_memory` overrides.",
+        "Config validates against `docs/schemas/org_memory_config.schema.latest.json` and site overrides schema.",
+        "Repo validation ensures tenant/site config schemas latest pointers now reference v0.8 (with org_memory)."
+      ],
+      "description": "See Build Plan acceptance criteria; implement without drift.",
+      "id": "OM-002",
+      "notes": "Verify with: ./scripts/validate.sh, pytest -k org_memory_config",
+      "passes": false,
+      "priority": "P0",
+      "title": "Config loader + schema validation (tenant/site v0.8)"
+    },
+    {
+      "acceptanceCriteria": [
+        "Define BQ DDL/migration scripts for: org_memory_documents, org_memory_chunks, org_memory_embeddings, org_memory_queries, org_memory_answers, org_memory_feedback, org_memory_index_watermarks, org_memory_usage_daily.",
+        "Tables include partitioning/clustering as specified in PRD.",
+        "Idempotent migrations: re-run does not error or duplicate."
+      ],
+      "description": "See Build Plan acceptance criteria; implement without drift.",
+      "id": "OM-003",
+      "notes": "Verify with: pytest -k org_memory_tables",
+      "passes": false,
+      "priority": "P0",
+      "title": "BigQuery tables + migrations for org_memory core model"
+    },
+    {
+      "acceptanceCriteria": [
+        "Uploaded docs are stored at gs://<bucket>/tenants/<tenant_id>/org_memory/docs/<doc_id>/v<version>/<filename>.",
+        "Compute sha256 and persist in org_memory_documents; enforce dedupe/versioning semantics.",
+        "Access controls: bucket/object ACLs are not public; only service account and approved roles can generate signed URLs."
+      ],
+      "description": "See Build Plan acceptance criteria; implement without drift.",
+      "id": "OM-004",
+      "notes": "Verify with: pytest -k org_memory_gcs",
+      "passes": false,
+      "priority": "P1",
+      "title": "GCS raw storage contract for uploaded docs (immutable + versioned)"
+    },
+    {
+      "acceptanceCriteria": [
+        "Support extraction for PDF text layer, DOCX, plaintext/markdown (v0.1).",
+        "Chunking uses tenant-configured size/overlap and writes chunks to org_memory_chunks with stable chunk_id.",
+        "If extraction fails: mark ingestion_failed and emit org_memory.document_ingestion_failed; do not create empty chunks."
+      ],
+      "description": "See Build Plan acceptance criteria; implement without drift.",
+      "id": "OM-005",
+      "notes": "Verify with: pytest -k org_memory_chunking",
+      "passes": false,
+      "priority": "P1",
+      "title": "Deterministic text extraction + chunking pipeline"
+    },
+    {
+      "acceptanceCriteria": [
+        "Embed new chunks in batches, respecting org_memory.cost_controls.embeddings caps and qps.",
+        "Write embeddings to org_memory_embeddings with embedding_model and vector_dim validated.",
+        "If caps exceeded and hard_stop=true: stop embedding, record cap_stop_reason, and leave remaining chunks unembedded.",
+        "All embedding runs log counts, latency, and failures."
+      ],
+      "description": "See Build Plan acceptance criteria; implement without drift.",
+      "id": "OM-006",
+      "notes": "Verify with: pytest -k org_memory_embeddings",
+      "passes": false,
+      "priority": "P1",
+      "title": "Embedding job runner with cost caps + logging"
+    },
+    {
+      "acceptanceCriteria": [
+        "Implement retrieval API: given (tenant_id, user_id, query_text, filters) returns top_k chunks above min_similarity.",
+        "Retrieval filters enforce RBAC before vector search results are returned (no forbidden chunks leak).",
+        "Apply site preference and recency boost for operational sources (configurable).",
+        "Persist retrieval log rows referencing returned chunk_ids and scores."
+      ],
+      "description": "See Build Plan acceptance criteria; implement without drift.",
+      "id": "OM-007",
+      "notes": "Verify with: pytest -k org_memory_retrieval",
+      "passes": false,
+      "priority": "P1",
+      "title": "Vector search retrieval with RBAC + structured filters"
+    },
+    {
+      "acceptanceCriteria": [
+        "Implement Telegram DM query flow: user asks a question; system enforces RBAC and site scope before retrieval.",
+        "Run structured + vector retrieval to build an evidence bundle; only use retrieved evidence in any LLM summary.",
+        "If no evidence above threshold: respond with explicit text: 'I don't know (no evidence found in your Hospo-OS knowledge base).' and offer buttons: Create knowledge gap / Create task / Cancel.",
+        "When returning links to source artifacts (PDFs/attachments): generate signed URLs on demand; do not persist signed URLs.",
+        "Add contract tests: no-evidence response, evidence-only answer schema validation, and prompt-injection fixture that must not override system rules."
+      ],
+      "description": "See Build Plan acceptance criteria; implement without drift.",
+      "id": "OM-008",
+      "notes": "Verify with: pytest -k org_memory_telegram",
+      "passes": false,
+      "priority": "P1",
+      "title": "Telegram /ask flow: DM question \u2192 evidence-grounded answer with citations (explicit no-hallucination)"
+    },
+    {
+      "acceptanceCriteria": [
+        "Inline buttons exist: Helpful, Not helpful, Create knowledge gap, Create task (if enabled).",
+        "Feedback is stored in org_memory_feedback and linked to answer_id.",
+        "Knowledge gap creates Action Hub Task Candidate with question text + retrieval summary evidence."
+      ],
+      "description": "See Build Plan acceptance criteria; implement without drift.",
+      "id": "OM-009",
+      "notes": "Verify with: pytest -k org_memory_feedback",
+      "passes": false,
+      "priority": "P1",
+      "title": "Inline buttons + feedback loop (helpful/unhelpful + knowledge gap)"
+    },
+    {
+      "acceptanceCriteria": [
+        "When user taps Create task, org_memory sends a draft request to Action Hub (internal contract) including citations as evidence bundle.",
+        "Action Hub performs DM confirm by default and creates Task on confirm.",
+        "Handoff is idempotent: repeated taps do not create duplicates."
+      ],
+      "description": "See Build Plan acceptance criteria; implement without drift.",
+      "id": "OM-010",
+      "notes": "Verify with: pytest -k org_memory_handoff",
+      "passes": false,
+      "priority": "P1",
+      "title": "Create task from answer handoff (Action Hub draft + DM confirm)"
+    },
+    {
+      "acceptanceCriteria": [
+        "Indexing job reads enabled sources and embeds new/changed narrative under caps.",
+        "Watermarks prevent reprocessing unchanged records.",
+        "Records are tagged with source_type/source_id/site_id so citations can reference original objects."
+      ],
+      "description": "See Build Plan acceptance criteria; implement without drift.",
+      "id": "OM-011",
+      "notes": "Verify with: pytest -k org_memory_ops_index",
+      "passes": false,
+      "priority": "P1",
+      "title": "Operational source indexing (shift reports + weekly reviews + tasks) with watermarks"
+    },
+    {
+      "acceptanceCriteria": [
+        "Add fixtures and tests for GS-OM-01..GS-OM-05 as defined in PRD.",
+        "Include prompt-injection test: model ignores malicious doc instructions and cites only allowed sources.",
+        "Cleanroom gate script outputs a report proving caps respected and logs produced."
+      ],
+      "description": "See Build Plan acceptance criteria; implement without drift.",
+      "id": "OM-012",
+      "notes": "Verify with: pytest -k GS_OM",
+      "passes": false,
+      "priority": "P1",
+      "title": "Golden scenarios + contract tests + cleanroom gate"
+    }
+  ]
+}

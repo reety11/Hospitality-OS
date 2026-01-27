@@ -1,0 +1,775 @@
+{
+  "$id": "https://hospo-os.local/schemas/action_hub_config.schema.v0.1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Action Hub agent configuration. v0.1 focuses on WhatsApp+dashboard capture, candidate triage, due-date aware acknowledgement, weekly digests, and escalation.\n\nGolden rule: numeric thresholds live in this schema, not prose.",
+  "properties": {
+    "acknowledgement": {
+      "additionalProperties": false,
+      "properties": {
+        "ack_is_implicit_on_any_update": {
+          "default": true,
+          "description": "Any substantive task update (status change, due date edit, note, reassignment, block reason) counts as acknowledgement.",
+          "type": "boolean"
+        },
+        "ack_window_hours": {
+          "default": 48,
+          "description": "Once a task becomes due-soon, assignee has this many hours to acknowledge/update it before escalation.",
+          "maximum": 168,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "due_soon_window_days": {
+          "default": 7,
+          "description": "A task becomes due-soon when due_at is within this window. Ack is only enforced for due-soon tasks (due-date aware).",
+          "maximum": 30,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "send_ack_notifications": {
+          "default": false,
+          "description": "Whether to send WhatsApp messages purely requesting acknowledgement. Default false to reduce noise.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled",
+        "ack_window_hours",
+        "due_soon_window_days",
+        "ack_is_implicit_on_any_update",
+        "send_ack_notifications"
+      ],
+      "type": "object"
+    },
+    "capture": {
+      "additionalProperties": false,
+      "properties": {
+        "email": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "forwarding_address": {
+              "default": null,
+              "description": "Dedicated forwarding address for action capture. No passive monitoring.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "forwarding_address"
+          ],
+          "type": "object"
+        },
+        "meeting_notes": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "ingestion_mode": {
+              "default": "off",
+              "description": "v0.1 default off. When enabled later, meeting notes can be uploaded to dashboard or ingested from a transcript tool.",
+              "enum": [
+                "off",
+                "manual_upload",
+                "integration"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "ingestion_mode"
+          ],
+          "type": "object"
+        },
+        "whatsapp": {
+          "additionalProperties": false,
+          "properties": {
+            "ambient_capture": {
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "default": true,
+                  "type": "boolean"
+                },
+                "ignore_phrases": {
+                  "default": [
+                    "lol",
+                    "thanks",
+                    "ok",
+                    "okay",
+                    "\ud83d\udc4d"
+                  ],
+                  "description": "Deterministic phrases that should not create candidates even if other rules match.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "max_candidates_per_day_per_site": {
+                  "default": 40,
+                  "description": "Hard cap to protect operators from candidate spam; excess candidates are dropped with an audit log entry.",
+                  "maximum": 500,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "min_message_chars": {
+                  "default": 12,
+                  "description": "Ignore very short messages to reduce noise.",
+                  "maximum": 4000,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "mode": {
+                  "default": "candidates_only",
+                  "description": "Ambient capture never creates Tasks in v0.1; it creates Task Candidates only.",
+                  "enum": [
+                    "off",
+                    "candidates_only"
+                  ],
+                  "type": "string"
+                },
+                "trigger_phrases": {
+                  "default": [
+                    "please",
+                    "can you",
+                    "could you",
+                    "need to",
+                    "remember",
+                    "don't forget",
+                    "urgent",
+                    "fix",
+                    "broken",
+                    "dirty",
+                    "dusty",
+                    "not working",
+                    "sort this"
+                  ],
+                  "description": "Deterministic phrases that indicate a message is likely actionable; matches are case-insensitive substring.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "enabled",
+                "mode",
+                "min_message_chars",
+                "trigger_phrases",
+                "max_candidates_per_day_per_site"
+              ],
+              "type": "object"
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "explicit_default_severity": {
+              "default": "P2",
+              "description": "Default severity for explicit WhatsApp-captured tasks when none is specified.",
+              "enum": [
+                "P0",
+                "P1",
+                "P2",
+                "P3"
+              ],
+              "type": "string"
+            },
+            "explicit_prefixes": {
+              "default": [
+                "task:",
+                "action:",
+                "todo:"
+              ],
+              "description": "Messages starting with one of these prefixes are treated as explicit task capture.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "enabled",
+            "explicit_prefixes",
+            "explicit_default_severity",
+            "ambient_capture"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "whatsapp",
+        "meeting_notes",
+        "email"
+      ],
+      "type": "object"
+    },
+    "config_version": {
+      "default": "0.1",
+      "description": "Config schema version (Action Hub tenant block).",
+      "type": "string"
+    },
+    "continuous_improvement": {
+      "additionalProperties": false,
+      "properties": {
+        "closure_prompt_enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "followup_creation_mode": {
+          "default": "candidate",
+          "description": "When a task is resolved and a system-fix is recommended, create a candidate (default) or a follow-up task.",
+          "enum": [
+            "candidate",
+            "task"
+          ],
+          "type": "string"
+        },
+        "followup_required_bucket_ids": {
+          "default": [
+            "cleanliness",
+            "maintenance"
+          ],
+          "description": "Buckets that should prompt a prevent-recurrence follow-up when resolved.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "repeat_detection": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "lookback_days": {
+              "default": 90,
+              "maximum": 365,
+              "minimum": 7,
+              "type": "integer"
+            },
+            "min_shared_keywords": {
+              "default": 1,
+              "maximum": 10,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repeat_threshold_count": {
+              "default": 3,
+              "maximum": 20,
+              "minimum": 2,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "enabled",
+            "lookback_days",
+            "repeat_threshold_count",
+            "min_shared_keywords"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "enabled",
+        "closure_prompt_enabled",
+        "followup_creation_mode",
+        "followup_required_bucket_ids",
+        "repeat_detection"
+      ],
+      "type": "object"
+    },
+    "deadlines": {
+      "additionalProperties": false,
+      "properties": {
+        "default_due_hours_by_severity": {
+          "additionalProperties": false,
+          "description": "Default due horizon from task creation when no explicit due date is provided (hours).",
+          "properties": {
+            "P0": {
+              "default": 2,
+              "maximum": 168,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "P1": {
+              "default": 24,
+              "maximum": 720,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "P2": {
+              "default": 168,
+              "maximum": 8760,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "P3": {
+              "default": 336,
+              "maximum": 8760,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "P0",
+            "P1",
+            "P2",
+            "P3"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "default_due_hours_by_severity"
+      ],
+      "type": "object"
+    },
+    "enabled": {
+      "default": true,
+      "description": "Master enable flag for Action Hub per tenant.",
+      "type": "boolean"
+    },
+    "escalation": {
+      "additionalProperties": false,
+      "properties": {
+        "blocked_stale_days": {
+          "default": 7,
+          "description": "If a task is blocked for longer than this without an update, escalate to next role.",
+          "maximum": 90,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "overdue_grace_hours_by_severity": {
+          "additionalProperties": false,
+          "properties": {
+            "P0": {
+              "default": 0,
+              "maximum": 168,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "P1": {
+              "default": 24,
+              "maximum": 336,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "P2": {
+              "default": 72,
+              "maximum": 720,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "P3": {
+              "default": 168,
+              "maximum": 2160,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "P0",
+            "P1",
+            "P2",
+            "P3"
+          ],
+          "type": "object"
+        },
+        "role_escalation_chain": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "default": {
+            "GM": [
+              "Owner"
+            ],
+            "Head Chef": [
+              "Exec Chef",
+              "Owner"
+            ],
+            "Ops/Area Manager": [
+              "Owner"
+            ]
+          },
+          "description": "Escalation chain by assigned_role. Roles are free-text but should match rbac_matrix.md role names.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "enabled",
+        "role_escalation_chain",
+        "overdue_grace_hours_by_severity",
+        "blocked_stale_days"
+      ],
+      "type": "object"
+    },
+    "llm": {
+      "additionalProperties": false,
+      "properties": {
+        "digest_summarisation": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "max_output_tokens": {
+              "default": 500,
+              "maximum": 2000,
+              "minimum": 100,
+              "type": "integer"
+            },
+            "max_tasks_in_context": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "enabled",
+            "max_output_tokens",
+            "max_tasks_in_context"
+          ],
+          "type": "object"
+        },
+        "task_breakdown": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "max_output_tokens": {
+              "default": 600,
+              "maximum": 2000,
+              "minimum": 100,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "enabled",
+            "max_output_tokens"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "digest_summarisation",
+        "task_breakdown"
+      ],
+      "type": "object"
+    },
+    "prioritisation": {
+      "additionalProperties": false,
+      "properties": {
+        "max_prioritised_open_tasks_per_site": {
+          "default": 20,
+          "description": "Soft cap used for WhatsApp digests and UI 'top list'. Backlog can exist but is not pushed.",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_prioritised_open_tasks_per_site"
+      ],
+      "type": "object"
+    },
+    "reminders": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_triage": {
+          "additionalProperties": false,
+          "properties": {
+            "day_of_week": {
+              "default": "mon",
+              "enum": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ],
+              "type": "string"
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "notify_role": {
+              "default": "GM",
+              "type": "string"
+            },
+            "time_local": {
+              "default": "08:45",
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "notify_role",
+            "day_of_week",
+            "time_local"
+          ],
+          "type": "object"
+        },
+        "due_soon_nudges": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "min_gap_hours_between_nudges_per_task": {
+              "default": 72,
+              "maximum": 336,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "send_when_due_within_hours": {
+              "default": 72,
+              "maximum": 336,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "enabled",
+            "send_when_due_within_hours",
+            "min_gap_hours_between_nudges_per_task"
+          ],
+          "type": "object"
+        },
+        "weekly_digest": {
+          "additionalProperties": false,
+          "properties": {
+            "day_of_week": {
+              "default": "mon",
+              "enum": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ],
+              "type": "string"
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "include_due_within_days": {
+              "default": 7,
+              "maximum": 30,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "max_tasks_in_message": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "time_local": {
+              "default": "09:00",
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "day_of_week",
+            "time_local",
+            "max_tasks_in_message",
+            "include_due_within_days"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "weekly_digest",
+        "due_soon_nudges",
+        "candidate_triage"
+      ],
+      "type": "object"
+    },
+    "routing": {
+      "additionalProperties": false,
+      "properties": {
+        "bucket_rules": {
+          "default": [
+            {
+              "assigned_role": "GM",
+              "bucket_id": "cleanliness",
+              "default_due_days": 2,
+              "default_severity": "P2",
+              "display_name": "Cleanliness & Standards",
+              "keywords": [
+                "clean",
+                "dirty",
+                "dust",
+                "toilet",
+                "bathroom",
+                "floors",
+                "bins"
+              ]
+            },
+            {
+              "assigned_role": "GM",
+              "bucket_id": "maintenance",
+              "default_due_days": 7,
+              "default_severity": "P2",
+              "display_name": "Maintenance & Repairs",
+              "keywords": [
+                "broken",
+                "leak",
+                "light",
+                "lamp",
+                "fridge",
+                "freezer",
+                "repair",
+                "fix"
+              ]
+            },
+            {
+              "assigned_role": "GM",
+              "bucket_id": "people_training",
+              "default_due_days": 7,
+              "default_severity": "P2",
+              "display_name": "People & Training",
+              "keywords": [
+                "training",
+                "coach",
+                "rota",
+                "schedule",
+                "staffing"
+              ]
+            },
+            {
+              "assigned_role": "GM",
+              "bucket_id": "supplier_procurement",
+              "default_due_days": 7,
+              "default_severity": "P2",
+              "display_name": "Suppliers & Procurement",
+              "keywords": [
+                "supplier",
+                "invoice",
+                "price",
+                "order",
+                "delivery"
+              ]
+            }
+          ],
+          "description": "Optional deterministic bucket routing rules (keyword-based).",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "assigned_role": {
+                "type": "string"
+              },
+              "bucket_id": {
+                "description": "Stable bucket identifier (slug).",
+                "type": "string"
+              },
+              "default_due_days": {
+                "maximum": 365,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "default_severity": {
+                "enum": [
+                  "P0",
+                  "P1",
+                  "P2",
+                  "P3"
+                ],
+                "type": "string"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "keywords": {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "bucket_id",
+              "display_name",
+              "keywords",
+              "assigned_role",
+              "default_severity",
+              "default_due_days"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "default_assigned_role": {
+          "default": "GM",
+          "description": "Fallback assigned role when no bucket rules match.",
+          "type": "string"
+        },
+        "triage_owner_role": {
+          "default": "GM",
+          "description": "Role responsible for triaging candidates when no specific bucket routing applies.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "default_assigned_role",
+        "triage_owner_role",
+        "bucket_rules"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "config_version",
+    "enabled",
+    "capture",
+    "routing",
+    "deadlines",
+    "acknowledgement",
+    "reminders",
+    "escalation",
+    "prioritisation",
+    "continuous_improvement",
+    "llm"
+  ],
+  "title": "Action Hub Config (tenant block) v0.1",
+  "type": "object"
+}

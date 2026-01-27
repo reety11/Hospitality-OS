@@ -1,0 +1,123 @@
+{
+  "$id": "https://hospo-os.local/schemas/action_hub_llm_task_extract.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "bucket_id": {
+      "description": "Suggested bucket/category id (must correspond to routing.bucket_rules bucket_id if provided).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "confidence": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    },
+    "evidence_excerpt": {
+      "maxLength": 400,
+      "type": "string"
+    },
+    "extracted_entities": {
+      "additionalProperties": false,
+      "properties": {
+        "area": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "asset_or_equipment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "service": {
+          "enum": [
+            "lunch",
+            "dinner",
+            "all_day",
+            "unknown"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "site_hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "supplier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "questions_for_operator": {
+      "items": {
+        "maxLength": 160,
+        "type": "string"
+      },
+      "maxItems": 3,
+      "type": "array"
+    },
+    "suggested_assigned_role": {
+      "description": "Suggested role for assignment (e.g., GM, Head Chef).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "suggested_due_date": {
+      "description": "Only set if an explicit date/deadline is present in the source text.",
+      "format": "date",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "suggested_due_time_local": {
+      "description": "Optional local time (HH:MM) if explicitly present.",
+      "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "suggested_severity": {
+      "enum": [
+        "P0",
+        "P1",
+        "P2",
+        "P3"
+      ],
+      "type": "string"
+    },
+    "summary": {
+      "maxLength": 600,
+      "minLength": 0,
+      "type": "string"
+    },
+    "title": {
+      "maxLength": 120,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "title",
+    "suggested_severity",
+    "confidence",
+    "questions_for_operator"
+  ],
+  "title": "Action Hub LLM Task Extract Output",
+  "type": "object"
+}

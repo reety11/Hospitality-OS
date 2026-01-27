@@ -1,0 +1,1060 @@
+{
+  "meta": {
+    "doc_type": "implementation_prd",
+    "product": "Hospo-OS",
+    "agent_id": "virtual_controller",
+    "agent_name": "Virtual Controller (Financial Controller)",
+    "version": "0.1",
+    "status": "approved_for_build",
+    "approved_date": "2026-01-12",
+    "source_pack_version": "hospo-os-core-pack-v2.1",
+    "authors": [
+      "GPT-5.2 Pro (spec drafter)"
+    ],
+    "operator_approver": "User (operator)",
+    "notes": [
+      "This PRD is deterministic-first. LLM usage is strictly bounded to extraction assistance, classification, summarisation, and entity resolution suggestions behind schemas.",
+      "Xero is read-only in v0.1."
+    ],
+    "checksum_sha256": "74bcf33fb97b1141f6af0d5c7cdae51dd7a72407ede4cfa55a00b4510cbebdc3"
+  },
+  "context": {
+    "target_customer_segment": {
+      "geo": "UK",
+      "format": "premium casual / fine dining",
+      "sites_per_tenant": "1–10 (up to ~30 later)",
+      "typical_invoice_volume_per_month": 200
+    },
+    "problem_statement": [
+      "Invoices and overhead spend drift are detected too late because finance workflows are slow, fragmented, and often handled by external accountants.",
+      "Operators need high-signal, role-targeted tasks with evidence and clear next actions, not dashboards.",
+      "Missing invoices/credit notes and supplier statements routinely cause blind spots and distort weekly margin/overhead signals."
+    ],
+    "goals": [
+      "Ingest supplier documents (email + bulk upload), classify them (invoice/credit note/statement), and extract structured invoice headers + line items with strong validation and evidence links.",
+      "Detect overhead anomalies and recurring charges using client-calibrated, percent-based thresholds with human approval.",
+      "Improve data quality by detecting missing invoices using statement reconciliation and supplier cadence monitoring.",
+      "Close the credit-recovery loop when inventory GRN discrepancies indicate under-delivery.",
+      "Provide daily/weekly/month-end controller outputs and VAT/cashflow risk flags (advisory), with correct routing (Owner vs GM) and strict human-in-loop."
+    ],
+    "non_goals": [
+      "Replacing POS, accounting, reservations, or inventory systems.",
+      "Posting changes into Xero (no bill creation, no re-coding, no journals) in v0.1.",
+      "Submitting VAT returns or initiating payments.",
+      "Guaranteed real-time extraction; default SLA is within 24 hours with optional manual 'Process now'.",
+      "WhatsApp/photo ingestion in v0.1."
+    ],
+    "operating_assumptions": [
+      "Invoices primarily arrive via email; manual bulk upload is needed as a backstop.",
+      "Many clients use external accountants; accountants do not access Hospo-OS directly in v0.1.",
+      "Some finance notifications may be delivered during service, but most are queued unless urgent."
+    ]
+  },
+  "guardrails": {
+    "non_negotiable_boundaries": [
+      "Hospo-OS is an augmentation layer and does not replace core systems.",
+      "Deterministic-first: all calculations and thresholds are computed deterministically (BigQuery/SQL).",
+      "LLM must not invent numbers; it may only extract candidates from documents and must be validated deterministically.",
+      "Humans stay in the loop: tasks require acknowledgement; any external comms or accounting actions require explicit approval (even if only drafted in v0.1).",
+      "No agent may write to another agent's internal tables; communicate via events and shared canonical tables only."
+    ],
+    "privacy_security": [
+      "Store minimal PII. Financial PDFs may be restricted to Finance + Owner by default.",
+      "All actions, recommendations, and notifications must be audit logged with evidence links.",
+      "Tenant isolation is dataset-per-tenant in BigQuery."
+    ],
+    "cost_controls": [
+      "Prefer deterministic extraction (embedded PDF text) and Document AI extraction where possible; reserve Gemini for ambiguous cases and summarisation.",
+      "Threshold-gate any LLM calls; log token usage per tenant/agent/run.",
+      "Batch inference may be used for non-urgent processing windows; online inference reserved for manual 'Process now'."
+    ]
+  },
+  "scope": {
+    "must": [
+      "Email invoice ingestion (webhook) + bulk manual upload (multi-file).",
+      "Document type classification: invoice, credit_note, supplier_statement, other/unknown.",
+      "Invoice & credit note extraction: header + line items (min: description + line_total; optional qty/unit_price/VAT fields).",
+      "Deterministic validation of extracted values (totals and VAT plausibility).",
+      "Supplier statement parsing (Option B): extract referenced invoice list and reconcile; missing invoices create GM tasks.",
+      "Supplier invoice coverage monitoring (cadence learning + missing-invoice tasks).",
+      "GRN under-delivery discrepancy loop when inventory connector exists: immediate GM tasks + track credit recovery.",
+      "Overheads monitoring (merged Overhead Sentinel) with calibration + human approval + percent-based thresholds; weekly variable + monthly fixed.",
+      "VAT due-date reminders + advisory cash buffer risk (read-only; no filings/payments).",
+      "Task/alert objects with Evidence Bundle (links, computed impact £, confidence, next step, approval flags).",
+      "Notification routing per severity with quiet hours + during-service rules; WhatsApp allowed.",
+      "Audit logging, idempotency, retries, and run records."
+    ],
+    "should": [
+      "Manual 'Process now' for a specific document (online inference path).",
+      "Drafted emails/templates for owner to contact accountant or supplier (approval-gated UI).",
+      "Supplier identity resolution suggestions (human confirmation).",
+      "Backfill/reprocess for a date range (admin tool)."
+    ],
+    "could": [
+      "Quantity spike detection for specific consumables (prefer inventory item IDs; invoice-only mode later).",
+      "WhatsApp/photo ingestion.",
+      "Open Banking connector (beyond Xero bank balance).",
+      "Auto-create draft bills in Xero (still approval-gated) — explicitly not in v0.1."
+    ],
+    "explicit_exclusions": [
+      "Any write-back to Xero in v0.1.",
+      "Automated sending of emails/WhatsApps outside Hospo-OS notifications without approval.",
+      "Any tax advice beyond summarising evidence and recommending consultation with accountant.",
+      "Multi-site invoice splitting (unless provided explicitly by upstream systems)."
+    ],
+    "tenant_site_configurables": {
+      "tenant_level": [
+        "invoice_processing_windows_per_day (default 4; within-24h SLA).",
+        "enable_statement_invoice_list_extraction (default true).",
+        "confidence_thresholds (warn vs strong_recommendation).",
+        "threshold_calibration_window_days (default 56) and min_data_points.",
+        "materiality_floors (percent_of_sales; optional gbp floor).",
+        "overhead_category_driver_mapping (covers vs net_sales vs fixed).",
+        "vat_scheme (required; unknown => advisory-only).",
+        "vat_reminder_offsets_days (default 21/7/2).",
+        "cash_buffer_rule (fixed_gbp or pct_sales etc).",
+        "notification_policy_overrides (quiet hours, during-service rules).",
+        "allow_gm_view_financial_pdfs (default false)."
+      ],
+      "site_level": [
+        "service_windows (start/end times per day; used for during-service notification rules).",
+        "covers_source_priority (reservations vs pos).",
+        "site_contact_roles (who receives what)."
+      ]
+    }
+  },
+  "personas_and_routing": {
+    "roles": {
+      "owner": {
+        "scope": "tenant",
+        "primary_use": "cashflow/VAT risks, big recurring charges, cross-site packs"
+      },
+      "gm": {
+        "scope": "site",
+        "primary_use": "missing invoices, overhead anomalies, GRN under-delivery, operational follow-up"
+      },
+      "finance": {
+        "scope": "tenant",
+        "primary_use": "invoice review, categorisation overrides, ledger reconciliation (read-only)"
+      },
+      "head_chef": {
+        "scope": "site",
+        "primary_use": "optional future — COGS variance tasks; not primary in v0.1"
+      }
+    },
+    "default_routing_rules": [
+      {
+        "task_type": "vat.deadline.risk",
+        "route_to": [
+          "owner"
+        ],
+        "severity_default": "P0"
+      },
+      {
+        "task_type": "cashflow.buffer.risk",
+        "route_to": [
+          "owner"
+        ],
+        "severity_default": "P0"
+      },
+      {
+        "task_type": "overhead.anomaly",
+        "route_to": [
+          "gm"
+        ],
+        "severity_default": "P2"
+      },
+      {
+        "task_type": "recurring_charge.new_or_changed",
+        "route_to": [
+          "gm",
+          "owner"
+        ],
+        "severity_default": "P1",
+        "note": "Owner notification gated by % of sales threshold"
+      },
+      {
+        "task_type": "invoice.duplicate_suspected",
+        "route_to": [
+          "finance",
+          "owner"
+        ],
+        "severity_default": "P1"
+      },
+      {
+        "task_type": "invoice.missing_from_statement",
+        "route_to": [
+          "gm"
+        ],
+        "severity_default": "P1"
+      },
+      {
+        "task_type": "invoice.cadence_missing",
+        "route_to": [
+          "gm"
+        ],
+        "severity_default": "P2"
+      },
+      {
+        "task_type": "grn.under_delivery",
+        "route_to": [
+          "gm"
+        ],
+        "severity_default": "P1",
+        "during_service_allowed": true
+      }
+    ]
+  },
+  "workflows": {
+    "workflow_list": [
+      {
+        "name": "WF-INV-INGEST",
+        "description": "Ingest inbound email + attachments into GCS and BQ; emit invoice.received event.",
+        "trigger": {
+          "type": "event",
+          "event_type": "invoice.received",
+          "producer": "EmailIngestConnector/ManualUpload"
+        },
+        "steps": [
+          "Validate tenant_id and source_record_id; compute attachment SHA256.",
+          "Store raw document to GCS: gs://{tenant_bucket}/raw/invoices/{yyyy}/{mm}/{dd}/{doc_id}.pdf",
+          "Write invoice_ingest_events row (idempotent upsert).",
+          "Write invoice_documents row per attachment.",
+          "Emit hospo-events event_type=invoice.received with idempotency_key."
+        ],
+        "idempotency_key": "tenant_id + source_record_id + attachment_sha256",
+        "failure_modes": [
+          {
+            "mode": "GCS write fails",
+            "fallback": "retry with exponential backoff; if max retries, create system alert P3 and mark ingest_event status=failed"
+          },
+          {
+            "mode": "Duplicate webhook delivery",
+            "fallback": "idempotency_key dedupe; no duplicate documents/tasks created"
+          }
+        ]
+      },
+      {
+        "name": "WF-DOC-PROCESS",
+        "description": "Classify document type and extract structured data; emit invoice.processed or supplier_statement.processed.",
+        "trigger": {
+          "type": "schedule",
+          "name": "invoice.processing.window",
+          "default_cron": "0 */6 * * *",
+          "note": "Run 4x/day; configurable"
+        },
+        "steps": [
+          "Select unprocessed invoice_documents where status in (new, retryable_failed) and received_at within retention.",
+          "Classify document_type (invoice/credit_note/supplier_statement/other) using deterministic heuristics first, then model-assisted classification if needed.",
+          "If invoice or credit_note: run extraction (Document AI preferred) and map to InvoiceHeader + InvoiceLines schema; validate totals; store to invoice_headers and invoice_lines; store extraction metadata.",
+          "If supplier_statement: run statement list extraction to statement_invoice_refs; validate parse; store rows; do not treat as spend.",
+          "Emit event invoice.processed or supplier_statement.processed with extraction_status and confidence."
+        ],
+        "idempotency_key": "tenant_id + document_id + processor_version",
+        "retries": {
+          "max_attempts": 5,
+          "backoff": "exponential",
+          "max_backoff_seconds": 900
+        },
+        "failure_modes": [
+          {
+            "mode": "Extraction low confidence or validation mismatch",
+            "fallback": "Create review task invoice.extraction.review_needed with mismatch details; mark extraction_status=needs_review"
+          },
+          {
+            "mode": "Model call fails",
+            "fallback": "Retry; if still fails, mark status=retryable_failed and surface P3 system notice"
+          }
+        ]
+      },
+      {
+        "name": "WF-STATEMENT-RECONCILE",
+        "description": "Reconcile statement-referenced invoices vs ingested invoices; create missing-invoice tasks to GM.",
+        "trigger": {
+          "type": "event",
+          "event_type": "supplier_statement.processed"
+        },
+        "steps": [
+          "For each statement_invoice_ref row, attempt match by supplier + invoice_number to invoice_headers.",
+          "If not found: create task invoice.missing_from_statement assigned to GM, including invoice_number, amount, date, supplier, statement evidence links, and suggested action.",
+          "If found: optionally mark statement row as reconciled."
+        ],
+        "idempotency_key": "tenant_id + statement_document_id + statement_invoice_number"
+      },
+      {
+        "name": "WF-INVOICE-COVERAGE-MONITOR",
+        "description": "Detect missing invoices based on learned supplier cadence; create low/noise tasks and data-quality signals.",
+        "trigger": {
+          "type": "schedule",
+          "name": "daily.invoice.coverage.check",
+          "default_cron": "0 9 * * *"
+        },
+        "steps": [
+          "Compute supplier cadence per site (weekly/fortnightly/monthly/unknown) from invoice_headers history.",
+          "For suppliers with stable cadence: if days_since_last_invoice > cadence_interval_days * 1.5, create task invoice.cadence_missing to GM.",
+          "Emit data_quality.invoice_coverage.low event for downstream agents when coverage drops below threshold."
+        ],
+        "idempotency_key": "tenant_id + site_id + supplier_key + check_date"
+      },
+      {
+        "name": "WF-GRN-DISCREPANCY",
+        "description": "Create immediate tasks for under-delivery discrepancies and track credit recovery.",
+        "trigger": {
+          "type": "event",
+          "event_type": "grn.discrepancy.detected"
+        },
+        "steps": [
+          "Write grn_discrepancies rows (idempotent).",
+          "Create task grn.under_delivery assigned to GM with discrepancy_qty and estimated_credit_value_gbp.",
+          "Monitor for matching credit_note via invoice_lines and close task when matched or manually resolved."
+        ],
+        "idempotency_key": "tenant_id + source_record_id + item_key"
+      },
+      {
+        "name": "WF-OVERHEAD-MONITOR",
+        "description": "Weekly variable overhead anomaly detection and recurring charge detection; monthly fixed spend checks.",
+        "trigger": {
+          "type": "schedule",
+          "name": "weekly.pack.finance",
+          "default_cron": "0 7 * * MON"
+        },
+        "steps": [
+          "Compute weekly overhead spend by site/category from invoice_lines (net of credit notes) and apply category mapping.",
+          "Compute driver values (covers or net_sales) with fallback rules.",
+          "Compute baseline (median trailing N weeks) and variance; compute impact £ and impact % sales.",
+          "Apply alert rules: variance threshold AND materiality floor. If invoice coverage incomplete, mark alerts low-confidence instead of suppressing.",
+          "Detect new/changed recurring charges and subscriptions; notify GM, and notify Owner if run-rate impact >= configured percent-of-sales threshold.",
+          "Create/Update tasks and alert_cards with Evidence Bundle."
+        ],
+        "idempotency_key": "tenant_id + site_id + period_start + rule_version"
+      },
+      {
+        "name": "WF-VAT-REMINDERS",
+        "description": "Daily VAT reminder checks and advisory cash buffer risk flags.",
+        "trigger": {
+          "type": "schedule",
+          "name": "vat.reminders",
+          "default_cron": "0 9 * * *"
+        },
+        "steps": [
+          "Read vat_periods and vat_snapshots (authoritative Xero snapshot if available; else manual).",
+          "Compute days_to_due; if within configured offsets, create tasks/alerts to Owner.",
+          "Compute buffer risk using bank balance snapshots (Xero) and configured buffer rule; create P0 alert if at-risk near due date."
+        ],
+        "idempotency_key": "tenant_id + vat_period_id + check_date"
+      },
+      {
+        "name": "WF-CONTROLLER-PACKS",
+        "description": "Generate daily flash, weekly pack, and month-end pack with evidence-backed highlights and tasks.",
+        "trigger": {
+          "type": "schedule",
+          "name": "daily.flash.finance",
+          "default_cron": "0 7 * * *"
+        },
+        "steps": [
+          "Summarise new invoices, open tasks, and key alerts in last 24h.",
+          "Include VAT due date and current position summary (advisory).",
+          "Deliver via dashboard + WhatsApp summary with links."
+        ],
+        "idempotency_key": "tenant_id + pack_type + pack_date"
+      }
+    ]
+  },
+  "triggers": {
+    "event_triggers": [
+      {
+        "topic": "hospo-events",
+        "event_type": "invoice.received",
+        "consumer": "VirtualController - WF-DOC-PROCESS"
+      },
+      {
+        "topic": "hospo-events",
+        "event_type": "invoice.processed",
+        "consumer": "VirtualController - overhead mapping/duplicate checks (optional immediate)"
+      },
+      {
+        "topic": "hospo-events",
+        "event_type": "supplier_statement.processed",
+        "consumer": "VirtualController - WF-STATEMENT-RECONCILE"
+      },
+      {
+        "topic": "hospo-events",
+        "event_type": "grn.discrepancy.detected",
+        "consumer": "VirtualController - WF-GRN-DISCREPANCY"
+      },
+      {
+        "topic": "hospo-events",
+        "event_type": "vat.period.updated",
+        "consumer": "VirtualController - WF-VAT-REMINDERS"
+      }
+    ],
+    "scheduled_triggers": [
+      {
+        "name": "invoice.processing.window",
+        "cron": "0 */6 * * *",
+        "timezone": "Europe/London",
+        "purpose": "Process new docs within 24h; batch-friendly"
+      },
+      {
+        "name": "daily.flash.finance",
+        "cron": "0 7 * * *",
+        "timezone": "Europe/London"
+      },
+      {
+        "name": "weekly.pack.finance",
+        "cron": "0 7 * * MON",
+        "timezone": "Europe/London"
+      },
+      {
+        "name": "vat.reminders",
+        "cron": "0 9 * * *",
+        "timezone": "Europe/London"
+      },
+      {
+        "name": "daily.invoice.coverage.check",
+        "cron": "0 9 * * *",
+        "timezone": "Europe/London"
+      },
+      {
+        "name": "month_end.close.finance",
+        "cron": "0 8 1 * *",
+        "timezone": "Europe/London",
+        "note": "Month-end rollups + executive pack section"
+      }
+    ],
+    "manual_triggers": [
+      {
+        "ui": "Dashboard",
+        "action": "Process selected document now",
+        "requires_role": [
+          "Owner",
+          "Finance"
+        ],
+        "effect": "Runs WF-DOC-PROCESS online path for one document"
+      },
+      {
+        "ui": "Dashboard",
+        "action": "Reprocess last 7 days",
+        "requires_role": [
+          "Owner",
+          "Finance"
+        ],
+        "effect": "Backfill processing for recent documents"
+      },
+      {
+        "ui": "Dashboard",
+        "action": "Run weekly pack now",
+        "requires_role": [
+          "Owner"
+        ],
+        "effect": "Runs WF-OVERHEAD-MONITOR + pack generation"
+      }
+    ]
+  },
+  "data_contracts": {
+    "dataset_convention": "bq dataset per tenant: hospo_{tenant_slug}",
+    "canonical_tables": {
+      "invoice_ingest_events": {
+        "description": "One row per inbound message/event; idempotent.",
+        "primary_key": [
+          "tenant_id",
+          "ingest_event_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "ingest_event_id",
+          "source_system",
+          "source_record_id",
+          "received_at",
+          "idempotency_key",
+          "raw_message_gcs_uri",
+          "status"
+        ]
+      },
+      "invoice_documents": {
+        "description": "One row per stored document attachment.",
+        "primary_key": [
+          "tenant_id",
+          "document_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "document_id",
+          "ingest_event_id",
+          "gcs_uri",
+          "sha256",
+          "file_type",
+          "received_at",
+          "document_type",
+          "processing_status"
+        ]
+      },
+      "invoice_headers": {
+        "description": "Structured invoice/credit note header extracted from documents.",
+        "primary_key": [
+          "tenant_id",
+          "invoice_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "invoice_id",
+          "document_id",
+          "supplier_key",
+          "invoice_number",
+          "invoice_date",
+          "currency",
+          "net_total_gbp",
+          "vat_total_gbp",
+          "gross_total_gbp",
+          "is_credit_note",
+          "extraction_confidence",
+          "evidence_gcs_uri"
+        ]
+      },
+      "invoice_lines": {
+        "description": "Structured invoice line items. Minimum: description + line_total_gbp.",
+        "primary_key": [
+          "tenant_id",
+          "invoice_id",
+          "line_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "invoice_id",
+          "line_id",
+          "line_description",
+          "line_total_gbp",
+          "vat_rate",
+          "quantity",
+          "unit_price_gbp",
+          "uom",
+          "category_id",
+          "category_confidence"
+        ]
+      },
+      "supplier_statement_refs": {
+        "description": "Invoice references extracted from supplier statements.",
+        "primary_key": [
+          "tenant_id",
+          "statement_document_id",
+          "statement_line_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "statement_document_id",
+          "supplier_key",
+          "invoice_number",
+          "invoice_date",
+          "invoice_amount_gbp",
+          "status_text",
+          "evidence_gcs_uri"
+        ]
+      },
+      "category_predictions": {
+        "description": "Model/deterministic categorisation outputs for invoice lines.",
+        "primary_key": [
+          "tenant_id",
+          "invoice_id",
+          "line_id",
+          "predictor_version"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "invoice_id",
+          "line_id",
+          "category_id",
+          "confidence",
+          "predictor",
+          "created_at"
+        ]
+      },
+      "category_overrides": {
+        "description": "Human overrides of categories; feeds learning for deterministic mapping.",
+        "primary_key": [
+          "tenant_id",
+          "invoice_id",
+          "line_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "invoice_id",
+          "line_id",
+          "category_id",
+          "overridden_by_user_id",
+          "overridden_at"
+        ]
+      },
+      "covers_daily": {
+        "description": "Daily covers by site; from reservations or POS.",
+        "primary_key": [
+          "tenant_id",
+          "site_id",
+          "service_date"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "site_id",
+          "service_date",
+          "covers",
+          "source_system",
+          "source_record_id"
+        ]
+      },
+      "sales_daily": {
+        "description": "Daily net sales by site; from POS.",
+        "primary_key": [
+          "tenant_id",
+          "site_id",
+          "service_date"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "site_id",
+          "service_date",
+          "net_sales_gbp",
+          "source_system",
+          "source_record_id"
+        ]
+      },
+      "bank_balance_snapshots": {
+        "description": "Daily or intraday bank balances (Xero v1).",
+        "primary_key": [
+          "tenant_id",
+          "account_id",
+          "as_of"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "account_id",
+          "as_of",
+          "balance_gbp",
+          "source_system",
+          "source_record_id"
+        ]
+      },
+      "vat_periods": {
+        "description": "VAT period configuration per entity.",
+        "primary_key": [
+          "tenant_id",
+          "vat_period_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "vat_period_id",
+          "period_start",
+          "period_end",
+          "due_date",
+          "filing_frequency",
+          "scheme"
+        ]
+      },
+      "vat_snapshots": {
+        "description": "Authoritative and computed VAT snapshots.",
+        "primary_key": [
+          "tenant_id",
+          "vat_period_id",
+          "snapshot_source",
+          "as_of"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "vat_period_id",
+          "snapshot_source",
+          "as_of",
+          "net_vat_position_gbp",
+          "evidence_link"
+        ]
+      },
+      "grn_discrepancies": {
+        "description": "Under-delivery discrepancies from inventory GRNs vs POs.",
+        "primary_key": [
+          "tenant_id",
+          "site_id",
+          "delivery_id",
+          "item_key"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "site_id",
+          "delivery_id",
+          "supplier_key",
+          "item_key",
+          "po_qty",
+          "received_qty",
+          "discrepancy_qty",
+          "unit_cost_estimate_gbp",
+          "estimated_credit_value_gbp",
+          "occurred_at",
+          "source_record_id"
+        ]
+      },
+      "tasks": {
+        "description": "Operator tasks requiring acknowledgement/approval.",
+        "primary_key": [
+          "tenant_id",
+          "task_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "task_id",
+          "site_id",
+          "task_type",
+          "title",
+          "severity",
+          "status",
+          "assigned_role",
+          "created_at",
+          "evidence_bundle_json",
+          "approval_required"
+        ]
+      },
+      "alerts": {
+        "description": "Alert cards for dashboard/WhatsApp; may link to tasks.",
+        "primary_key": [
+          "tenant_id",
+          "alert_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "alert_id",
+          "site_id",
+          "alert_type",
+          "severity",
+          "title",
+          "summary",
+          "created_at",
+          "evidence_bundle_json",
+          "linked_task_id"
+        ]
+      },
+      "audit_log": {
+        "description": "Immutable audit events for reads/actions/approvals/notifications.",
+        "primary_key": [
+          "tenant_id",
+          "audit_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "audit_id",
+          "occurred_at",
+          "actor_user_id",
+          "action_type",
+          "object_type",
+          "object_id",
+          "evidence_refs",
+          "metadata_json"
+        ]
+      },
+      "agent_runs": {
+        "description": "Run records for workflows/agents (inputs, outputs, duration, cost).",
+        "primary_key": [
+          "tenant_id",
+          "run_id"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "run_id",
+          "agent_id",
+          "run_type",
+          "started_at",
+          "ended_at",
+          "status",
+          "input_ref",
+          "output_ref",
+          "token_usage",
+          "error_summary"
+        ]
+      },
+      "tenant_config": {
+        "description": "Versioned tenant configuration values.",
+        "primary_key": [
+          "tenant_id",
+          "config_version"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "config_version",
+          "effective_from",
+          "config_json",
+          "approved_by_user_id",
+          "approved_at"
+        ]
+      },
+      "site_config": {
+        "description": "Versioned site configuration values.",
+        "primary_key": [
+          "tenant_id",
+          "site_id",
+          "config_version"
+        ],
+        "required_fields": [
+          "tenant_id",
+          "site_id",
+          "config_version",
+          "effective_from",
+          "config_json",
+          "approved_by_user_id",
+          "approved_at"
+        ]
+      }
+    }
+  },
+  "llm_policy": {
+    "allowed_uses": [
+      "Document classification assistance when deterministic heuristics are insufficient.",
+      "Invoice/statement extraction assistance only when outputs are schema-validated and reconciled with deterministic checks.",
+      "Narrative summarisation of already-computed metrics and explaining anomalies in plain English.",
+      "Entity resolution suggestions (supplier name matching) with human confirmation."
+    ],
+    "disallowed_uses": [
+      "Computing totals, VAT, or variances without deterministic verification.",
+      "Making factual claims without evidence links.",
+      "Taking any external action (emails, Xero updates) without explicit approval."
+    ],
+    "call_gating": [
+      "Only call models when a document is image-based/ambiguous OR when generating a pack summary.",
+      "Batch inference may be used for scheduled windows; online inference reserved for manual urgent processing."
+    ],
+    "schemas_required": [
+      "InvoiceHeader schema",
+      "InvoiceLine schema",
+      "StatementInvoiceRef schema",
+      "Task schema",
+      "Alert schema",
+      "EvidenceBundle schema"
+    ]
+  },
+  "notifications_and_escalation": {
+    "severity_definitions": {
+      "P0": "Immediate critical financial risk requiring action now (e.g., VAT due within 2 days and buffer risk).",
+      "P1": "Same-day action required (e.g., new recurring charge, suspected duplicate invoice, missing invoice referenced on statement, GRN under-delivery).",
+      "P2": "Digest / watchlist (e.g., weekly overhead outlier watchlist, supplier cadence missing).",
+      "P3": "Info/system notice (dashboard only; ingestion failures)."
+    },
+    "quiet_hours_default": {
+      "start": "22:00",
+      "end": "08:00",
+      "timezone": "Europe/London"
+    },
+    "during_service_rules_default": {
+      "default_behavior": "Queue P2/P3; send P0; send selected P1 categories if enabled.",
+      "p1_allowed_categories": [
+        "grn.under_delivery",
+        "invoice.missing_from_statement"
+      ],
+      "configurable": true
+    },
+    "role_routing_default": {
+      "owner": [
+        "P0",
+        "P1"
+      ],
+      "gm": [
+        "P1",
+        "P2"
+      ],
+      "finance": [
+        "P1",
+        "P2"
+      ],
+      "head_chef": [
+        "P2"
+      ]
+    },
+    "whatsapp_policy": {
+      "provider": "Twilio (v1)",
+      "message_format_requirements": [
+        "Must include: what happened, why it matters, impact £, what to do next, evidence link.",
+        "No 'go check the dashboard' messages; include direct link to the task."
+      ]
+    }
+  },
+  "rbac_and_approvals": {
+    "rbac_source": "docs/rbac_matrix.md",
+    "approval_channel": "web_dashboard",
+    "read_access_defaults": [
+      {
+        "object": "financial_pdfs",
+        "allowed_roles": [
+          "Owner",
+          "Finance"
+        ],
+        "note": "GM access configurable; default false"
+      },
+      {
+        "object": "statement_summaries",
+        "allowed_roles": [
+          "Owner",
+          "Finance",
+          "GM"
+        ],
+        "note": "GM sees extracted statement invoice list and missing invoice tasks"
+      }
+    ],
+    "approval_required_for": [
+      "Marking a task as resolved/closed",
+      "Changing categorisation overrides (finance/owner)",
+      "Generating and sending external comms (drafting is allowed; sending requires approval if implemented later)"
+    ]
+  },
+  "state_and_memory_plan": {
+    "must_store": [
+      "All ingest events and documents with immutable evidence URIs.",
+      "All extraction outputs and validation results (including mismatches).",
+      "All tasks/alerts with evidence bundles.",
+      "All approvals, overrides, and notifications in audit_log.",
+      "Agent run records with token usage and error summaries.",
+      "Versioned tenant/site config used for each run."
+    ],
+    "idempotency_keys": [
+      {
+        "step": "ingest",
+        "key": "tenant_id+source_record_id+attachment_sha256"
+      },
+      {
+        "step": "process_document",
+        "key": "tenant_id+document_id+processor_version"
+      },
+      {
+        "step": "statement_reconcile",
+        "key": "tenant_id+statement_document_id+invoice_number"
+      },
+      {
+        "step": "overhead_weekly",
+        "key": "tenant_id+site_id+period_start+rule_version"
+      },
+      {
+        "step": "vat_reminders",
+        "key": "tenant_id+vat_period_id+check_date"
+      },
+      {
+        "step": "grn_discrepancy",
+        "key": "tenant_id+delivery_id+item_key"
+      }
+    ],
+    "retry_and_dead_letter": [
+      "Transient failures retry with exponential backoff up to max_attempts.",
+      "Non-retryable failures create P3 dashboard notice and persist failure details for debugging.",
+      "Any repeated failure > N times in 24h triggers P2 operational alert to platform owner."
+    ]
+  },
+  "observability": {
+    "metrics": [
+      "Documents ingested per tenant/day",
+      "Extraction success rate, needs_review rate",
+      "Avg processing latency (received → processed)",
+      "LLM token usage per tenant/agent/run",
+      "Open tasks by severity and age",
+      "Notification send success rate"
+    ],
+    "logs": [
+      "Structured logs for each workflow step with correlation_id and idempotency_key",
+      "Audit log entries for all operator interactions"
+    ]
+  },
+  "test_plan": {
+    "strategy": "fixture-first; no live credentials needed; cleanroom gate required.",
+    "golden_scenarios": [
+      {
+        "id": "GS-VC-01",
+        "name": "Ingest invoice via inbound email",
+        "fixtures": [
+          "fixtures/email/webhook_invoice_1.json",
+          "fixtures/invoices/invoice_1.pdf"
+        ],
+        "assertions": [
+          "GCS stored",
+          "invoice_ingest_events row",
+          "invoice.received event"
+        ]
+      },
+      {
+        "id": "GS-VC-02",
+        "name": "Extract invoice header + lines with validation",
+        "fixtures": [
+          "fixtures/invoices/invoice_1.pdf"
+        ],
+        "assertions": [
+          "invoice_headers + invoice_lines rows",
+          "validation passed",
+          "evidence links attached"
+        ]
+      },
+      {
+        "id": "GS-VC-03",
+        "name": "Statement parsed + missing invoices task to GM",
+        "fixtures": [
+          "fixtures/statements/statement_1.pdf"
+        ],
+        "assertions": [
+          "supplier_statement_refs rows",
+          "missing invoice task created",
+          "statement not treated as spend"
+        ]
+      },
+      {
+        "id": "GS-VC-04",
+        "name": "GRN under-delivery discrepancy creates immediate task",
+        "fixtures": [
+          "fixtures/inventory/grn_discrepancy_1.json"
+        ],
+        "assertions": [
+          "grn_discrepancies row",
+          "task created to GM",
+          "severity P1"
+        ]
+      },
+      {
+        "id": "GS-VC-05",
+        "name": "Weekly overhead anomaly detection with calibration",
+        "fixtures": [
+          "fixtures/bq/overheads_baseline.sql",
+          "fixtures/bq/overheads_current_week.sql"
+        ],
+        "assertions": [
+          "alert created when variance+materiality exceeded",
+          "low confidence if invoice coverage incomplete"
+        ]
+      },
+      {
+        "id": "GS-VC-06",
+        "name": "VAT reminders and buffer risk alert",
+        "fixtures": [
+          "fixtures/vat/vat_period.json",
+          "fixtures/vat/vat_snapshot_xero.json",
+          "fixtures/bank/balance_low.json"
+        ],
+        "assertions": [
+          "P0 alert if buffer risk within 2 days",
+          "evidence links and recommended actions included"
+        ]
+      }
+    ],
+    "contract_tests": [
+      "Event envelope schema validation for all emitted events.",
+      "BQ table schema validation (required fields present).",
+      "RBAC tests: GM can access statement summaries and their tasks; GM cannot access financial PDFs unless enabled.",
+      "Idempotency tests: repeated webhook does not duplicate documents/tasks."
+    ],
+    "cleanroom_gate": {
+      "requirements": [
+        "Fresh venv build passes lint + unit tests",
+        "No live credentials required",
+        "All golden scenarios pass using fixtures",
+        "Typecheck passes"
+      ]
+    }
+  },
+  "open_questions": [
+    {
+      "id": "OQ-001",
+      "question": "Third anchor agent in the required bundle (besides Virtual Controller + Margin Guardian)",
+      "status": "tbc"
+    },
+    {
+      "id": "OQ-002",
+      "question": "VAT scheme variety (cash accounting / flat rate) in early clients",
+      "status": "unknown; capture at onboarding"
+    }
+  ]
+}

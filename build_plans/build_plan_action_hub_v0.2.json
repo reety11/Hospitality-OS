@@ -1,0 +1,215 @@
+{
+  "agent_id": "action_hub",
+  "product": "Hospo-OS",
+  "stories": [
+    {
+      "acceptance": [
+        "Repo passes `./scripts/validate.sh` (lint + unit tests).",
+        "Service exposes GET /healthz returning {ok:true}.",
+        "Create `hospo_os/action_hub/` package with README describing Telegram-first v0.2 scope, non-goals, and evidence/audit requirements.",
+        "Register agent_id 'action_hub' in any agent discovery/runtime registry (if present)."
+      ],
+      "gate_first": true,
+      "id": "AH-001",
+      "passes": false,
+      "title": "Action Hub scaffold + healthcheck + validation harness (v0.2)",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Add `docs/schemas/action_hub_config.schema.v0.2.json` and update `action_hub_config.schema.latest.json` pointer.",
+        "Add `docs/schemas/action_hub_site_overrides.schema.v0.2.json` and update latest pointer.",
+        "Add `docs/schemas/action_hub_llm_task_extract.schema.json` (strict output schema).",
+        "Add `docs/schemas/tenant_config.schema.v0.6.json` and `site_config.schema.v0.6.json` referencing the new Action Hub schemas; update `.latest` pointers.",
+        "Schema validation tests pass for example configs; no numeric golden rules in prose."
+      ],
+      "gate_first": false,
+      "id": "AH-002",
+      "passes": false,
+      "title": "Schema upgrades: Action Hub config v0.2 + site overrides v0.2 + tenant/site config v0.6 pointers",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Create/upgrade BQ tables per PRD v0.2: `ah_task_drafts`, `messaging_chat_bindings`, `messaging_role_bindings`.",
+        "Extend `ah_source_messages` schema to include `message_kind`, `thread_id`, `reply_to_provider_message_id`, `media_count` (nullable allowed).",
+        "All tables are created inside dataset-per-tenant convention and are partitioned/clustered where appropriate.",
+        "Contract test verifies required fields exist and MERGE-based idempotency patterns work."
+      ],
+      "gate_first": false,
+      "id": "AH-003",
+      "passes": false,
+      "title": "BQ tables delta for Telegram-first: drafts + messaging bindings + extended source messages",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Implement config load + schema validation using `tenant_config.schema.latest.json` and `site_config.schema.latest.json`.",
+        "Deep-merge rules follow docs (objects merge; arrays override wholesale).",
+        "Expose function `get_effective_action_hub_policy(tenant_id, site_id)` returning a fully-resolved policy object used by workflows."
+      ],
+      "gate_first": false,
+      "id": "AH-004",
+      "passes": false,
+      "title": "Config loader + effective policy merge (tenant + site overrides) for action_hub v0.2",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Expose POST /integrations/telegram/webhook endpoint (or equivalent) that validates secret token.",
+        "Persist raw update payloads to GCS with stable naming by tenant_id + update_id.",
+        "Normalise Telegram messages into `ah_source_messages` with provider='telegram'.",
+        "Idempotent on update_id and provider_message_id (replays do not create duplicates)."
+      ],
+      "gate_first": false,
+      "id": "AH-005",
+      "passes": false,
+      "title": "Telegram inbound connector: webhook endpoint + raw-to-GCS + normalisation to ah_source_messages",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Implement `/bind` command usable in group chats to bind chat_id to (tenant_id, site_id, chat_purpose).",
+        "Only authorised roles (Owner/GM/Ops) can bind; attempts by others are denied and audit logged.",
+        "Binding writes to `messaging_chat_bindings` with created_by and timestamps.",
+        "Unbound group chats are ingested to raw storage but do not create drafts/tasks."
+      ],
+      "gate_first": false,
+      "id": "AH-006",
+      "passes": false,
+      "title": "Telegram chat binding flow: /bind command creates messaging_chat_bindings safely",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Implement LLM call (Gemini) to produce `action_hub_llm_task_extract` outputs from tagged messages and forwarded emails.",
+        "Validate outputs strictly; on failure produce deterministic draft with minimal fields and require operator edit.",
+        "Store drafts in `ah_task_drafts` with expiry; never create tasks directly from LLM without confirmation (default).",
+        "Log token usage and latency in agent_runs + audit_log."
+      ],
+      "gate_first": false,
+      "id": "AH-007",
+      "passes": false,
+      "title": "LLM task extraction: create Task Card drafts from explicit capture signals",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "When bot is tagged in a bound group chat, send the tagger a DM containing a Task Card preview and inline buttons (Confirm Create / Edit / Cancel).",
+        "If group ack is enabled, post a minimal ack message in-group without task details.",
+        "Confirm creates a canonical Task and meta records; Cancel marks draft cancelled; Edit allows simple field edits via guided prompts (v0.2: text edits only).",
+        "All actions idempotent and audit logged."
+      ],
+      "gate_first": false,
+      "id": "AH-008",
+      "passes": false,
+      "title": "Telegram DM confirmation UX: draft preview + Confirm/Edit/Cancel",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Assignee receives DM Task Card with title, due, severity, evidence links, and inline buttons: Complete / Blocked / Add update / Request reassign.",
+        "Implement `/mytasks` returning an editable, paginated message (page size from config).",
+        "Inline update buttons mutate canonical tasks and write audit logs.",
+        "Request reassign flow collects reason (and optional suggested role) and routes to triage owner for decision."
+      ],
+      "gate_first": false,
+      "id": "AH-009",
+      "passes": false,
+      "title": "Task delivery + DM task list: /mytasks with pagination and inline update buttons",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Download Telegram attachments when present (photos/documents) and store in GCS with restricted ACLs.",
+        "Store email attachments from email-to-task in GCS.",
+        "Reference stored files via evidence_bundle `gcs_uri` links attached to tasks/candidates.",
+        "Surface attachment presence in Telegram DM task cards (e.g., '\ud83d\udcce 2 attachments')."
+      ],
+      "gate_first": false,
+      "id": "AH-010",
+      "passes": false,
+      "title": "Attachments handling: Telegram media + email attachments stored in GCS and referenced in evidence bundles",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Implement `/triage` in Telegram DM for triage owners to view candidates routed to them (paginated).",
+        "Accept creates Task; Merge links evidence to existing Task; Dismiss marks candidate with reason code.",
+        "All triage actions idempotent and audit logged; candidates never hard-deleted."
+      ],
+      "gate_first": false,
+      "id": "AH-011",
+      "passes": false,
+      "title": "Candidate triage DM flows: /triage list and Accept/Merge/Dismiss inline actions",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Consume `shift_report.submitted` events (or poll table) and create candidates from Follow Ups section only.",
+        "Enforce per-report candidate caps and safety bypass; create overflow candidate when needed.",
+        "Do not auto-create tasks from shift reports in v0.2 default policy.",
+        "Golden scenario GS-AH-12 passes."
+      ],
+      "gate_first": false,
+      "id": "AH-012",
+      "passes": false,
+      "title": "Cadence integration: shift report Follow Ups \u2192 candidates with caps + overflow",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Implement scheduled jobs: weekly digest and daily SLA scan using effective policy merge.",
+        "Respect quiet hours and service windows; P0 only during service windows by default.",
+        "Send digests and nudges via Telegram DM (not groups), bundled to 1 message per role/site per run.",
+        "Escalate using configured escalation chain; acknowledgement is due-date aware and implicit via updates."
+      ],
+      "gate_first": false,
+      "id": "AH-013",
+      "passes": false,
+      "title": "Reminders, weekly digests, SLA scan & escalation \u2014 Telegram DM channel",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    },
+    {
+      "acceptance": [
+        "Expose dashboard endpoint `GET /action_hub/metrics` returning: task completion rate, median time-to-complete, overdue count, candidate backlog, by site/role.",
+        "Create monitoring alerts for repeated failures (SLA scan failing, webhook ingest errors).",
+        "Noise metrics captured: drafts_created, drafts_confirmed_rate, candidate_cap_hit_count, group_ack_enabled rate."
+      ],
+      "gate_first": false,
+      "id": "AH-014",
+      "passes": false,
+      "title": "Observability + 'prove it works' metrics endpoint",
+      "verify": [
+        "./scripts/validate.sh"
+      ]
+    }
+  ],
+  "version": "0.2"
+}
