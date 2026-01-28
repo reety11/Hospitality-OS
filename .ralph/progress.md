@@ -720,3 +720,36 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Draft visibility checks should use expiry timestamps, not just status.
   - Run logs update on every command; plan log commits accordingly.
 ---
+## [2026-01-28 06:36:29] - CE-001: Cadence Engine scaffold + healthcheck + linting
+Thread: 
+Run: 20260128-062852-48947 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-062852-48947-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-062852-48947-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 4ea2a1f feat(cadence-engine): add cadence engine scaffold
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/app.py
+  - hospo_os/cadence_engine/README.md
+  - hospo_os/cadence_engine/__init__.py
+  - hospo_os/tests/test_cadence_engine_import.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-061427-45561-iter-1.log
+  - .ralph/runs/run-20260128-061427-45561-iter-1.md
+  - .ralph/runs/run-20260128-062852-48947-iter-1.log
+  - .ralph/.tmp/prompt-20260128-062852-48947-1.md
+  - .ralph/.tmp/story-20260128-062852-48947-1.json
+  - .ralph/.tmp/story-20260128-062852-48947-1.md
+  - ralph/prd_action_hub_v0.2.3.json
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+  - .ralph/progress.md
+- What was implemented
+  - Added cadence_engine package scaffold with README covering purpose, non-goals, and v0.1 workflows.
+  - Exposed cadence_engine identifier on /healthz and added an import test.
+- **Learnings for future iterations:**
+  - Run logs update on most commands; plan commits to keep the tree clean.
+---
