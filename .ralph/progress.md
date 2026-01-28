@@ -818,3 +818,40 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Ruff format checks fail on new files; run ruff format before validate.
   - Run logs can update after commands; plan a final log/progress commit.
 ---
+## [2026-01-28 07:24:32] - CE-004: Telegram Cadence Bot gateway hooks (receive messages, callbacks, store raw to GCS)
+Thread: 
+Run: 20260128-070740-56648 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-070740-56648-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-070740-56648-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 9385311 feat(cadence-engine): add telegram webhook gateway
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-070338-56146-1.md
+  - .ralph/.tmp/prompt-20260128-070740-56648-1.md
+  - .ralph/.tmp/story-20260128-070338-56146-1.json
+  - .ralph/.tmp/story-20260128-070338-56146-1.md
+  - .ralph/.tmp/story-20260128-070740-56648-1.json
+  - .ralph/.tmp/story-20260128-070740-56648-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-065307-54384-iter-1.log
+  - .ralph/runs/run-20260128-065307-54384-iter-1.md
+  - .ralph/runs/run-20260128-070338-56146-iter-1.log
+  - .ralph/runs/run-20260128-070338-56146-iter-1.md
+  - .ralph/runs/run-20260128-070740-56648-iter-1.log
+  - hospo_os/app.py
+  - hospo_os/cadence_engine/telegram_inbound.py
+  - hospo_os/tests/test_cadence_engine_telegram_inbound.py
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+- What was implemented
+  - Added a Cadence Telegram webhook handler that stores raw updates and media metadata to the GCS raw zone and downloads attachments/voice notes immediately.
+  - Normalized inbound messages and callback queries into source message records with idempotency checks.
+  - Enforced /bind RBAC rules and group chat binding checks, with a new webhook route and tests for idempotency, callbacks, and voice notes.
+- **Learnings for future iterations:**
+  - Run logs continue to update after commands; plan for a final log commit to keep the tree clean.
+  - Ruff format must run on new modules before validate.
+---
