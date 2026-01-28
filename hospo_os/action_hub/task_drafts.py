@@ -25,9 +25,15 @@ class TaskDraftStore:
     def create(self, draft: TaskDraft) -> TaskDraft:
         raise NotImplementedError
 
+    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
+        raise NotImplementedError
+
     def find_by_source(
         self, tenant_id: str, source_type: str, source_record_id: str
     ) -> TaskDraft | None:
+        raise NotImplementedError
+
+    def update(self, draft: TaskDraft) -> TaskDraft:
         raise NotImplementedError
 
     def list_all(self) -> list[TaskDraft]:
@@ -46,6 +52,9 @@ class InMemoryTaskDraftStore(TaskDraftStore):
         )
         return draft
 
+    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
+        return self._drafts.get((tenant_id, draft_id))
+
     def find_by_source(
         self, tenant_id: str, source_type: str, source_record_id: str
     ) -> TaskDraft | None:
@@ -54,6 +63,13 @@ class InMemoryTaskDraftStore(TaskDraftStore):
         if not draft_id:
             return None
         return self._drafts.get((tenant_id, draft_id))
+
+    def update(self, draft: TaskDraft) -> TaskDraft:
+        self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
+            draft.draft_id
+        )
+        return draft
 
     def list_all(self) -> list[TaskDraft]:
         return list(self._drafts.values())

@@ -4,7 +4,7 @@ import json
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from hospo_os.action_hub.messaging_bindings import (
     ChatBindingStore,
@@ -15,19 +15,38 @@ from hospo_os.action_hub.source_messages import (
     SourceMessage,
     SourceMessageStore,
 )
+from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraftStore
+from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
+from hospo_os.action_hub.tasks import (
+    InMemoryTaskMetaStore,
+    InMemoryTaskStore,
+    TaskMetaStore,
+    TaskStore,
+)
+from hospo_os.action_hub.telegram_confirmation import (
+    DraftConfirmationService,
+    DraftEditSessionStore,
+    GroupAckSettings,
+)
+from hospo_os.agent_runs import InMemoryAgentRunStore
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError
 from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
 from hospo_os.idempotency.store import (
     IdempotencyStore,
     build_provider_message_key,
+    build_telegram_callback_key,
     build_telegram_update_key,
 )
+from hospo_os.llm.gemini import InMemoryLlmClient
 from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
 
 TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
 DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
 DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
+DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
+DEFAULT_TELEGRAM_MODE = "tag_and_command"
 
 MESSAGE_KEYS = (
     "message",
@@ -36,6 +55,7 @@ MESSAGE_KEYS = (
     "edited_channel_post",
 )
 GROUP_CHAT_TYPES = ("group", "supergroup")
+PolicyProvider = Callable[[str, str | None], Mapping[str, Any]]
 
 
 class TelegramWebhookAuthError(RuntimeError):
@@ -60,6 +80,15 @@ class TelegramWebhookSettings:
         secret = os.environ.get(DEFAULT_SECRET_ENV, "dev-secret")
         bucket = os.environ.get(DEFAULT_RAW_BUCKET_ENV, "hospo-raw")
         return cls(secret_token=secret, raw_bucket=bucket)
+
+
+@dataclass(frozen=True)
+class TelegramCaptureSettings:
+    enabled: bool
+    mode: str
+    bot_username: str | None
+    group_ack: GroupAckSettings
+    dm_confirmation_required: bool
 
 
 def build_raw_update_object_path(tenant_id: str, update_id: str) -> str:
@@ -202,6 +231,13 @@ class TelegramWebhookHandler:
         identity_store: IdentityStore,
         chat_bindings: ChatBindingStore,
         audit_log: AuditLogStore,
+        draft_service: TaskDraftService | None = None,
+        draft_store: TaskDraftStore | None = None,
+        task_store: TaskStore | None = None,
+        task_meta_store: TaskMetaStore | None = None,
+        telegram_client: TelegramClient | None = None,
+        edit_sessions: DraftEditSessionStore | None = None,
+        policy_provider: PolicyProvider | None = None,
     ) -> None:
         self._settings = settings
         self._gcs = gcs
@@ -210,6 +246,29 @@ class TelegramWebhookHandler:
         self._identity_store = identity_store
         self._chat_bindings = chat_bindings
         self._audit_log = audit_log
+        self._draft_service = draft_service
+        self._draft_store = draft_store
+        self._task_store = task_store
+        self._task_meta_store = task_meta_store
+        self._telegram_client = telegram_client
+        self._edit_sessions = edit_sessions
+        self._policy_provider = policy_provider
+        self._confirmation = None
+        if (
+            self._draft_store
+            and self._task_store
+            and self._task_meta_store
+            and self._telegram_client
+            and self._edit_sessions
+        ):
+            self._confirmation = DraftConfirmationService(
+                draft_store=self._draft_store,
+                task_store=self._task_store,
+                task_meta_store=self._task_meta_store,
+                telegram_client=self._telegram_client,
+                audit_log=self._audit_log,
+                edit_sessions=self._edit_sessions,
+            )
 
     def handle_update(
         self,
@@ -231,8 +290,21 @@ class TelegramWebhookHandler:
 
         raw_obj = self._store_raw_update(tenant_id, update_id, update)
 
+        callback_query = update.get("callback_query")
+        if isinstance(callback_query, Mapping):
+            return self._handle_callback_update(
+                tenant_id=tenant_id,
+                update_id=update_id,
+                raw_gcs_uri=raw_obj.gs_uri,
+                callback_query=callback_query,
+            )
+
         command_result: dict[str, Any] | None = None
         resolved_site_id = site_id
+        chat_type: str | None = None
+        chat_id: str | None = None
+        from_id: str | None = None
+        text: str | None = None
         extracted = _extract_message(update)
         if extracted:
             _message_kind, message = extracted
@@ -289,7 +361,167 @@ class TelegramWebhookHandler:
         }
         if command_result:
             response["command"] = command_result
+        action_result = None
+        if messages and self._confirmation and self._draft_service and self._draft_store:
+            action_result = self._handle_action_hub_message(
+                tenant_id=tenant_id,
+                site_id=resolved_site_id,
+                chat_type=chat_type,
+                chat_id=chat_id,
+                from_id=from_id,
+                text=text,
+                message=messages[0],
+            )
+        if action_result:
+            response["action_hub"] = action_result
         return response
+
+    def _handle_callback_update(
+        self,
+        *,
+        tenant_id: str,
+        update_id: str,
+        raw_gcs_uri: str,
+        callback_query: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        callback_id = str(callback_query.get("id", "")).strip()
+        if not callback_id:
+            raise TelegramWebhookPayloadError("Missing callback_query.id")
+        callback_key = build_telegram_callback_key(tenant_id, callback_id)
+        if not self._idempotency.check_and_record(callback_key):
+            return {
+                "ok": True,
+                "update_id": update_id,
+                "raw_gcs_uri": raw_gcs_uri,
+                "deduped": True,
+                "callback": {"status": "deduped"},
+            }
+
+        data = callback_query.get("data")
+        actor = callback_query.get("from")
+        actor_id = _extract_id(actor) if isinstance(actor, Mapping) else None
+        message = callback_query.get("message")
+        chat_id = None
+        message_id = None
+        if isinstance(message, Mapping):
+            chat = message.get("chat")
+            chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
+            message_id = _extract_id(message, "message_id")
+
+        result: dict[str, Any] | None = None
+        if isinstance(data, str) and self._confirmation:
+            result = self._confirmation.handle_callback(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                chat_id=chat_id,
+                message_id=message_id,
+                callback_data=data,
+            )
+        if result is None:
+            result = {"status": "ignored"}
+        return {
+            "ok": True,
+            "update_id": update_id,
+            "raw_gcs_uri": raw_gcs_uri,
+            "callback": result,
+        }
+
+    def _handle_action_hub_message(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str | None,
+        chat_type: str | None,
+        chat_id: str | None,
+        from_id: str | None,
+        text: str | None,
+        message: SourceMessage,
+    ) -> dict[str, Any] | None:
+        if not from_id:
+            return None
+
+        if chat_type == "private" and text:
+            edit_result = self._confirmation.handle_edit_response(
+                tenant_id=tenant_id,
+                actor_id=from_id,
+                text=text,
+            )
+            if edit_result:
+                return {"edit": edit_result}
+
+        capture_settings = self._resolve_capture_settings(tenant_id, site_id)
+        if not capture_settings.enabled:
+            return None
+        if not _is_group_chat(chat_type):
+            return None
+        if not message.site_id or not message.chat_id:
+            return None
+
+        source_type = "telegram_tagged"
+        source_record_id = message.provider_message_id
+        if self._draft_store.find_by_source(tenant_id, source_type, source_record_id):
+            return {"draft": "exists"}
+
+        bot_username = capture_settings.bot_username
+        if capture_settings.mode == "command_only":
+            bot_username = None
+
+        draft = self._draft_service.create_draft_from_tagged_message(
+            message,
+            bot_username=bot_username,
+        )
+        if not draft:
+            return None
+
+        confirmation = self._confirmation.send_confirmation(
+            draft=draft,
+            tagger_chat_id=from_id,
+            group_chat_id=message.chat_id,
+            group_ack=capture_settings.group_ack,
+        )
+        return {"draft_confirmation": confirmation}
+
+    def _resolve_capture_settings(
+        self, tenant_id: str, site_id: str | None
+    ) -> TelegramCaptureSettings:
+        policy: Mapping[str, Any] = {}
+        if self._policy_provider:
+            try:
+                policy = self._policy_provider(tenant_id, site_id) or {}
+            except Exception:
+                policy = {}
+
+        capture = policy.get("capture") if isinstance(policy, Mapping) else None
+        capture = capture if isinstance(capture, Mapping) else {}
+        telegram = capture.get("telegram") if isinstance(capture, Mapping) else None
+        telegram = telegram if isinstance(telegram, Mapping) else {}
+
+        enabled = bool(telegram.get("enabled", True))
+        mode = str(telegram.get("mode", DEFAULT_TELEGRAM_MODE))
+        bot_username = telegram.get("bot_username")
+        if bot_username is not None:
+            bot_username = str(bot_username)
+
+        group_ack = telegram.get("group_ack") if isinstance(telegram, Mapping) else None
+        group_ack = group_ack if isinstance(group_ack, Mapping) else {}
+        group_ack_enabled = bool(group_ack.get("enabled", True))
+        template = group_ack.get("template") or DEFAULT_GROUP_ACK_TEMPLATE
+        group_ack_settings = GroupAckSettings(
+            enabled=group_ack_enabled,
+            template=str(template),
+        )
+
+        dm_confirmation = telegram.get("dm_confirmation") if isinstance(telegram, Mapping) else None
+        dm_confirmation = dm_confirmation if isinstance(dm_confirmation, Mapping) else {}
+        dm_required = bool(dm_confirmation.get("required", True))
+
+        return TelegramCaptureSettings(
+            enabled=enabled,
+            mode=mode,
+            bot_username=bot_username,
+            group_ack=group_ack_settings,
+            dm_confirmation_required=dm_required,
+        )
 
     def _validate_secret(self, secret_token: str | None) -> None:
         if not secret_token or secret_token != self._settings.secret_token:
@@ -518,6 +750,26 @@ class TelegramWebhookHandler:
 
 def build_default_telegram_handler() -> TelegramWebhookHandler:
     settings = TelegramWebhookSettings.from_env()
+    audit_log = InMemoryAuditLogStore()
+    draft_store = InMemoryTaskDraftStore()
+    task_store = InMemoryTaskStore()
+    task_meta_store = InMemoryTaskMetaStore()
+    telegram_client = InMemoryTelegramClient()
+    edit_sessions = DraftEditSessionStore()
+    draft_settings = TaskExtractionSettings(
+        enabled=False,
+        max_output_tokens=200,
+        require_human_confirmation=True,
+        max_json_repair_attempts=0,
+        draft_expiry_days=7,
+    )
+    draft_service = TaskDraftService(
+        llm_client=InMemoryLlmClient([]),
+        draft_store=draft_store,
+        agent_runs=InMemoryAgentRunStore(),
+        audit_log=audit_log,
+        settings=draft_settings,
+    )
     return TelegramWebhookHandler(
         settings=settings,
         gcs=InMemoryGcsClient(),
@@ -525,5 +777,11 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         source_messages=InMemorySourceMessageStore(),
         identity_store=IdentityStore(),
         chat_bindings=InMemoryChatBindingStore(),
-        audit_log=InMemoryAuditLogStore(),
+        audit_log=audit_log,
+        draft_service=draft_service,
+        draft_store=draft_store,
+        task_store=task_store,
+        task_meta_store=task_meta_store,
+        telegram_client=telegram_client,
+        edit_sessions=edit_sessions,
     )
