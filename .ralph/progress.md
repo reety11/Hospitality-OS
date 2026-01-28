@@ -203,7 +203,7 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - Guardrails reviewed: yes
 - No-commit run: false
 - Commit: 8d3bc8c feat(action-hub): add DM draft confirmation
-- Post-commit status: clean
+- Post-commit status: .ralph/runs/run-20260128-142315-38074-iter-1.log (log continues to update with commands)
 - Verification:
   - Command: ./scripts/validate.sh -> PASS
 - Files changed:
