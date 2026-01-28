@@ -1025,3 +1025,35 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Useful context
   - Action Hub follow-up parsing accepts either name or event_type fields.
 ---
+## [2026-01-28 10:58:50] - CE-010: Booking pace snapshot pipeline (OpenTable) + pace model computation
+Thread: 
+Run: 20260128-104550-97024 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-104550-97024-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-104550-97024-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 35fa3bf feat(cadence-engine): add booking pace pipeline
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-104550-97024-1.md
+  - .ralph/.tmp/story-20260128-104550-97024-1.json
+  - .ralph/.tmp/story-20260128-104550-97024-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-093131-88410-iter-1.log
+  - .ralph/runs/run-20260128-093131-88410-iter-1.md
+  - .ralph/runs/run-20260128-104550-97024-iter-1.log
+  - hospo_os/cadence_engine/booking_pace.py
+  - hospo_os/tests/test_cadence_engine_booking_pace.py
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+- What was implemented
+  - Added booking pace snapshot job with OpenTable summaries, GCS raw payload storage, and BQ snapshot records.
+  - Implemented pace curve computation and projection helper with coverage/confidence and fallback handling.
+  - Added contract tests for sufficient/insufficient history plus snapshot persistence.
+- **Learnings for future iterations:**
+  - Ruff format is enforced by ./scripts/validate.sh; run it after edits.
+  - Pace curves require final-day snapshots (snapshot_date == service_date) to compute ratios.
+---
