@@ -51,6 +51,7 @@ from hospo_os.agent_runs import InMemoryAgentRunStore
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError
 from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+from hospo_os.event_log import InMemoryEventLogStore
 from hospo_os.idempotency.store import (
     IdempotencyStore,
     build_provider_message_key,
@@ -58,6 +59,11 @@ from hospo_os.idempotency.store import (
     build_telegram_update_key,
 )
 from hospo_os.llm.gemini import InMemoryLlmClient
+from hospo_os.onboarding.config import get_effective_onboarding_config
+from hospo_os.onboarding.telegram_onboarding import (
+    InMemoryGroupInviteStore,
+    TelegramOnboardingService,
+)
 from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
 from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
 from hospo_os.telegram.files import (
@@ -347,6 +353,7 @@ class TelegramWebhookHandler:
         alert_assign_sessions: AlertAssignSessionStore | None = None,
         home_panel_store: HomePanelStore | None = None,
         policy_provider: PolicyProvider | None = None,
+        onboarding_service: TelegramOnboardingService | None = None,
     ) -> None:
         self._settings = settings
         self._gcs = gcs
@@ -377,6 +384,7 @@ class TelegramWebhookHandler:
             home_panel_store = HomePanelStore()
         self._home_panel_store = home_panel_store
         self._policy_provider = policy_provider
+        self._onboarding_service = onboarding_service
         self._confirmation = None
         self._task_delivery = None
         self._triage = None
@@ -486,6 +494,8 @@ class TelegramWebhookHandler:
             )
 
         command_result: dict[str, Any] | None = None
+        onboarding_result: dict[str, Any] | None = None
+        block_actions = False
         resolved_site_id = site_id
         chat_type: str | None = None
         chat_id: str | None = None
@@ -501,6 +511,16 @@ class TelegramWebhookHandler:
             from_user = message.get("from") or message.get("sender_chat")
             from_id = _extract_id(from_user) if isinstance(from_user, Mapping) else None
             text = _extract_text(message)
+
+            if text and chat_type == "private" and from_id and self._onboarding_service is not None:
+                onboarding_result = self._onboarding_service.handle_start(
+                    tenant_id=tenant_id,
+                    telegram_user_id=from_id,
+                    chat_id=chat_id or from_id,
+                    text=text,
+                )
+                if onboarding_result is not None:
+                    block_actions = True
 
             if text:
                 command_result = self._handle_bind_command(
@@ -555,8 +575,10 @@ class TelegramWebhookHandler:
         }
         if command_result:
             response["command"] = command_result
+        if onboarding_result:
+            response["onboarding"] = onboarding_result
         action_result = None
-        if messages:
+        if messages and not block_actions:
             action_result = self._handle_action_hub_message(
                 tenant_id=tenant_id,
                 site_id=resolved_site_id,
@@ -601,6 +623,21 @@ class TelegramWebhookHandler:
             chat = message.get("chat")
             chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
             message_id = _extract_id(message, "message_id")
+
+        if isinstance(data, str) and self._onboarding_service is not None:
+            onboarding_result = self._onboarding_service.handle_callback(
+                tenant_id=tenant_id,
+                telegram_user_id=actor_id,
+                callback_data=data,
+                chat_id=chat_id or actor_id,
+            )
+            if onboarding_result is not None:
+                return {
+                    "ok": True,
+                    "update_id": update_id,
+                    "raw_gcs_uri": raw_gcs_uri,
+                    "callback": onboarding_result,
+                }
 
         result: dict[str, Any] | None = None
         if isinstance(data, str) and self._confirmation:
@@ -1118,6 +1155,17 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
     edit_sessions = DraftEditSessionStore()
     task_update_sessions = TaskUpdateSessionStore()
     gcs = InMemoryGcsClient()
+    identity_store = IdentityStore()
+    event_store = InMemoryEventLogStore()
+    group_invite_store = InMemoryGroupInviteStore()
+    onboarding_service = TelegramOnboardingService(
+        identity_store=identity_store,
+        audit_log=audit_log,
+        event_store=event_store,
+        telegram_client=telegram_client,
+        config_provider=get_effective_onboarding_config,
+        group_invite_store=group_invite_store,
+    )
     attachment_store = AttachmentStore(
         gcs=gcs,
         bucket=settings.attachments_bucket,
@@ -1146,7 +1194,7 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         gcs=gcs,
         idempotency=IdempotencyStore(),
         source_messages=InMemorySourceMessageStore(),
-        identity_store=IdentityStore(),
+        identity_store=identity_store,
         chat_bindings=InMemoryChatBindingStore(),
         audit_log=audit_log,
         draft_service=draft_service,
@@ -1159,4 +1207,5 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         telegram_file_client=telegram_files,
         edit_sessions=edit_sessions,
         task_update_sessions=task_update_sessions,
+        onboarding_service=onboarding_service,
     )

@@ -34,11 +34,17 @@ from hospo_os.cadence_engine.weekly_review_flow import (
     InMemoryWeeklyReviewVersionStore,
     WeeklyReviewFlowService,
 )
+from hospo_os.event_log import InMemoryEventLogStore
 from hospo_os.idempotency.store import (
     IdempotencyStore,
     build_provider_message_key,
     build_telegram_callback_key,
     build_telegram_update_key,
+)
+from hospo_os.onboarding.config import get_effective_onboarding_config
+from hospo_os.onboarding.telegram_onboarding import (
+    InMemoryGroupInviteStore,
+    TelegramOnboardingService,
 )
 from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
 from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
@@ -371,6 +377,7 @@ class CadenceTelegramWebhookHandler:
         shift_report_flow: ShiftReportFlowService | None = None,
         forecast_service: ForecastService | None = None,
         weekly_review_flow: WeeklyReviewFlowService | None = None,
+        onboarding_service: TelegramOnboardingService | None = None,
     ) -> None:
         self._settings = settings
         self._gcs = gcs
@@ -384,6 +391,7 @@ class CadenceTelegramWebhookHandler:
         self._shift_report_flow = shift_report_flow
         self._forecast_service = forecast_service
         self._weekly_review_flow = weekly_review_flow
+        self._onboarding_service = onboarding_service
 
     def handle_update(
         self,
@@ -420,6 +428,8 @@ class CadenceTelegramWebhookHandler:
         dm_result: dict[str, Any] | None = None
         weekly_review_dm: dict[str, Any] | None = None
         forecast_result: dict[str, Any] | None = None
+        onboarding_result: dict[str, Any] | None = None
+        block_actions = False
         resolved_site_id = site_id
         chat_type: str | None = None
         chat_id: str | None = None
@@ -436,6 +446,16 @@ class CadenceTelegramWebhookHandler:
             from_user = message.get("from") or message.get("sender_chat")
             from_id = _extract_id(from_user) if isinstance(from_user, Mapping) else None
             text = _extract_text(message)
+
+            if text and chat_type == "private" and from_id and self._onboarding_service is not None:
+                onboarding_result = self._onboarding_service.handle_start(
+                    tenant_id=tenant_id,
+                    telegram_user_id=from_id,
+                    chat_id=chat_id or from_id,
+                    text=text,
+                )
+                if onboarding_result is not None:
+                    block_actions = True
 
             if text:
                 command_result = self._handle_bind_command(
@@ -480,7 +500,12 @@ class CadenceTelegramWebhookHandler:
                 for attachment in stored_attachments
                 if attachment.kind == "voice" and isinstance(attachment.gs_uri, str)
             ]
-            if (text or voice_gcs_uris) and chat_type == "private" and from_id:
+            if (
+                (text or voice_gcs_uris)
+                and chat_type == "private"
+                and from_id
+                and not block_actions
+            ):
                 if text and _parse_weekly_review_command(text):
                     weekly_review_command_result = self._handle_weekly_review_command(
                         tenant_id=tenant_id,
@@ -557,6 +582,8 @@ class CadenceTelegramWebhookHandler:
         }
         if command_result:
             response["command"] = command_result
+        if onboarding_result:
+            response["onboarding"] = onboarding_result
         if weekly_review_command_result:
             response["weekly_review_command"] = weekly_review_command_result
         if dm_result:
@@ -601,6 +628,21 @@ class CadenceTelegramWebhookHandler:
             chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
             chat_type = chat.get("type") if isinstance(chat, Mapping) else None
             message_id = _extract_id(message, "message_id")
+
+        if isinstance(data, str) and self._onboarding_service is not None:
+            onboarding_result = self._onboarding_service.handle_callback(
+                tenant_id=tenant_id,
+                telegram_user_id=actor_id,
+                callback_data=data,
+                chat_id=chat_id or actor_id,
+            )
+            if onboarding_result is not None:
+                return {
+                    "ok": True,
+                    "update_id": update_id,
+                    "raw_gcs_uri": raw_gcs_uri,
+                    "callback": onboarding_result,
+                }
 
         resolved_site_id = site_id
         if chat_id and _is_group_chat(chat_type):
@@ -1097,6 +1139,16 @@ def build_default_cadence_telegram_handler() -> CadenceTelegramWebhookHandler:
     identity_store = IdentityStore()
     audit_log = InMemoryAuditLogStore()
     telegram_client = InMemoryTelegramClient()
+    event_store = InMemoryEventLogStore()
+    group_invite_store = InMemoryGroupInviteStore()
+    onboarding_service = TelegramOnboardingService(
+        identity_store=identity_store,
+        audit_log=audit_log,
+        event_store=event_store,
+        telegram_client=telegram_client,
+        config_provider=get_effective_onboarding_config,
+        group_invite_store=group_invite_store,
+    )
     forecast_versions = InMemoryForecastVersionStore()
     forecast_actuals = InMemoryForecastActualsStore()
     forecast_service = ForecastService(
@@ -1136,4 +1188,5 @@ def build_default_cadence_telegram_handler() -> CadenceTelegramWebhookHandler:
         shift_report_flow=shift_report_flow,
         forecast_service=forecast_service,
         weekly_review_flow=weekly_review_flow,
+        onboarding_service=onboarding_service,
     )

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
 from hospo_os.auth.rbac import normalize_role
@@ -23,9 +23,12 @@ class InviteToken:
     site_ids: tuple[str, ...]
     created_by: str
     created_at: datetime
+    expires_at: datetime | None = None
     revoked: bool = False
     claimed_by: str | None = None
     claimed_at: datetime | None = None
+    single_use: bool = True
+    hospo_user_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -50,16 +53,29 @@ class IdentityStore:
         roles: Iterable[str],
         site_ids: Iterable[str],
         created_by: str,
+        *,
+        hospo_user_id: str | None = None,
+        created_at: datetime | None = None,
+        expires_at: datetime | None = None,
+        ttl_minutes: int | None = None,
+        single_use: bool = True,
     ) -> InviteToken:
         if token in self._invites:
             raise InviteError("Invite token already exists")
+        issued_at = created_at or datetime.now(timezone.utc)
+        resolved_expires = expires_at
+        if resolved_expires is None and ttl_minutes is not None:
+            resolved_expires = issued_at + timedelta(minutes=ttl_minutes)
         invite = InviteToken(
             token=token,
             tenant_id=tenant_id,
             roles=tuple(roles),
             site_ids=tuple(site_ids),
             created_by=created_by,
-            created_at=datetime.now(timezone.utc),
+            created_at=issued_at,
+            expires_at=resolved_expires,
+            single_use=single_use,
+            hospo_user_id=hospo_user_id,
         )
         self._invites[token] = invite
         return invite
@@ -74,22 +90,50 @@ class IdentityStore:
         self._invites[token] = updated
         return updated
 
-    def claim_invite(self, token: str, telegram_user_id: str, hospo_user_id: str) -> UserBinding:
+    def get_invite(self, token: str) -> InviteToken | None:
+        return self._invites.get(token)
+
+    def lookup_binding(self, tenant_id: str, telegram_user_id: str) -> UserBinding | None:
+        return self._bindings.get((tenant_id, telegram_user_id))
+
+    def claim_invite(
+        self,
+        token: str,
+        telegram_user_id: str,
+        hospo_user_id: str | None = None,
+        *,
+        now: datetime | None = None,
+        ttl_minutes: int | None = None,
+    ) -> UserBinding:
         invite = self._invites.get(token)
         if not invite:
             raise InviteError("Invite token not found")
         if invite.revoked:
             raise InviteError("Invite token revoked")
+        resolved_now = now or datetime.now(timezone.utc)
+        resolved_expires = invite.expires_at
+        if resolved_expires is None and ttl_minutes is not None:
+            resolved_expires = invite.created_at + timedelta(minutes=ttl_minutes)
+        if resolved_expires and resolved_now >= resolved_expires:
+            raise InviteError("Invite token expired")
         if invite.claimed_by:
-            raise InviteError("Invite token already claimed")
+            if invite.claimed_by == telegram_user_id:
+                existing = self._bindings.get((invite.tenant_id, telegram_user_id))
+                if existing:
+                    return existing
+            elif invite.single_use:
+                raise InviteError("Invite token already claimed")
 
-        claimed_at = datetime.now(timezone.utc)
+        claimed_at = resolved_now
         updated = replace(invite, claimed_by=telegram_user_id, claimed_at=claimed_at)
         self._invites[token] = updated
+        resolved_hospo_user_id = (
+            hospo_user_id or invite.hospo_user_id or f"{invite.tenant_id}:{telegram_user_id}"
+        )
         binding = UserBinding(
             tenant_id=invite.tenant_id,
             telegram_user_id=telegram_user_id,
-            hospo_user_id=hospo_user_id,
+            hospo_user_id=resolved_hospo_user_id,
             roles=invite.roles,
             site_ids=invite.site_ids,
             active=True,

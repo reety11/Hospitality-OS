@@ -18618,4 +18618,1144 @@ thinking
 
 Planning to stage progress, activity, and run logs at once for a single final commit, avoiding repeated status checks despite potential modifications after staging run logs.
 exec
-/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260128-142315-38074-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260128-142315-38074-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 76ms:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 100d690eb301f9fcb7a70cf55632c21c6464a65c..be8fef81a32fb4c25b12b937ee8860dd5f8e6b05
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -203,7 +203,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 8d3bc8c feat(action-hub): add DM draft confirmation
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260128-142315-38074-iter-1.log (log continues to update with commands)
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/AGENTS.md b/AGENTS.md
+index 9f6a6d81c392b37811b831eb1b33300631bc14c5..de6cf0db99da10cc1e13a61904ab8fa0226d87d7
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -2,3 +2,4 @@
+ 
+ ## Testing
+ - python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py
++- ./scripts/validate.sh (ruff + full pytest)
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index b7327b67261ee7313e590f7e9d6ade11fef5e362..dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -1,4 +1,5 @@
+ from datetime import date
++from typing import Any, Mapping
+ 
+ from fastapi import FastAPI, HTTPException, Request
+ from fastapi.responses import HTMLResponse
+@@ -34,6 +35,33 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
++
++
++def _require_str(payload: Mapping[str, Any], field: str) -> str:
++    value = payload.get(field)
++    if not isinstance(value, str):
++        raise HTTPException(status_code=400, detail=f"Missing {field}")
++    trimmed = value.strip()
++    if not trimmed:
++        raise HTTPException(status_code=400, detail=f"Missing {field}")
++    return trimmed
++
++
++def _optional_str(value: Any) -> str | None:
++    if value is None:
++        return None
++    if isinstance(value, str):
++        trimmed = value.strip()
++        return trimmed or None
++    return str(value)
++
++
++def _require_mapping(payload: Mapping[str, Any], field: str) -> Mapping[str, Any]:
++    value = payload.get(field)
++    if not isinstance(value, dict):
++        raise HTTPException(status_code=400, detail=f"Missing {field}")
++    return value
+ 
+ 
+ def create_app(
+@@ -42,6 +70,7 @@
+     cadence_telegram_handler: CadenceTelegramWebhookHandler | None = None,
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
++    onboarding_service: OnboardingService | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -84,6 +113,7 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
++    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -257,6 +287,193 @@
+             raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.post("/onboarding/run")
++    async def onboarding_create_run(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        created_by_user_id = _optional_str(payload.get("created_by_user_id"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        step_names = payload.get("steps")
++        if step_names is not None and not isinstance(step_names, list):
++            raise HTTPException(status_code=400, detail="Invalid steps")
++        result = service.create_run(
++            tenant_id=tenant_id,
++            created_by_user_id=created_by_user_id,
++            onboarding_run_id=onboarding_run_id,
++            step_names=step_names,
++            idempotency_key=idempotency_key,
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/run/step")
++    async def onboarding_update_step(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        onboarding_run_id = _require_str(payload, "onboarding_run_id")
++        step_name = _require_str(payload, "step_name")
++        status = _require_str(payload, "status")
++        actor_id = _optional_str(payload.get("actor_id"))
++        message = _optional_str(payload.get("message"))
++        step_payload = payload.get("payload")
++        if step_payload is not None and not isinstance(step_payload, dict):
++            raise HTTPException(status_code=400, detail="Invalid payload")
++        try:
++            run = service.update_step_status(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                step_name=step_name,
++                status=status,
++                actor_id=actor_id,
++                message=message,
++                payload=step_payload,
++            )
++        except ValueError as exc:
++            raise HTTPException(status_code=404, detail=str(exc)) from exc
++        return {"run": run.as_dict()}
++
++    @app.post("/onboarding/run/artifact")
++    async def onboarding_attach_artifact(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        onboarding_run_id = _require_str(payload, "onboarding_run_id")
++        artifact_type = _require_str(payload, "artifact_type")
++        artifact = _require_mapping(payload, "artifact")
++        actor_id = _optional_str(payload.get("actor_id"))
++        try:
++            run = service.attach_artifact(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                artifact_type=artifact_type,
++                artifact=artifact,
++                actor_id=actor_id,
++            )
++        except ValueError as exc:
++            raise HTTPException(status_code=404, detail=str(exc)) from exc
++        return {"run": run.as_dict()}
++
++    @app.post("/onboarding/run/complete")
++    async def onboarding_complete_run(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        onboarding_run_id = _require_str(payload, "onboarding_run_id")
++        actor_id = _optional_str(payload.get("actor_id"))
++        try:
++            run = service.mark_completed(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                actor_id=actor_id,
++            )
++        except ValueError as exc:
++            raise HTTPException(status_code=404, detail=str(exc)) from exc
++        return {"run": run.as_dict()}
++
++    @app.post("/onboarding/tenant")
++    async def onboarding_create_tenant(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        actor_id = _optional_str(payload.get("actor_id"))
++        display_name = _optional_str(payload.get("display_name"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        result = service.create_tenant(
++            tenant_id=tenant_id,
++            display_name=display_name,
++            actor_id=actor_id,
++            onboarding_run_id=onboarding_run_id,
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/site")
++    async def onboarding_create_site(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        site_id = _require_str(payload, "site_id")
++        actor_id = _optional_str(payload.get("actor_id"))
++        display_name = _optional_str(payload.get("display_name"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        result = service.create_site(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            display_name=display_name,
++            actor_id=actor_id,
++            onboarding_run_id=onboarding_run_id,
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/config/draft")
++    async def onboarding_update_config(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
++        actor_id = _optional_str(payload.get("actor_id"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        config = _require_mapping(payload, "config")
++        schema_ref = _optional_str(payload.get("schema_ref"))
++        result = service.update_config_draft(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            config=config,
++            schema_ref=schema_ref,
++            actor_id=actor_id,
++            onboarding_run_id=onboarding_run_id,
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/gate/run")
++    async def onboarding_run_gate(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        gate_run_id = _optional_str(payload.get("gate_run_id"))
++        actor_id = _optional_str(payload.get("actor_id"))
++        status = _require_str(payload, "status")
++        report = payload.get("report")
++        if report is not None and not isinstance(report, dict):
++            raise HTTPException(status_code=400, detail="Invalid report")
++        result = service.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=gate_run_id,
++            status=status,
++            report=report,
++            actor_id=actor_id,
++            idempotency_key=_optional_str(payload.get("idempotency_key")),
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/activate")
++    async def onboarding_activate(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        actor_id = _optional_str(payload.get("actor_id"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        site_ids = payload.get("site_ids")
++        if site_ids is not None:
++            if not isinstance(site_ids, list) or not all(
++                isinstance(site_id, str) for site_id in site_ids
++            ):
++                raise HTTPException(status_code=400, detail="Invalid site_ids")
++            site_ids = [site_id.strip() for site_id in site_ids if site_id.strip()]
++        try:
++            result = service.activate(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                onboarding_run_id=onboarding_run_id,
++                site_ids=site_ids,
++            )
++        except ValueError as exc:
++            raise HTTPException(status_code=404, detail=str(exc)) from exc
++        return result.as_dict()
++
+     return app
+ 
+ 
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index 8b49ba18107f07579051f40102a7c7082783930f..b981e6d6e867e23e075ad65900fb1c1dd4f7dceb
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -5,7 +5,7 @@
+ from typing import Any, Mapping, Sequence
+ from uuid import uuid4
+ 
+-from hospo_os.audit_log import AuditLogEntry, AuditLogStore
++from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -233,9 +233,7 @@
+     def get(self, tenant_id: str, onboarding_run_id: str) -> OnboardingRun | None:
+         raise NotImplementedError
+ 
+-    def find_by_idempotency_key(
+-        self, tenant_id: str, idempotency_key: str
+-    ) -> OnboardingRun | None:
++    def find_by_idempotency_key(self, tenant_id: str, idempotency_key: str) -> OnboardingRun | None:
+         raise NotImplementedError
+ 
+ 
+@@ -255,9 +253,7 @@
+     def get(self, tenant_id: str, onboarding_run_id: str) -> OnboardingRun | None:
+         return self._runs.get((tenant_id, onboarding_run_id))
+ 
+-    def find_by_idempotency_key(
+-        self, tenant_id: str, idempotency_key: str
+-    ) -> OnboardingRun | None:
++    def find_by_idempotency_key(self, tenant_id: str, idempotency_key: str) -> OnboardingRun | None:
+         run_id = self._idempotency.get((tenant_id, idempotency_key))
+         if not run_id:
+             return None
+@@ -570,6 +566,8 @@
+         now: datetime | None = None,
+     ) -> TenantResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         existing = self._tenant_store.get(tenant_id)
+         if existing:
+             return TenantResult(tenant=existing, created=False)
+@@ -613,6 +611,8 @@
+         now: datetime | None = None,
+     ) -> SiteResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         existing = self._site_store.get(tenant_id, site_id)
+         if existing:
+             return SiteResult(site=existing, created=False)
+@@ -658,6 +658,8 @@
+         now: datetime | None = None,
+     ) -> ConfigDraftResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         draft = ConfigDraft(
+             tenant_id=tenant_id,
+             site_id=site_id,
+@@ -704,6 +706,8 @@
+         now: datetime | None = None,
+     ) -> OnboardingGateRunResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         resolved_gate_id = gate_run_id or str(uuid4())
+         idempotency_key = idempotency_key or build_gate_run_idempotency_key(
+             tenant_id, resolved_gate_id
+@@ -765,6 +769,8 @@
+         now: datetime | None = None,
+     ) -> ActivationResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         tenant = self._tenant_store.get(tenant_id)
+         if not tenant:
+             raise ValueError("Tenant not found")
+
+
+thinking
+**Committing final run logs update**
+exec
+/bin/zsh -lc 'git commit -m "$(cat <<'"'EOF'
+chore(ralph): update run logs
+
+Capture latest activity and progress log updates for ONB-004.
+EOF
+)\"" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 82ms:
+[main 766b40a] chore(ralph): update run logs
+ 3 files changed, 2525 insertions(+), 1 deletion(-)
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 100d690eb301f9fcb7a70cf55632c21c6464a65c..be8fef81a32fb4c25b12b937ee8860dd5f8e6b05
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -203,7 +203,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 8d3bc8c feat(action-hub): add DM draft confirmation
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260128-142315-38074-iter-1.log (log continues to update with commands)
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/AGENTS.md b/AGENTS.md
+index 9f6a6d81c392b37811b831eb1b33300631bc14c5..de6cf0db99da10cc1e13a61904ab8fa0226d87d7
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -2,3 +2,4 @@
+ 
+ ## Testing
+ - python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py
++- ./scripts/validate.sh (ruff + full pytest)
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index b7327b67261ee7313e590f7e9d6ade11fef5e362..dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -1,4 +1,5 @@
+ from datetime import date
++from typing import Any, Mapping
+ 
+ from fastapi import FastAPI, HTTPException, Request
+ from fastapi.responses import HTMLResponse
+@@ -34,6 +35,33 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
++
++
++def _require_str(payload: Mapping[str, Any], field: str) -> str:
++    value = payload.get(field)
++    if not isinstance(value, str):
++        raise HTTPException(status_code=400, detail=f"Missing {field}")
++    trimmed = value.strip()
++    if not trimmed:
++        raise HTTPException(status_code=400, detail=f"Missing {field}")
++    return trimmed
++
++
++def _optional_str(value: Any) -> str | None:
++    if value is None:
++        return None
++    if isinstance(value, str):
++        trimmed = value.strip()
++        return trimmed or None
++    return str(value)
++
++
++def _require_mapping(payload: Mapping[str, Any], field: str) -> Mapping[str, Any]:
++    value = payload.get(field)
++    if not isinstance(value, dict):
++        raise HTTPException(status_code=400, detail=f"Missing {field}")
++    return value
+ 
+ 
+ def create_app(
+@@ -42,6 +70,7 @@
+     cadence_telegram_handler: CadenceTelegramWebhookHandler | None = None,
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
++    onboarding_service: OnboardingService | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -84,6 +113,7 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
++    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -257,6 +287,193 @@
+             raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.post("/onboarding/run")
++    async def onboarding_create_run(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        created_by_user_id = _optional_str(payload.get("created_by_user_id"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        step_names = payload.get("steps")
++        if step_names is not None and not isinstance(step_names, list):
++            raise HTTPException(status_code=400, detail="Invalid steps")
++        result = service.create_run(
++            tenant_id=tenant_id,
++            created_by_user_id=created_by_user_id,
++            onboarding_run_id=onboarding_run_id,
++            step_names=step_names,
++            idempotency_key=idempotency_key,
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/run/step")
++    async def onboarding_update_step(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        onboarding_run_id = _require_str(payload, "onboarding_run_id")
++        step_name = _require_str(payload, "step_name")
++        status = _require_str(payload, "status")
++        actor_id = _optional_str(payload.get("actor_id"))
++        message = _optional_str(payload.get("message"))
++        step_payload = payload.get("payload")
++        if step_payload is not None and not isinstance(step_payload, dict):
++            raise HTTPException(status_code=400, detail="Invalid payload")
++        try:
++            run = service.update_step_status(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                step_name=step_name,
++                status=status,
++                actor_id=actor_id,
++                message=message,
++                payload=step_payload,
++            )
++        except ValueError as exc:
++            raise HTTPException(status_code=404, detail=str(exc)) from exc
++        return {"run": run.as_dict()}
++
++    @app.post("/onboarding/run/artifact")
++    async def onboarding_attach_artifact(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        onboarding_run_id = _require_str(payload, "onboarding_run_id")
++        artifact_type = _require_str(payload, "artifact_type")
++        artifact = _require_mapping(payload, "artifact")
++        actor_id = _optional_str(payload.get("actor_id"))
++        try:
++            run = service.attach_artifact(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                artifact_type=artifact_type,
++                artifact=artifact,
++                actor_id=actor_id,
++            )
++        except ValueError as exc:
++            raise HTTPException(status_code=404, detail=str(exc)) from exc
++        return {"run": run.as_dict()}
++
++    @app.post("/onboarding/run/complete")
++    async def onboarding_complete_run(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        onboarding_run_id = _require_str(payload, "onboarding_run_id")
++        actor_id = _optional_str(payload.get("actor_id"))
++        try:
++            run = service.mark_completed(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                actor_id=actor_id,
++            )
++        except ValueError as exc:
++            raise HTTPException(status_code=404, detail=str(exc)) from exc
++        return {"run": run.as_dict()}
++
++    @app.post("/onboarding/tenant")
++    async def onboarding_create_tenant(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        actor_id = _optional_str(payload.get("actor_id"))
++        display_name = _optional_str(payload.get("display_name"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        result = service.create_tenant(
++            tenant_id=tenant_id,
++            display_name=display_name,
++            actor_id=actor_id,
++            onboarding_run_id=onboarding_run_id,
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/site")
++    async def onboarding_create_site(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        site_id = _require_str(payload, "site_id")
++        actor_id = _optional_str(payload.get("actor_id"))
++        display_name = _optional_str(payload.get("display_name"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        result = service.create_site(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            display_name=display_name,
++            actor_id=actor_id,
++            onboarding_run_id=onboarding_run_id,
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/config/draft")
++    async def onboarding_update_config(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
++        actor_id = _optional_str(payload.get("actor_id"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        config = _require_mapping(payload, "config")
++        schema_ref = _optional_str(payload.get("schema_ref"))
++        result = service.update_config_draft(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            config=config,
++            schema_ref=schema_ref,
++            actor_id=actor_id,
++            onboarding_run_id=onboarding_run_id,
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/gate/run")
++    async def onboarding_run_gate(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        gate_run_id = _optional_str(payload.get("gate_run_id"))
++        actor_id = _optional_str(payload.get("actor_id"))
++        status = _require_str(payload, "status")
++        report = payload.get("report")
++        if report is not None and not isinstance(report, dict):
++            raise HTTPException(status_code=400, detail="Invalid report")
++        result = service.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=gate_run_id,
++            status=status,
++            report=report,
++            actor_id=actor_id,
++            idempotency_key=_optional_str(payload.get("idempotency_key")),
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/activate")
++    async def onboarding_activate(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        actor_id = _optional_str(payload.get("actor_id"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        site_ids = payload.get("site_ids")
++        if site_ids is not None:
++            if not isinstance(site_ids, list) or not all(
++                isinstance(site_id, str) for site_id in site_ids
++            ):
++                raise HTTPException(status_code=400, detail="Invalid site_ids")
++            site_ids = [site_id.strip() for site_id in site_ids if site_id.strip()]
++        try:
++            result = service.activate(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                onboarding_run_id=onboarding_run_id,
++                site_ids=site_ids,
++            )
++        except ValueError as exc:
++            raise HTTPException(status_code=404, detail=str(exc)) from exc
++        return result.as_dict()
++
+     return app
+ 
+ 
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index 8b49ba18107f07579051f40102a7c7082783930f..b981e6d6e867e23e075ad65900fb1c1dd4f7dceb
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -5,7 +5,7 @@
+ from typing import Any, Mapping, Sequence
+ from uuid import uuid4
+ 
+-from hospo_os.audit_log import AuditLogEntry, AuditLogStore
++from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -233,9 +233,7 @@
+     def get(self, tenant_id: str, onboarding_run_id: str) -> OnboardingRun | None:
+         raise NotImplementedError
+ 
+-    def find_by_idempotency_key(
+-        self, tenant_id: str, idempotency_key: str
+-    ) -> OnboardingRun | None:
++    def find_by_idempotency_key(self, tenant_id: str, idempotency_key: str) -> OnboardingRun | None:
+         raise NotImplementedError
+ 
+ 
+@@ -255,9 +253,7 @@
+     def get(self, tenant_id: str, onboarding_run_id: str) -> OnboardingRun | None:
+         return self._runs.get((tenant_id, onboarding_run_id))
+ 
+-    def find_by_idempotency_key(
+-        self, tenant_id: str, idempotency_key: str
+-    ) -> OnboardingRun | None:
++    def find_by_idempotency_key(self, tenant_id: str, idempotency_key: str) -> OnboardingRun | None:
+         run_id = self._idempotency.get((tenant_id, idempotency_key))
+         if not run_id:
+             return None
+@@ -570,6 +566,8 @@
+         now: datetime | None = None,
+     ) -> TenantResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         existing = self._tenant_store.get(tenant_id)
+         if existing:
+             return TenantResult(tenant=existing, created=False)
+@@ -613,6 +611,8 @@
+         now: datetime | None = None,
+     ) -> SiteResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         existing = self._site_store.get(tenant_id, site_id)
+         if existing:
+             return SiteResult(site=existing, created=False)
+@@ -658,6 +658,8 @@
+         now: datetime | None = None,
+     ) -> ConfigDraftResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         draft = ConfigDraft(
+             tenant_id=tenant_id,
+             site_id=site_id,
+@@ -704,6 +706,8 @@
+         now: datetime | None = None,
+     ) -> OnboardingGateRunResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         resolved_gate_id = gate_run_id or str(uuid4())
+         idempotency_key = idempotency_key or build_gate_run_idempotency_key(
+             tenant_id, resolved_gate_id
+@@ -765,6 +769,8 @@
+         now: datetime | None = None,
+     ) -> ActivationResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         tenant = self._tenant_store.get(tenant_id)
+         if not tenant:
+             raise ValueError("Tenant not found")
+
+
+
+thinking
+**Deciding on final commit info retrieval**
+
+To avoid further run log updates, I'll use the commit hash from the git commit output and reference the earlier git show result for the commit message rather than running new git commands now.
+thinking
+**Finalizing response content and structure**
+
+I'll proceed without running more git commands to avoid log updates and transparently mention that the run log continues updating, relying on earlier commit info. I'll structure the final response with explanation, tests, review, commits, and notes including key files, endpoints, and the inability to recheck clean status after final commit.
+codex
+Added a provider‑led onboarding state machine with in‑memory stores, audit logging, and PRD‑aligned idempotency keys, then exposed the run lifecycle + tenant/site/config/gate/activation endpoints in `hospo_os/app.py` and documented the full validation command in `AGENTS.md`. Core logic lives in `hospo_os/onboarding/state_machine.py`, with endpoint validation and wiring in `hospo_os/app.py`.
+
+**Tests**
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+**Review**
+- Security: no secrets added; endpoints validate required fields and keep audit logging centralized.
+- Performance: in‑memory stores only; no new heavy loops or external calls.
+- Regression: additive endpoints and onboarding module; existing handlers untouched.
+
+**Commits**
+- `0ff6c2c feat(onboarding): add run state machine api`
+- `ee2421f chore(ralph): record run progress`
+- `766b40a chore(ralph): update run logs`
+
+**Notes**
+- The run log `.ralph/runs/run-20260128-142315-38074-iter-1.log` continues to update with command execution; the progress entry records this.
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 100d690eb301f9fcb7a70cf55632c21c6464a65c..be8fef81a32fb4c25b12b937ee8860dd5f8e6b05
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -203,7 +203,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 8d3bc8c feat(action-hub): add DM draft confirmation
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260128-142315-38074-iter-1.log (log continues to update with commands)
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/AGENTS.md b/AGENTS.md
+index 9f6a6d81c392b37811b831eb1b33300631bc14c5..de6cf0db99da10cc1e13a61904ab8fa0226d87d7
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -2,3 +2,4 @@
+ 
+ ## Testing
+ - python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py
++- ./scripts/validate.sh (ruff + full pytest)
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index b7327b67261ee7313e590f7e9d6ade11fef5e362..dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -1,4 +1,5 @@
+ from datetime import date
++from typing import Any, Mapping
+ 
+ from fastapi import FastAPI, HTTPException, Request
+ from fastapi.responses import HTMLResponse
+@@ -34,6 +35,33 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
++
++
++def _require_str(payload: Mapping[str, Any], field: str) -> str:
++    value = payload.get(field)
++    if not isinstance(value, str):
++        raise HTTPException(status_code=400, detail=f"Missing {field}")
++    trimmed = value.strip()
++    if not trimmed:
++        raise HTTPException(status_code=400, detail=f"Missing {field}")
++    return trimmed
++
++
++def _optional_str(value: Any) -> str | None:
++    if value is None:
++        return None
++    if isinstance(value, str):
++        trimmed = value.strip()
++        return trimmed or None
++    return str(value)
++
++
++def _require_mapping(payload: Mapping[str, Any], field: str) -> Mapping[str, Any]:
++    value = payload.get(field)
++    if not isinstance(value, dict):
++        raise HTTPException(status_code=400, detail=f"Missing {field}")
++    return value
+ 
+ 
+ def create_app(
+@@ -42,6 +70,7 @@
+     cadence_telegram_handler: CadenceTelegramWebhookHandler | None = None,
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
++    onboarding_service: OnboardingService | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -84,6 +113,7 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
++    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -257,6 +287,193 @@
+             raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.post("/onboarding/run")
++    async def onboarding_create_run(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        created_by_user_id = _optional_str(payload.get("created_by_user_id"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        step_names = payload.get("steps")
++        if step_names is not None and not isinstance(step_names, list):
++            raise HTTPException(status_code=400, detail="Invalid steps")
++        result = service.create_run(
++            tenant_id=tenant_id,
++            created_by_user_id=created_by_user_id,
++            onboarding_run_id=onboarding_run_id,
++            step_names=step_names,
++            idempotency_key=idempotency_key,
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/run/step")
++    async def onboarding_update_step(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        onboarding_run_id = _require_str(payload, "onboarding_run_id")
++        step_name = _require_str(payload, "step_name")
++        status = _require_str(payload, "status")
++        actor_id = _optional_str(payload.get("actor_id"))
++        message = _optional_str(payload.get("message"))
++        step_payload = payload.get("payload")
++        if step_payload is not None and not isinstance(step_payload, dict):
++            raise HTTPException(status_code=400, detail="Invalid payload")
++        try:
++            run = service.update_step_status(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                step_name=step_name,
++                status=status,
++                actor_id=actor_id,
++                message=message,
++                payload=step_payload,
++            )
++        except ValueError as exc:
++            raise HTTPException(status_code=404, detail=str(exc)) from exc
++        return {"run": run.as_dict()}
++
++    @app.post("/onboarding/run/artifact")
++    async def onboarding_attach_artifact(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        onboarding_run_id = _require_str(payload, "onboarding_run_id")
++        artifact_type = _require_str(payload, "artifact_type")
++        artifact = _require_mapping(payload, "artifact")
++        actor_id = _optional_str(payload.get("actor_id"))
++        try:
++            run = service.attach_artifact(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                artifact_type=artifact_type,
++                artifact=artifact,
++                actor_id=actor_id,
++            )
++        except ValueError as exc:
++            raise HTTPException(status_code=404, detail=str(exc)) from exc
++        return {"run": run.as_dict()}
++
++    @app.post("/onboarding/run/complete")
++    async def onboarding_complete_run(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        onboarding_run_id = _require_str(payload, "onboarding_run_id")
++        actor_id = _optional_str(payload.get("actor_id"))
++        try:
++            run = service.mark_completed(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                actor_id=actor_id,
++            )
++        except ValueError as exc:
++            raise HTTPException(status_code=404, detail=str(exc)) from exc
++        return {"run": run.as_dict()}
++
++    @app.post("/onboarding/tenant")
++    async def onboarding_create_tenant(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        actor_id = _optional_str(payload.get("actor_id"))
++        display_name = _optional_str(payload.get("display_name"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        result = service.create_tenant(
++            tenant_id=tenant_id,
++            display_name=display_name,
++            actor_id=actor_id,
++            onboarding_run_id=onboarding_run_id,
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/site")
++    async def onboarding_create_site(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        site_id = _require_str(payload, "site_id")
++        actor_id = _optional_str(payload.get("actor_id"))
++        display_name = _optional_str(payload.get("display_name"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        result = service.create_site(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            display_name=display_name,
++            actor_id=actor_id,
++            onboarding_run_id=onboarding_run_id,
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/config/draft")
++    async def onboarding_update_config(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
++        actor_id = _optional_str(payload.get("actor_id"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        config = _require_mapping(payload, "config")
++        schema_ref = _optional_str(payload.get("schema_ref"))
++        result = service.update_config_draft(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            config=config,
++            schema_ref=schema_ref,
++            actor_id=actor_id,
++            onboarding_run_id=onboarding_run_id,
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/gate/run")
++    async def onboarding_run_gate(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        gate_run_id = _optional_str(payload.get("gate_run_id"))
++        actor_id = _optional_str(payload.get("actor_id"))
++        status = _require_str(payload, "status")
++        report = payload.get("report")
++        if report is not None and not isinstance(report, dict):
++            raise HTTPException(status_code=400, detail="Invalid report")
++        result = service.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=gate_run_id,
++            status=status,
++            report=report,
++            actor_id=actor_id,
++            idempotency_key=_optional_str(payload.get("idempotency_key")),
++        )
++        return result.as_dict()
++
++    @app.post("/onboarding/activate")
++    async def onboarding_activate(request: Request) -> dict:
++        service = app.state.onboarding_service
++        payload = await request.json()
++        tenant_id = _require_str(payload, "tenant_id")
++        actor_id = _optional_str(payload.get("actor_id"))
++        onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
++        site_ids = payload.get("site_ids")
++        if site_ids is not None:
++            if not isinstance(site_ids, list) or not all(
++                isinstance(site_id, str) for site_id in site_ids
++            ):
++                raise HTTPException(status_code=400, detail="Invalid site_ids")
++            site_ids = [site_id.strip() for site_id in site_ids if site_id.strip()]
++        try:
++            result = service.activate(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                onboarding_run_id=onboarding_run_id,
++                site_ids=site_ids,
++            )
++        except ValueError as exc:
++            raise HTTPException(status_code=404, detail=str(exc)) from exc
++        return result.as_dict()
++
+     return app
+ 
+ 
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index 8b49ba18107f07579051f40102a7c7082783930f..b981e6d6e867e23e075ad65900fb1c1dd4f7dceb
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -5,7 +5,7 @@
+ from typing import Any, Mapping, Sequence
+ from uuid import uuid4
+ 
+-from hospo_os.audit_log import AuditLogEntry, AuditLogStore
++from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -233,9 +233,7 @@
+     def get(self, tenant_id: str, onboarding_run_id: str) -> OnboardingRun | None:
+         raise NotImplementedError
+ 
+-    def find_by_idempotency_key(
+-        self, tenant_id: str, idempotency_key: str
+-    ) -> OnboardingRun | None:
++    def find_by_idempotency_key(self, tenant_id: str, idempotency_key: str) -> OnboardingRun | None:
+         raise NotImplementedError
+ 
+ 
+@@ -255,9 +253,7 @@
+     def get(self, tenant_id: str, onboarding_run_id: str) -> OnboardingRun | None:
+         return self._runs.get((tenant_id, onboarding_run_id))
+ 
+-    def find_by_idempotency_key(
+-        self, tenant_id: str, idempotency_key: str
+-    ) -> OnboardingRun | None:
++    def find_by_idempotency_key(self, tenant_id: str, idempotency_key: str) -> OnboardingRun | None:
+         run_id = self._idempotency.get((tenant_id, idempotency_key))
+         if not run_id:
+             return None
+@@ -570,6 +566,8 @@
+         now: datetime | None = None,
+     ) -> TenantResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         existing = self._tenant_store.get(tenant_id)
+         if existing:
+             return TenantResult(tenant=existing, created=False)
+@@ -613,6 +611,8 @@
+         now: datetime | None = None,
+     ) -> SiteResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         existing = self._site_store.get(tenant_id, site_id)
+         if existing:
+             return SiteResult(site=existing, created=False)
+@@ -658,6 +658,8 @@
+         now: datetime | None = None,
+     ) -> ConfigDraftResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         draft = ConfigDraft(
+             tenant_id=tenant_id,
+             site_id=site_id,
+@@ -704,6 +706,8 @@
+         now: datetime | None = None,
+     ) -> OnboardingGateRunResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         resolved_gate_id = gate_run_id or str(uuid4())
+         idempotency_key = idempotency_key or build_gate_run_idempotency_key(
+             tenant_id, resolved_gate_id
+@@ -765,6 +769,8 @@
+         now: datetime | None = None,
+     ) -> ActivationResult:
+         resolved_now = now or datetime.now(timezone.utc)
++        if onboarding_run_id:
++            self._require_run(tenant_id, onboarding_run_id)
+         tenant = self._tenant_store.get(tenant_id)
+         if not tenant:
+             raise ValueError("Tenant not found")
+
+tokens used
+176,299
+Added a provider‑led onboarding state machine with in‑memory stores, audit logging, and PRD‑aligned idempotency keys, then exposed the run lifecycle + tenant/site/config/gate/activation endpoints in `hospo_os/app.py` and documented the full validation command in `AGENTS.md`. Core logic lives in `hospo_os/onboarding/state_machine.py`, with endpoint validation and wiring in `hospo_os/app.py`.
+
+**Tests**
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+**Review**
+- Security: no secrets added; endpoints validate required fields and keep audit logging centralized.
+- Performance: in‑memory stores only; no new heavy loops or external calls.
+- Regression: additive endpoints and onboarding module; existing handlers untouched.
+
+**Commits**
+- `0ff6c2c feat(onboarding): add run state machine api`
+- `ee2421f chore(ralph): record run progress`
+- `766b40a chore(ralph): update run logs`
+
+**Notes**
+- The run log `.ralph/runs/run-20260128-142315-38074-iter-1.log` continues to update with command execution; the progress entry records this.
+
+<promise>COMPLETE</promise>

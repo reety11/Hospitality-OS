@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import List
 
 from hospo_os.telegram.message_builder import TelegramMessageBuilder, shared_builder
@@ -54,6 +55,15 @@ class TelegramClient:
     def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
         raise NotImplementedError
 
+    def create_chat_invite_link(
+        self,
+        *,
+        chat_id: str,
+        expire_at: datetime | None = None,
+        member_limit: int | None = None,
+    ) -> str:
+        raise NotImplementedError
+
 
 class InMemoryTelegramClient(TelegramClient):
     def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
@@ -61,6 +71,8 @@ class InMemoryTelegramClient(TelegramClient):
         self._edits: List[TelegramOutboundMessage] = []
         self._pinned: list[tuple[str, str]] = []
         self._unpinned: list[tuple[str, str]] = []
+        self._invite_links: list[tuple[str, str, datetime | None, int | None]] = []
+        self._invite_counter = 0
         self._counter = 0
         self._builder = builder or shared_builder()
 
@@ -121,3 +133,18 @@ class InMemoryTelegramClient(TelegramClient):
 
     def list_unpins(self) -> list[tuple[str, str]]:
         return list(self._unpinned)
+
+    def create_chat_invite_link(
+        self,
+        *,
+        chat_id: str,
+        expire_at: datetime | None = None,
+        member_limit: int | None = None,
+    ) -> str:
+        self._invite_counter += 1
+        link = f"https://t.me/joinchat/{chat_id}-{self._invite_counter}"
+        self._invite_links.append((chat_id, link, expire_at, member_limit))
+        return link
+
+    def list_invite_links(self) -> list[tuple[str, str, datetime | None, int | None]]:
+        return list(self._invite_links)
