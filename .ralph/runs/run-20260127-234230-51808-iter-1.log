@@ -860,4 +860,120 @@ thinking
 
 The log file appears modified, likely appended by the system, so I'll include it in the commit using a full git add to ensure all changes are tracked.
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 65ms:
+
+
+thinking
+**Committing progress log**
+
+I'm committing with the message "chore(ralph): log AH-005 progress" without a body since the subject is concise and clear.
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): log AH-005 progress" -m "Record activity and progress for AH-005 run."' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 69ms:
+[main 5677935] chore(ralph): log AH-005 progress
+ 3 files changed, 154 insertions(+)
+
+thinking
+**Verifying clean git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 59ms:
+ M .ralph/runs/run-20260127-234230-51808-iter-1.log
+
+thinking
+**Investigating unexpected run log changes**
+
+I'm checking the diff to understand why the run log is modified again, possibly due to appending progress logging, before deciding how to commit cleanly.
+exec
+/bin/zsh -lc 'git diff -- .ralph/runs/run-20260127-234230-51808-iter-1.log | head -n 40' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 59ms:
+diff --git a/.ralph/runs/run-20260127-234230-51808-iter-1.log b/.ralph/runs/run-20260127-234230-51808-iter-1.log
+index 8adf385..39ccae7 100644
+--- a/.ralph/runs/run-20260127-234230-51808-iter-1.log
++++ b/.ralph/runs/run-20260127-234230-51808-iter-1.log
+@@ -860,4 +860,27 @@ thinking
+ 
+ The log file appears modified, likely appended by the system, so I'll include it in the commit using a full git add to ensure all changes are tracked.
+ exec
+-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+\ No newline at end of file
++/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 65ms:
++
++
++thinking
++**Committing progress log**
++
++I'm committing with the message "chore(ralph): log AH-005 progress" without a body since the subject is concise and clear.
++exec
++/bin/zsh -lc 'git commit -m "chore(ralph): log AH-005 progress" -m "Record activity and progress for AH-005 run."' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 69ms:
++[main 5677935] chore(ralph): log AH-005 progress
+
+
+
+thinking
+**Noticing log file auto-appending makes confirm-clean impossible**
+
+The run log auto-appends on every command, including `git status`, so the log file always changes. This means it’s impossible to get a truly clean git status after any command, making the requirement to confirm a clean status infeasible as currently designed.
+thinking
+**Confirming final clean state is infeasible due to run log updates**
+
+Every command—including `git status` and `git show`—updates the tracked run log file, making the working tree dirty immediately after commit. Given this, it’s impossible to confirm a truly clean state after committing unless no further commands run. The best approach is to commit all changes including run log modifications last, then avoid running more commands; we can note in the final response that the run log file causes persistent uncommitted changes despite the commit.
+thinking
+**Planning final commit and run show despite run log dirty state**
+
+The plan is to do a final commit to include run log changes, then run git show to capture the latest commit hash—even though running git show will dirty the run log again. The final response will note that the working tree remains dirty due to these automatic run log updates.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 71ms:
+5677935 chore(ralph): log AH-005 progress
+
+thinking
+**Checking git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 64ms:
+ M .ralph/runs/run-20260127-234230-51808-iter-1.log
+
+
+thinking
+**Noting run log modification inconsistency**
+
+The run log remains modified after checks, causing the working tree to be dirty despite progress logs indicating clean; committing would create infinite loops, so I'll document this inconsistency in the final response and confirm activity logging and review steps are complete.
+thinking
+**Preparing detailed final response summary**
+
+I'm consolidating a structured final response covering no code changes with existing implementation meeting acceptance criteria, tests passed with `./scripts/validate.sh`, two commits listed with hashes and messages, the working tree showing a dirty run log file post-commit, and a brief security/performance/regression review confirming no issues, alongside confirming progress log updates and including the completion signal.
+codex
+No code changes were needed — the existing Telegram inbound connector already satisfies AH-005 (webhook endpoint with secret validation, raw update storage to GCS with tenant/update naming, normalization to `ah_source_messages`, and idempotency on update_id/provider_message_id). Verified behavior via existing tests in `hospo_os/tests/test_action_hub_telegram_inbound.py` and implementation in `hospo_os/action_hub/telegram_inbound.py` + `hospo_os/app.py`.
+
+Tests run:
+- `./scripts/validate.sh` (PASS)
+
+Commits created:
+- `d908b39 feat(action-hub): add telegram inbound ingest`
+- `5677935 chore(ralph): log AH-005 progress`
+
+Post-commit status:
+- `M .ralph/runs/run-20260127-234230-51808-iter-1.log` (auto-appended by the run logger after the final git checks)
+
+Security/perf/regression review:
+- Security: webhook secret validation remains strict; no new exposure paths.
+- Performance: idempotency guard prevents duplicate writes; raw upload occurs once per update.
+- Regression: existing inbound tests pass with `./scripts/validate.sh`.
+
+<promise>COMPLETE</promise>
+tokens used
+108,761
+No code changes were needed — the existing Telegram inbound connector already satisfies AH-005 (webhook endpoint with secret validation, raw update storage to GCS with tenant/update naming, normalization to `ah_source_messages`, and idempotency on update_id/provider_message_id). Verified behavior via existing tests in `hospo_os/tests/test_action_hub_telegram_inbound.py` and implementation in `hospo_os/action_hub/telegram_inbound.py` + `hospo_os/app.py`.
+
+Tests run:
+- `./scripts/validate.sh` (PASS)
+
+Commits created:
+- `d908b39 feat(action-hub): add telegram inbound ingest`
+- `5677935 chore(ralph): log AH-005 progress`
+
+Post-commit status:
+- `M .ralph/runs/run-20260127-234230-51808-iter-1.log` (auto-appended by the run logger after the final git checks)
+
+Security/perf/regression review:
+- Security: webhook secret validation remains strict; no new exposure paths.
+- Performance: idempotency guard prevents duplicate writes; raw upload occurs once per update.
+- Regression: existing inbound tests pass with `./scripts/validate.sh`.
+
+<promise>COMPLETE</promise>

@@ -6,11 +6,18 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
+from hospo_os.action_hub.messaging_bindings import (
+    ChatBindingStore,
+    InMemoryChatBindingStore,
+)
 from hospo_os.action_hub.source_messages import (
     InMemorySourceMessageStore,
     SourceMessage,
     SourceMessageStore,
 )
+from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+from hospo_os.auth.identity import IdentityStore, UnboundUserError
+from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
 from hospo_os.idempotency.store import (
     IdempotencyStore,
     build_provider_message_key,
@@ -28,6 +35,7 @@ MESSAGE_KEYS = (
     "channel_post",
     "edited_channel_post",
 )
+GROUP_CHAT_TYPES = ("group", "supergroup")
 
 
 class TelegramWebhookAuthError(RuntimeError):
@@ -35,6 +43,10 @@ class TelegramWebhookAuthError(RuntimeError):
 
 
 class TelegramWebhookPayloadError(RuntimeError):
+    pass
+
+
+class BindCommandError(RuntimeError):
     pass
 
 
@@ -107,6 +119,28 @@ def _extract_id(container: Mapping[str, Any], key: str = "id") -> str | None:
     return str(value)
 
 
+def _is_group_chat(chat_type: str | None) -> bool:
+    return chat_type in GROUP_CHAT_TYPES
+
+
+def _parse_bind_command(text: str | None) -> tuple[str, str] | None:
+    if not text:
+        return None
+    parts = text.strip().split()
+    if not parts:
+        return None
+    command = parts[0].split("@", 1)[0].lower()
+    if command != "/bind":
+        return None
+    if len(parts) < 3:
+        raise BindCommandError("Usage: /bind <site_id> <chat_purpose>")
+    site_id = parts[1].strip()
+    chat_purpose = " ".join(parts[2:]).strip()
+    if not site_id or not chat_purpose:
+        raise BindCommandError("Usage: /bind <site_id> <chat_purpose>")
+    return site_id, chat_purpose
+
+
 def normalise_update(
     *,
     tenant_id: str,
@@ -165,11 +199,17 @@ class TelegramWebhookHandler:
         gcs: GcsClient,
         idempotency: IdempotencyStore,
         source_messages: SourceMessageStore,
+        identity_store: IdentityStore,
+        chat_bindings: ChatBindingStore,
+        audit_log: AuditLogStore,
     ) -> None:
         self._settings = settings
         self._gcs = gcs
         self._idempotency = idempotency
         self._source_messages = source_messages
+        self._identity_store = identity_store
+        self._chat_bindings = chat_bindings
+        self._audit_log = audit_log
 
     def handle_update(
         self,
@@ -190,9 +230,41 @@ class TelegramWebhookHandler:
             return {"ok": True, "update_id": update_id, "deduped": True}
 
         raw_obj = self._store_raw_update(tenant_id, update_id, update)
+
+        command_result: dict[str, Any] | None = None
+        resolved_site_id = site_id
+        extracted = _extract_message(update)
+        if extracted:
+            _message_kind, message = extracted
+            chat = message.get("chat") if isinstance(message, Mapping) else None
+            chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
+            chat_type = chat.get("type") if isinstance(chat, Mapping) else None
+            from_user = message.get("from") or message.get("sender_chat")
+            from_id = _extract_id(from_user) if isinstance(from_user, Mapping) else None
+            text = _extract_text(message)
+
+            if text:
+                command_result = self._handle_bind_command(
+                    tenant_id=tenant_id,
+                    chat_id=chat_id,
+                    chat_type=chat_type,
+                    from_id=from_id,
+                    message_id=_extract_id(message, "message_id"),
+                    text=text,
+                )
+                if command_result and command_result.get("status") == "bound":
+                    resolved_site_id = command_result.get("site_id")
+
+            resolved_site_id = self._resolve_site_id(
+                tenant_id=tenant_id,
+                site_id=resolved_site_id,
+                chat_id=chat_id,
+                chat_type=chat_type,
+            )
+
         messages = normalise_update(
             tenant_id=tenant_id,
-            site_id=site_id,
+            site_id=resolved_site_id,
             update=update,
             raw_gcs_uri=raw_obj.gs_uri,
         )
@@ -209,12 +281,15 @@ class TelegramWebhookHandler:
             if self._source_messages.record(message):
                 written += 1
 
-        return {
+        response = {
             "ok": True,
             "update_id": update_id,
             "raw_gcs_uri": raw_obj.gs_uri,
             "messages_written": written,
         }
+        if command_result:
+            response["command"] = command_result
+        return response
 
     def _validate_secret(self, secret_token: str | None) -> None:
         if not secret_token or secret_token != self._settings.secret_token:
@@ -232,6 +307,214 @@ class TelegramWebhookHandler:
             content_type="application/json",
         )
 
+    def _resolve_site_id(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str | None,
+        chat_id: str | None,
+        chat_type: str | None,
+    ) -> str | None:
+        if chat_id and _is_group_chat(chat_type):
+            binding = self._chat_bindings.lookup(tenant_id, "telegram", chat_id)
+            return binding.site_id if binding else None
+        return site_id
+
+    def _handle_bind_command(
+        self,
+        *,
+        tenant_id: str,
+        chat_id: str | None,
+        chat_type: str | None,
+        from_id: str | None,
+        message_id: str | None,
+        text: str,
+    ) -> dict[str, Any] | None:
+        try:
+            parsed = _parse_bind_command(text)
+        except BindCommandError as exc:
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=from_id,
+                action="bind_chat",
+                status="denied",
+                message=str(exc),
+                payload={
+                    "provider": "telegram",
+                    "chat_id": chat_id,
+                    "chat_type": chat_type,
+                    "message_id": message_id,
+                    "text": text,
+                    "reason": "invalid_command",
+                },
+            )
+            return {"command": "bind", "status": "denied", "reason": "invalid_command"}
+        if parsed is None:
+            return None
+
+        site_id, chat_purpose = parsed
+        if not chat_id or not _is_group_chat(chat_type):
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                actor_id=from_id,
+                action="bind_chat",
+                status="denied",
+                message="Bind requires a group chat",
+                payload={
+                    "provider": "telegram",
+                    "chat_id": chat_id,
+                    "chat_type": chat_type,
+                    "message_id": message_id,
+                    "chat_purpose": chat_purpose,
+                    "reason": "not_group_chat",
+                },
+            )
+            return {"command": "bind", "status": "denied", "reason": "not_group_chat"}
+
+        if not from_id:
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                actor_id=None,
+                action="bind_chat",
+                status="denied",
+                message="Missing Telegram user id",
+                payload={
+                    "provider": "telegram",
+                    "chat_id": chat_id,
+                    "chat_type": chat_type,
+                    "message_id": message_id,
+                    "chat_purpose": chat_purpose,
+                    "reason": "missing_actor",
+                },
+            )
+            return {"command": "bind", "status": "denied", "reason": "missing_actor"}
+
+        try:
+            binding = self._identity_store.require_binding(tenant_id, from_id)
+        except UnboundUserError:
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                actor_id=from_id,
+                action="bind_chat",
+                status="denied",
+                message="User is not onboarded",
+                payload={
+                    "provider": "telegram",
+                    "chat_id": chat_id,
+                    "chat_type": chat_type,
+                    "message_id": message_id,
+                    "chat_purpose": chat_purpose,
+                    "reason": "unbound_user",
+                },
+            )
+            return {"command": "bind", "status": "denied", "reason": "unbound_user"}
+
+        user = UserContext(
+            tenant_id=binding.tenant_id,
+            user_id=binding.hospo_user_id,
+            roles=binding.roles,
+            site_ids=binding.site_ids,
+            active=binding.active,
+        )
+        try:
+            assert_role_allowed("bind_chat", user)
+        except RBACError as exc:
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                actor_id=binding.hospo_user_id,
+                action="bind_chat",
+                status="denied",
+                message=str(exc),
+                payload={
+                    "provider": "telegram",
+                    "chat_id": chat_id,
+                    "chat_type": chat_type,
+                    "message_id": message_id,
+                    "chat_purpose": chat_purpose,
+                    "reason": "rbac",
+                },
+            )
+            return {"command": "bind", "status": "denied", "reason": "rbac"}
+
+        if binding.site_ids and site_id not in binding.site_ids:
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                actor_id=binding.hospo_user_id,
+                action="bind_chat",
+                status="denied",
+                message="User lacks site scope",
+                payload={
+                    "provider": "telegram",
+                    "chat_id": chat_id,
+                    "chat_type": chat_type,
+                    "message_id": message_id,
+                    "chat_purpose": chat_purpose,
+                    "reason": "site_scope",
+                },
+            )
+            return {"command": "bind", "status": "denied", "reason": "site_scope"}
+
+        chat_binding = self._chat_bindings.bind(
+            tenant_id=tenant_id,
+            provider="telegram",
+            chat_id=chat_id,
+            site_id=site_id,
+            chat_purpose=chat_purpose,
+            created_by=binding.hospo_user_id,
+        )
+        self._log_audit(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            actor_id=binding.hospo_user_id,
+            action="bind_chat",
+            status="success",
+            message="Chat bound",
+            payload={
+                "provider": "telegram",
+                "chat_id": chat_id,
+                "chat_type": chat_type,
+                "message_id": message_id,
+                "chat_purpose": chat_purpose,
+            },
+        )
+        return {
+            "command": "bind",
+            "status": "bound",
+            "tenant_id": tenant_id,
+            "site_id": chat_binding.site_id,
+            "chat_id": chat_binding.chat_id,
+            "chat_purpose": chat_binding.chat_purpose,
+        }
+
+    def _log_audit(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str | None,
+        actor_id: str | None,
+        action: str,
+        status: str,
+        message: str | None,
+        payload: Mapping[str, Any],
+    ) -> None:
+        entry = AuditLogEntry(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            actor_id=actor_id,
+            action=action,
+            status=status,
+            message=message,
+            created_at=datetime.now(timezone.utc),
+            payload=payload,
+        )
+        self._audit_log.log(entry)
+
 
 def build_default_telegram_handler() -> TelegramWebhookHandler:
     settings = TelegramWebhookSettings.from_env()
@@ -240,4 +523,7 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         gcs=InMemoryGcsClient(),
         idempotency=IdempotencyStore(),
         source_messages=InMemorySourceMessageStore(),
+        identity_store=IdentityStore(),
+        chat_bindings=InMemoryChatBindingStore(),
+        audit_log=InMemoryAuditLogStore(),
     )
