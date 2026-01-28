@@ -11,6 +11,7 @@ class GcsObject:
     content_type: str
     size_bytes: int
     uploaded_at: datetime
+    acl: str | None = None
 
 
 class GcsClient:
@@ -20,6 +21,7 @@ class GcsClient:
         object_path: str,
         data: bytes,
         content_type: str,
+        acl: str | None = None,
     ) -> GcsObject:
         raise NotImplementedError
 
@@ -38,6 +40,7 @@ class InMemoryGcsClient(GcsClient):
         object_path: str,
         data: bytes,
         content_type: str,
+        acl: str | None = None,
     ) -> GcsObject:
         gs_uri = f"gs://{bucket}/{object_path}"
         obj = GcsObject(
@@ -45,6 +48,7 @@ class InMemoryGcsClient(GcsClient):
             content_type=content_type,
             size_bytes=len(data),
             uploaded_at=datetime.now(timezone.utc),
+            acl=acl,
         )
         self._objects[gs_uri] = obj
         self._blobs[gs_uri] = data
@@ -57,3 +61,6 @@ class InMemoryGcsClient(GcsClient):
 
     def get_bytes(self, gs_uri: str) -> bytes:
         return self._blobs[gs_uri]
+
+    def get_object(self, gs_uri: str) -> GcsObject:
+        return self._objects[gs_uri]

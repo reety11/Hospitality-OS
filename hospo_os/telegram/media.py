@@ -24,6 +24,7 @@ def store_telegram_media(
     data: bytes,
     content_type: str,
     signed_url_ttl_seconds: int,
+    acl: str | None = None,
 ) -> StoredMedia:
     site_segment = site_id or "unscoped"
     object_path = f"tenants/{tenant_id}/sites/{site_segment}/telegram/{update_id}/{file_id}"
@@ -32,6 +33,7 @@ def store_telegram_media(
         object_path=object_path,
         data=data,
         content_type=content_type,
+        acl=acl,
     )
     signed_url = gcs.signed_url(uploaded.gs_uri, signed_url_ttl_seconds)
     return StoredMedia(

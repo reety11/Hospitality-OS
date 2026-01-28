@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
+from hospo_os.action_hub.attachments import AttachmentStore
 from hospo_os.action_hub.source_messages import SourceMessage
 from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
 from hospo_os.action_hub.task_extraction import (
+    EmailAttachment,
     EmailForward,
     TaskDraftService,
     TaskExtractionSettings,
@@ -13,6 +15,7 @@ from hospo_os.action_hub.task_extraction import (
 from hospo_os.agent_runs import InMemoryAgentRunStore
 from hospo_os.audit_log import InMemoryAuditLogStore
 from hospo_os.llm.gemini import InMemoryLlmClient, LlmResponse, LlmUsage
+from hospo_os.storage.gcs import InMemoryGcsClient
 
 
 def _base_settings() -> TaskExtractionSettings:
@@ -40,6 +43,7 @@ def _make_message(text: str) -> SourceMessage:
         message_text=text,
         media_count=None,
         raw_gcs_uri="gs://raw/message.json",
+        attachment_gcs_uris=[],
     )
 
 
@@ -134,12 +138,15 @@ def test_task_extraction_from_email_forward() -> None:
     draft_store = InMemoryTaskDraftStore()
     agent_runs = InMemoryAgentRunStore()
     audit_log = InMemoryAuditLogStore()
+    gcs = InMemoryGcsClient()
+    attachment_store = AttachmentStore(gcs=gcs, bucket="evidence-bucket")
     service = TaskDraftService(
         llm_client=llm_client,
         draft_store=draft_store,
         agent_runs=agent_runs,
         audit_log=audit_log,
         settings=_base_settings(),
+        attachment_store=attachment_store,
     )
 
     forward = EmailForward(
@@ -151,7 +158,20 @@ def test_task_extraction_from_email_forward() -> None:
         operator_comment="Please action",
         body_excerpt="We are running out of napkins.",
     )
-    draft = service.create_draft_from_email_forward(forward)
+    attachments = [
+        EmailAttachment(
+            file_name="menu.pdf",
+            content_type="application/pdf",
+            data=b"pdf-bytes",
+        )
+    ]
+    draft = service.create_draft_from_email_forward(forward, attachments=attachments)
 
     assert draft.source_type == "email_forward"
     assert "Subject: Supplies" in draft.draft_task_json["source_text"]
+    assert draft.draft_task_json["attachment_gcs_uris"]
+    stored_uri = draft.draft_task_json["attachment_gcs_uris"][0]
+    assert stored_uri.startswith("gs://evidence-bucket/")
+    assert gcs.get_bytes(stored_uri) == b"pdf-bytes"
+    bundle = draft.draft_task_json["evidence_bundle"]
+    assert bundle["evidence_links"][0]["type"] == "gcs_uri"

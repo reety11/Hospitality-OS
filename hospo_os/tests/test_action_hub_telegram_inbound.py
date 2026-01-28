@@ -13,6 +13,7 @@ from hospo_os.audit_log import InMemoryAuditLogStore
 from hospo_os.auth.identity import IdentityStore
 from hospo_os.idempotency.store import IdempotencyStore
 from hospo_os.storage.gcs import InMemoryGcsClient
+from hospo_os.telegram.files import InMemoryTelegramFileClient
 
 
 def _telegram_update(
@@ -33,16 +34,18 @@ def _telegram_update(
     }
 
 
-def _build_client() -> (
-    tuple[
-        TestClient,
-        InMemoryGcsClient,
-        InMemorySourceMessageStore,
-        IdentityStore,
-        InMemoryChatBindingStore,
-        InMemoryAuditLogStore,
-    ]
-):
+def _build_client(
+    *,
+    telegram_files: InMemoryTelegramFileClient | None = None,
+    attachments_bucket: str | None = None,
+) -> tuple[
+    TestClient,
+    InMemoryGcsClient,
+    InMemorySourceMessageStore,
+    IdentityStore,
+    InMemoryChatBindingStore,
+    InMemoryAuditLogStore,
+]:
     gcs = InMemoryGcsClient()
     idempotency = IdempotencyStore()
     store = InMemorySourceMessageStore()
@@ -50,13 +53,18 @@ def _build_client() -> (
     bindings = InMemoryChatBindingStore()
     audit_log = InMemoryAuditLogStore()
     handler = TelegramWebhookHandler(
-        settings=TelegramWebhookSettings(secret_token="secret", raw_bucket="raw-bucket"),
+        settings=TelegramWebhookSettings(
+            secret_token="secret",
+            raw_bucket="raw-bucket",
+            attachments_bucket=attachments_bucket or "attachments-bucket",
+        ),
         gcs=gcs,
         idempotency=idempotency,
         source_messages=store,
         identity_store=identity,
         chat_bindings=bindings,
         audit_log=audit_log,
+        telegram_file_client=telegram_files,
     )
     app = create_app(telegram_handler=handler)
     return TestClient(app), gcs, store, identity, bindings, audit_log
@@ -188,6 +196,54 @@ def test_telegram_webhook_requires_update_id() -> None:
 
     assert response.status_code == 400
     assert len(store.list_all()) == 0
+
+
+def test_telegram_webhook_stores_attachments() -> None:
+    telegram_files = InMemoryTelegramFileClient(
+        {
+            "photo-large": b"photo-bytes",
+            "doc-1": b"doc-bytes",
+        }
+    )
+    client, gcs, store, _identity, _bindings, _audit_log = _build_client(
+        telegram_files=telegram_files
+    )
+    update = {
+        "update_id": 555,
+        "message": {
+            "message_id": 888,
+            "date": 1700000000,
+            "chat": {"id": -100, "type": "group"},
+            "from": {"id": 42, "is_bot": False, "first_name": "Alice"},
+            "caption": "Menu",
+            "photo": [
+                {"file_id": "photo-small", "file_size": 10},
+                {"file_id": "photo-large", "file_size": 20},
+            ],
+            "document": {
+                "file_id": "doc-1",
+                "file_name": "menu.pdf",
+                "mime_type": "application/pdf",
+            },
+        },
+    }
+
+    response = client.post(
+        "/integrations/telegram/webhook",
+        params={"tenant_id": "tenant-1"},
+        headers={"x-telegram-bot-api-secret-token": "secret"},
+        json=update,
+    )
+
+    assert response.status_code == 200
+    messages = store.list_all()
+    assert len(messages) == 1
+    message = messages[0]
+    assert len(message.attachment_gcs_uris) == 2
+    for uri in message.attachment_gcs_uris:
+        assert uri.startswith("gs://attachments-bucket/")
+        assert gcs.get_object(uri).acl == "private"
+    assert gcs.get_bytes(message.attachment_gcs_uris[0]) in (b"photo-bytes", b"doc-bytes")
 
 
 def test_bind_command_creates_chat_binding() -> None:

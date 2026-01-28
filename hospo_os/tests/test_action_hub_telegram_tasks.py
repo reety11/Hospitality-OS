@@ -6,6 +6,7 @@ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
 from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
 from hospo_os.action_hub.tasks import InMemoryTaskStore, Task
 from hospo_os.action_hub.telegram_inbound import TelegramWebhookHandler, TelegramWebhookSettings
+from hospo_os.action_hub.telegram_tasks import build_task_card
 from hospo_os.audit_log import InMemoryAuditLogStore
 from hospo_os.auth.identity import IdentityStore
 from hospo_os.idempotency.store import IdempotencyStore
@@ -94,6 +95,9 @@ def _telegram_update(
 
 def _make_task(task_id: str, **overrides: str | None) -> Task:
     now = datetime.now(timezone.utc)
+    metadata = overrides.get("metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
     return Task(
         tenant_id="tenant-1",
         task_id=task_id,
@@ -110,7 +114,7 @@ def _make_task(task_id: str, **overrides: str | None) -> Task:
         source_type="telegram_tagged",
         source_record_id="msg-1",
         source_draft_id=None,
-        metadata={},
+        metadata=metadata,
     )
 
 
@@ -371,3 +375,19 @@ def test_task_reassign_request_notifies_triage_owner() -> None:
         for msg in telegram_client.list_sent()
     )
     assert any(entry.action == "task_reassign_requested" for entry in audit_log.list_all())
+
+
+def test_task_card_shows_attachment_count() -> None:
+    task = _make_task(
+        "task-attachments",
+        metadata={
+            "attachment_gcs_uris": [
+                "gs://attachments/file-1",
+                "gs://attachments/file-2",
+            ]
+        },
+    )
+
+    card = build_task_card(task)
+
+    assert "📎 2 attachments" in card

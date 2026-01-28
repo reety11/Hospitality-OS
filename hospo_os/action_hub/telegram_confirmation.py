@@ -446,17 +446,26 @@ def build_task_card(task: Task) -> str:
 
 
 def _extract_evidence_links(task: Task) -> list[str]:
-    raw = task.metadata.get("evidence_links")
-    if not isinstance(raw, list):
-        return []
     cleaned: list[str] = []
-    for item in raw:
-        if item is None:
-            continue
-        value = str(item).strip()
-        if value:
-            cleaned.append(value)
-    return cleaned
+    raw = task.metadata.get("evidence_links")
+    if isinstance(raw, list):
+        for item in raw:
+            if item is None:
+                continue
+            value = str(item).strip()
+            if value:
+                cleaned.append(value)
+    bundle = task.metadata.get("evidence_bundle")
+    if isinstance(bundle, dict):
+        links = bundle.get("evidence_links")
+        if isinstance(links, list):
+            for item in links:
+                if not isinstance(item, dict):
+                    continue
+                uri = item.get("uri")
+                if isinstance(uri, str) and uri.strip():
+                    cleaned.append(uri.strip())
+    return list(dict.fromkeys(cleaned))
 
 
 def _parse_callback_data(callback_data: str) -> tuple[str | None, str | None]:

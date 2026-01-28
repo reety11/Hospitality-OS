@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Mapping
 from uuid import uuid4
 
+from hospo_os.action_hub.attachments import AttachmentStore
 from hospo_os.action_hub.source_messages import SourceMessage
 from hospo_os.action_hub.task_drafts import (
     TaskDraft,
@@ -43,6 +44,7 @@ class TaskExtractionInput:
     suggested_severity: str | None = None
     suggested_due_date: str | None = None
     suggested_due_time_local: str | None = None
+    attachment_gcs_uris: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,15 @@ class EmailForward:
     subject: str | None
     operator_comment: str | None
     body_excerpt: str | None
+    attachments: list[EmailAttachment] | None = None
+    attachment_gcs_uris: list[str] | None = None
+
+
+@dataclass(frozen=True)
+class EmailAttachment:
+    file_name: str | None
+    content_type: str
+    data: bytes
 
 
 @dataclass(frozen=True)
@@ -97,6 +108,7 @@ class TaskDraftService:
         audit_log: AuditLogStore,
         settings: TaskExtractionSettings,
         schema: dict[str, Any] | None = None,
+        attachment_store: AttachmentStore | None = None,
     ) -> None:
         self._llm_client = llm_client
         self._draft_store = draft_store
@@ -104,6 +116,7 @@ class TaskDraftService:
         self._audit_log = audit_log
         self._settings = settings
         self._schema = schema or load_task_extract_schema()
+        self._attachment_store = attachment_store
 
     def create_draft(self, capture: TaskExtractionInput) -> TaskDraft:
         existing = self._draft_store.find_by_source(
@@ -191,7 +204,11 @@ class TaskDraftService:
     ) -> TaskDraft | None:
         if not is_explicit_capture(message.message_text, bot_username):
             return None
-        evidence_links = [message.raw_gcs_uri] if message.raw_gcs_uri else None
+        evidence_links: list[str] = []
+        if message.raw_gcs_uri:
+            evidence_links.append(message.raw_gcs_uri)
+        if message.attachment_gcs_uris:
+            evidence_links.extend(message.attachment_gcs_uris)
         capture = TaskExtractionInput(
             tenant_id=message.tenant_id,
             site_id=message.site_id,
@@ -200,11 +217,33 @@ class TaskDraftService:
             raw_text=message.message_text or "",
             created_by_provider=message.provider,
             created_by_provider_user_id=message.from_id,
-            evidence_links=evidence_links,
+            evidence_links=evidence_links or None,
+            attachment_gcs_uris=message.attachment_gcs_uris or None,
         )
         return self.create_draft(capture)
 
-    def create_draft_from_email_forward(self, forward: EmailForward) -> TaskDraft:
+    def create_draft_from_email_forward(
+        self,
+        forward: EmailForward,
+        *,
+        attachments: list[EmailAttachment] | None = None,
+        attachment_gcs_uris: list[str] | None = None,
+    ) -> TaskDraft:
+        attachments = attachments or forward.attachments
+        attachment_gcs_uris = attachment_gcs_uris or forward.attachment_gcs_uris
+        stored_uris: list[str] = list(attachment_gcs_uris or [])
+        if attachments and self._attachment_store:
+            for index, attachment in enumerate(attachments, start=1):
+                stored = self._attachment_store.store_email_attachment(
+                    tenant_id=forward.tenant_id,
+                    site_id=forward.site_id,
+                    message_id=forward.message_id,
+                    attachment_id=str(index),
+                    file_name=attachment.file_name,
+                    data=attachment.data,
+                    content_type=attachment.content_type,
+                )
+                stored_uris.append(stored.gs_uri)
         raw_text = _build_email_raw_text(
             forward.operator_comment,
             forward.subject,
@@ -218,6 +257,8 @@ class TaskDraftService:
             raw_text=raw_text,
             created_by_provider="email",
             created_by_provider_user_id=forward.from_email,
+            evidence_links=stored_uris or None,
+            attachment_gcs_uris=stored_uris or None,
         )
         return self.create_draft(capture)
 
@@ -387,6 +428,15 @@ def _build_draft_task_json(
     telemetry: LlmTelemetry,
 ) -> dict[str, Any]:
     evidence_links = list(capture.evidence_links or [])
+    attachment_gcs_uris = list(capture.attachment_gcs_uris or [])
+    for uri in attachment_gcs_uris:
+        if uri and uri not in evidence_links:
+            evidence_links.append(uri)
+    evidence_bundle = _build_evidence_bundle(
+        attachment_gcs_uris,
+        source_record_id=capture.source_record_id,
+        confidence=llm_payload.get("confidence"),
+    )
     return {
         "title": llm_payload.get("title"),
         "summary": llm_payload.get("summary", ""),
@@ -400,6 +450,8 @@ def _build_draft_task_json(
         "questions_for_operator": llm_payload.get("questions_for_operator", []),
         "evidence_excerpt": llm_payload.get("evidence_excerpt"),
         "evidence_links": evidence_links,
+        "attachment_gcs_uris": attachment_gcs_uris,
+        "evidence_bundle": evidence_bundle,
         "extracted_entities": llm_payload.get("extracted_entities", {}),
         "requires_operator_edit": requires_operator_edit,
         "llm_status": llm_status,
@@ -411,6 +463,25 @@ def _build_draft_task_json(
             "created_by_provider_user_id": capture.created_by_provider_user_id,
         },
         "telemetry": telemetry.as_dict(),
+    }
+
+
+def _build_evidence_bundle(
+    attachment_gcs_uris: list[str],
+    *,
+    source_record_id: str,
+    confidence: Any,
+) -> dict[str, Any] | None:
+    cleaned = [uri for uri in attachment_gcs_uris if isinstance(uri, str) and uri.strip()]
+    if not cleaned:
+        return None
+    confidence_value = confidence if isinstance(confidence, (int, float)) else 0.0
+    return {
+        "evidence_links": [{"type": "gcs_uri", "uri": uri} for uri in cleaned],
+        "source_record_ids": [source_record_id],
+        "computed_impact_gbp": 0.0,
+        "confidence": float(confidence_value),
+        "recommended_next_step": "Review attachment evidence.",
     }
 
 

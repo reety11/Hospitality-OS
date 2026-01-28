@@ -140,6 +140,14 @@ def build_task_from_draft(
         cleaned = [str(item).strip() for item in evidence_links if item]
         if cleaned:
             metadata["evidence_links"] = cleaned
+    attachment_gcs_uris = payload.get("attachment_gcs_uris")
+    if isinstance(attachment_gcs_uris, list):
+        cleaned = [str(item).strip() for item in attachment_gcs_uris if item]
+        if cleaned:
+            metadata["attachment_gcs_uris"] = cleaned
+    evidence_bundle = payload.get("evidence_bundle")
+    if isinstance(evidence_bundle, dict) and evidence_bundle:
+        metadata["evidence_bundle"] = dict(evidence_bundle)
     evidence_excerpt = payload.get("evidence_excerpt")
     if isinstance(evidence_excerpt, str) and evidence_excerpt:
         metadata["evidence_excerpt"] = evidence_excerpt

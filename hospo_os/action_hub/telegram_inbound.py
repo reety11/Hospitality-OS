@@ -6,6 +6,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
+from hospo_os.action_hub.attachments import (
+    DEFAULT_ATTACHMENTS_ACL,
+    AttachmentStore,
+    resolve_attachments_bucket,
+)
 from hospo_os.action_hub.messaging_bindings import (
     ChatBindingStore,
     InMemoryChatBindingStore,
@@ -42,12 +47,20 @@ from hospo_os.idempotency.store import (
 from hospo_os.llm.gemini import InMemoryLlmClient
 from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
 from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+from hospo_os.telegram.files import (
+    TelegramApiFileClient,
+    TelegramFileClient,
+    TelegramFileClientError,
+)
+from hospo_os.telegram.media import store_telegram_media
 
 TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
 DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
 DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
 DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
 DEFAULT_TELEGRAM_MODE = "tag_and_command"
+DEFAULT_ATTACHMENT_TTL_SECONDS = 3600
+DEFAULT_TELEGRAM_BOT_TOKEN_ENV = "HOSPO_TELEGRAM_BOT_TOKEN"
 
 MESSAGE_KEYS = (
     "message",
@@ -75,12 +88,21 @@ class BindCommandError(RuntimeError):
 class TelegramWebhookSettings:
     secret_token: str
     raw_bucket: str
+    attachments_bucket: str = "hospo-attachments"
+    attachments_acl: str = DEFAULT_ATTACHMENTS_ACL
 
     @classmethod
     def from_env(cls) -> "TelegramWebhookSettings":
         secret = os.environ.get(DEFAULT_SECRET_ENV, "dev-secret")
         bucket = os.environ.get(DEFAULT_RAW_BUCKET_ENV, "hospo-raw")
-        return cls(secret_token=secret, raw_bucket=bucket)
+        attachments_bucket = resolve_attachments_bucket(bucket)
+        attachments_acl = os.environ.get("HOSPO_GCS_ATTACHMENTS_ACL", DEFAULT_ATTACHMENTS_ACL)
+        return cls(
+            secret_token=secret,
+            raw_bucket=bucket,
+            attachments_bucket=attachments_bucket,
+            attachments_acl=attachments_acl,
+        )
 
 
 @dataclass(frozen=True)
@@ -142,6 +164,70 @@ def _extract_media_count(message: Mapping[str, Any]) -> int | None:
     return count or None
 
 
+@dataclass(frozen=True)
+class TelegramAttachment:
+    file_id: str
+    content_type: str
+    file_name: str | None
+
+
+def _extract_attachments(message: Mapping[str, Any]) -> list[TelegramAttachment]:
+    attachments: list[TelegramAttachment] = []
+    photos = message.get("photo")
+    if isinstance(photos, list) and photos:
+        best_photo = _select_largest_photo(photos)
+        file_id = _extract_id(best_photo, "file_id")
+        if file_id:
+            attachments.append(
+                TelegramAttachment(
+                    file_id=file_id,
+                    content_type="image/jpeg",
+                    file_name=None,
+                )
+            )
+    document = message.get("document")
+    if isinstance(document, Mapping):
+        file_id = _extract_id(document, "file_id")
+        if file_id:
+            mime = document.get("mime_type")
+            content_type = mime if isinstance(mime, str) and mime else "application/octet-stream"
+            file_name = document.get("file_name")
+            attachments.append(
+                TelegramAttachment(
+                    file_id=file_id,
+                    content_type=content_type,
+                    file_name=str(file_name) if isinstance(file_name, str) else None,
+                )
+            )
+    return attachments
+
+
+def _select_largest_photo(photos: list[Any]) -> Mapping[str, Any]:
+    best: Mapping[str, Any] | None = None
+    best_score = -1
+    for photo in photos:
+        if not isinstance(photo, Mapping):
+            continue
+        size = photo.get("file_size")
+        if isinstance(size, int):
+            score = size
+        else:
+            width = photo.get("width")
+            height = photo.get("height")
+            if isinstance(width, int) and isinstance(height, int):
+                score = width * height
+            else:
+                score = 0
+        if score >= best_score:
+            best = photo
+            best_score = score
+    if best is None and photos:
+        fallback = photos[-1]
+        if isinstance(fallback, Mapping):
+            return fallback
+    return best or {}
+
+
 def _extract_id(container: Mapping[str, Any], key: str = "id") -> str | None:
     value = container.get(key)
     if value is None:
@@ -177,6 +263,7 @@ def normalise_update(
     site_id: str | None,
     update: Mapping[str, Any],
     raw_gcs_uri: str,
+    attachment_gcs_uris: list[str] | None = None,
 ) -> list[SourceMessage]:
     extracted = _extract_message(update)
     if not extracted:
@@ -217,6 +304,7 @@ def normalise_update(
             message_text=_extract_text(message),
             media_count=_extract_media_count(message),
             raw_gcs_uri=raw_gcs_uri,
+            attachment_gcs_uris=list(attachment_gcs_uris or []),
         )
     ]
 
@@ -237,6 +325,7 @@ class TelegramWebhookHandler:
         task_store: TaskStore | None = None,
         task_meta_store: TaskMetaStore | None = None,
         telegram_client: TelegramClient | None = None,
+        telegram_file_client: TelegramFileClient | None = None,
         edit_sessions: DraftEditSessionStore | None = None,
         task_update_sessions: TaskUpdateSessionStore | None = None,
         policy_provider: PolicyProvider | None = None,
@@ -253,6 +342,7 @@ class TelegramWebhookHandler:
         self._task_store = task_store
         self._task_meta_store = task_meta_store
         self._telegram_client = telegram_client
+        self._telegram_files = telegram_file_client
         self._edit_sessions = edit_sessions
         if task_update_sessions is None and task_store and telegram_client:
             task_update_sessions = TaskUpdateSessionStore()
@@ -320,6 +410,7 @@ class TelegramWebhookHandler:
         chat_id: str | None = None
         from_id: str | None = None
         text: str | None = None
+        attachment_gcs_uris: list[str] = []
         extracted = _extract_message(update)
         if extracted:
             _message_kind, message = extracted
@@ -348,12 +439,19 @@ class TelegramWebhookHandler:
                 chat_id=chat_id,
                 chat_type=chat_type,
             )
+            attachment_gcs_uris = self._store_telegram_attachments(
+                tenant_id=tenant_id,
+                site_id=resolved_site_id,
+                update_id=update_id,
+                message=message,
+            )
 
         messages = normalise_update(
             tenant_id=tenant_id,
             site_id=resolved_site_id,
             update=update,
             raw_gcs_uri=raw_obj.gs_uri,
+            attachment_gcs_uris=attachment_gcs_uris,
         )
 
         written = 0
@@ -588,6 +686,53 @@ class TelegramWebhookHandler:
             content_type="application/json",
         )
 
+    def _store_telegram_attachments(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str | None,
+        update_id: str,
+        message: Mapping[str, Any],
+    ) -> list[str]:
+        if not self._telegram_files:
+            return []
+        attachments = _extract_attachments(message)
+        if not attachments:
+            return []
+        stored_uris: list[str] = []
+        for attachment in attachments:
+            try:
+                data = self._telegram_files.fetch_file(attachment.file_id)
+            except TelegramFileClientError as exc:
+                self._log_audit(
+                    tenant_id=tenant_id,
+                    site_id=site_id,
+                    actor_id=None,
+                    action="telegram_attachment_store",
+                    status="failed",
+                    message=str(exc),
+                    payload={
+                        "provider": "telegram",
+                        "update_id": update_id,
+                        "file_id": attachment.file_id,
+                    },
+                )
+                continue
+            stored = store_telegram_media(
+                gcs=self._gcs,
+                bucket=self._settings.attachments_bucket,
+                tenant_id=tenant_id,
+                site_id=site_id,
+                update_id=update_id,
+                file_id=attachment.file_id,
+                data=data,
+                content_type=attachment.content_type,
+                signed_url_ttl_seconds=DEFAULT_ATTACHMENT_TTL_SECONDS,
+                acl=self._settings.attachments_acl,
+            )
+            stored_uris.append(stored.gs_uri)
+        return stored_uris
+
     def _resolve_site_id(
         self,
         *,
@@ -799,6 +944,7 @@ class TelegramWebhookHandler:
 
 def build_default_telegram_handler() -> TelegramWebhookHandler:
     settings = TelegramWebhookSettings.from_env()
+    bot_token = os.environ.get(DEFAULT_TELEGRAM_BOT_TOKEN_ENV)
     audit_log = InMemoryAuditLogStore()
     draft_store = InMemoryTaskDraftStore()
     task_store = InMemoryTaskStore()
@@ -806,6 +952,15 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
     telegram_client = InMemoryTelegramClient()
     edit_sessions = DraftEditSessionStore()
     task_update_sessions = TaskUpdateSessionStore()
+    gcs = InMemoryGcsClient()
+    attachment_store = AttachmentStore(
+        gcs=gcs,
+        bucket=settings.attachments_bucket,
+        acl=settings.attachments_acl,
+    )
+    telegram_files: TelegramFileClient | None = None
+    if bot_token:
+        telegram_files = TelegramApiFileClient(bot_token)
     draft_settings = TaskExtractionSettings(
         enabled=False,
         max_output_tokens=200,
@@ -819,10 +974,11 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         agent_runs=InMemoryAgentRunStore(),
         audit_log=audit_log,
         settings=draft_settings,
+        attachment_store=attachment_store,
     )
     return TelegramWebhookHandler(
         settings=settings,
-        gcs=InMemoryGcsClient(),
+        gcs=gcs,
         idempotency=IdempotencyStore(),
         source_messages=InMemorySourceMessageStore(),
         identity_store=IdentityStore(),
@@ -833,6 +989,7 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         task_store=task_store,
         task_meta_store=task_meta_store,
         telegram_client=telegram_client,
+        telegram_file_client=telegram_files,
         edit_sessions=edit_sessions,
         task_update_sessions=task_update_sessions,
     )

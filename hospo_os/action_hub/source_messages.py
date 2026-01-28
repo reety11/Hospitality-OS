@@ -19,6 +19,7 @@ class SourceMessage:
     message_text: str | None
     media_count: int | None
     raw_gcs_uri: str
+    attachment_gcs_uris: list[str]
 
 
 class SourceMessageStore:
