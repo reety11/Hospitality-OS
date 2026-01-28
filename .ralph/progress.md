@@ -1174,3 +1174,36 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: week-start alignment matters for forecast/review metrics.
   - Useful context: cadence metrics prefer prompt logs but fall back to stored sections.
 ---
+## [2026-01-28 13:17:49 UTC] - CE-014: Voice caps + rejection for long clips
+Thread: 
+Run: 20260128-130709-23735 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-130709-23735-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-130709-23735-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 8b12c97 feat(cadence): cap voice clips and log metering
+- Post-commit status: clean
+- Verification:
+  - Command: pytest /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+- Files changed:
+  - hospo_os/cadence_engine/shift_report_flow.py
+  - hospo_os/tests/test_cadence_engine_shift_report_flow.py
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-120230-13135-iter-1.log
+  - .ralph/runs/run-20260128-120230-13135-iter-1.md
+  - .ralph/runs/run-20260128-130709-23735-iter-1.log
+  - .ralph/.tmp/prompt-20260128-130709-23735-1.md
+  - .ralph/.tmp/story-20260128-130709-23735-1.json
+  - .ralph/.tmp/story-20260128-130709-23735-1.md
+  - .ralph/progress.md
+- What was implemented
+  - Enforced max_single_clip_seconds with user-facing rejection and no STT submission.
+  - Logged metering events for accepted and rejected voice clips.
+  - Added tests covering long-clip rejection and accepted metering.
+- **Learnings for future iterations:**
+  - Patterns discovered: use audit log for metering events in cadence flows.
+  - Gotchas encountered: run log files update during the run.
+  - Useful context: voice metadata duration enables enforcement without extra API calls.
+---
