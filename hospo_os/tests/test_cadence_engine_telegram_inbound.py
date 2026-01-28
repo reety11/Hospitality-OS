@@ -257,6 +257,7 @@ def test_cadence_telegram_voice_note_downloads_and_metadata() -> None:
     metadata = json.loads(gcs.get_bytes(metadata_uri).decode("utf-8"))
     assert metadata["file_id"] == "voice-1"
     assert metadata["stored_gcs_uri"] == media_uri
+    assert metadata["duration_seconds"] == 2
 
 
 def test_bind_command_creates_chat_binding() -> None:

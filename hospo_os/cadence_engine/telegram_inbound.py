@@ -27,6 +27,7 @@ from hospo_os.cadence_engine.shift_report_flow import (
     InMemoryShiftReportSessionStore,
     InMemoryShiftReportStore,
     ShiftReportFlowService,
+    VoiceAttachmentInfo,
 )
 from hospo_os.cadence_engine.weekly_review_flow import (
     InMemoryWeeklyReviewSessionStore,
@@ -91,6 +92,7 @@ class TelegramMediaAttachment:
     content_type: str
     file_name: str | None
     file_size: int | None
+    duration_seconds: int | None
     kind: str
 
 
@@ -101,6 +103,7 @@ class StoredTelegramAttachment:
     content_type: str
     file_name: str | None
     file_size: int | None
+    duration_seconds: int | None
     gs_uri: str | None
     error: str | None
 
@@ -212,6 +215,7 @@ def _extract_attachments(message: Mapping[str, Any]) -> list[TelegramMediaAttach
                     content_type="image/jpeg",
                     file_name=None,
                     file_size=file_size if isinstance(file_size, int) else None,
+                    duration_seconds=None,
                     kind="photo",
                 )
             )
@@ -224,12 +228,14 @@ def _extract_attachments(message: Mapping[str, Any]) -> list[TelegramMediaAttach
         content_type = mime if isinstance(mime, str) and mime else default_mime
         file_name = container.get("file_name")
         file_size = container.get("file_size")
+        duration = container.get("duration")
         attachments.append(
             TelegramMediaAttachment(
                 file_id=file_id,
                 content_type=content_type,
                 file_name=str(file_name) if isinstance(file_name, str) else None,
                 file_size=file_size if isinstance(file_size, int) else None,
+                duration_seconds=duration if isinstance(duration, int) else None,
                 kind=kind,
             )
         )
@@ -465,6 +471,15 @@ class CadenceTelegramWebhookHandler:
                 for attachment in stored_attachments
                 if attachment.kind == "voice" and isinstance(attachment.gs_uri, str)
             ]
+            voice_attachment_metadata = [
+                VoiceAttachmentInfo(
+                    gs_uri=attachment.gs_uri,
+                    duration_seconds=attachment.duration_seconds,
+                    file_size=attachment.file_size,
+                )
+                for attachment in stored_attachments
+                if attachment.kind == "voice" and isinstance(attachment.gs_uri, str)
+            ]
             if (text or voice_gcs_uris) and chat_type == "private" and from_id:
                 if text and _parse_weekly_review_command(text):
                     weekly_review_command_result = self._handle_weekly_review_command(
@@ -511,6 +526,7 @@ class CadenceTelegramWebhookHandler:
                         text=text,
                         attachment_gcs_uris=attachment_gcs_uris,
                         voice_attachment_gcs_uris=voice_gcs_uris,
+                        voice_attachment_metadata=voice_attachment_metadata,
                     )
 
         messages = normalise_update(
@@ -713,6 +729,7 @@ class CadenceTelegramWebhookHandler:
             "content_type": attachment.content_type,
             "file_name": attachment.file_name,
             "file_size": attachment.file_size,
+            "duration_seconds": attachment.duration_seconds,
             "stored_gcs_uri": stored_uri,
             "error": error,
             "recorded_at": datetime.now(timezone.utc).isoformat(),
@@ -767,6 +784,7 @@ class CadenceTelegramWebhookHandler:
                     content_type=attachment.content_type,
                     file_name=attachment.file_name,
                     file_size=attachment.file_size,
+                    duration_seconds=attachment.duration_seconds,
                     gs_uri=None,
                     error=error,
                 )
@@ -816,6 +834,7 @@ class CadenceTelegramWebhookHandler:
                     content_type=attachment.content_type,
                     file_name=attachment.file_name,
                     file_size=attachment.file_size,
+                    duration_seconds=attachment.duration_seconds,
                     gs_uri=stored_uri,
                     error=error,
                 )

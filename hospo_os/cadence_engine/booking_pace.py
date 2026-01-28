@@ -10,6 +10,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from hospo_os.action_hub.config import get_effective_config
+from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.cadence_engine.config import get_effective_cadence_config
 from hospo_os.storage.gcs import GcsClient, GcsObject
 
@@ -155,6 +156,7 @@ def run_booking_pace_snapshot(
     raw_bucket: str = DEFAULT_RAW_BUCKET,
     cadence_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
     effective_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
+    audit_log: AuditLogStore | None = None,
     now_utc: datetime | None = None,
     run_id: str | None = None,
 ) -> BookingPaceSnapshotRun | None:
@@ -173,57 +175,112 @@ def run_booking_pace_snapshot(
     start_date = snapshot_date
     end_date = snapshot_date + timedelta(days=horizon_days - 1)
 
-    summaries = booking_source.fetch_service_summaries(
-        tenant_id=tenant_id,
-        site_id=site_id,
-        start_date=start_date,
-        end_date=end_date,
-    )
+    try:
+        summaries = booking_source.fetch_service_summaries(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            start_date=start_date,
+            end_date=end_date,
+        )
 
-    payload = _build_snapshot_payload(
-        tenant_id=tenant_id,
-        site_id=site_id,
-        snapshot_date=snapshot_date,
-        start_date=start_date,
-        end_date=end_date,
-        summaries=summaries,
-        captured_at=now,
-    )
-    object_path = _build_booking_snapshot_object_path(
-        tenant_id=tenant_id,
-        site_id=site_id,
-        snapshot_date=snapshot_date,
-        captured_at=now,
-        run_id=run_id,
-    )
-    uploaded = _store_snapshot_payload(
-        gcs=gcs,
-        bucket=raw_bucket,
-        object_path=object_path,
-        payload=payload,
-    )
-
-    records: list[BookingSnapshotRecord] = []
-    for summary in summaries:
-        record = BookingSnapshotRecord(
+        payload = _build_snapshot_payload(
             tenant_id=tenant_id,
             site_id=site_id,
             snapshot_date=snapshot_date,
-            service_date=summary.service_date,
-            service_name=summary.service_name,
-            booked_covers=summary.booked_covers,
-            booked_count=summary.booked_count,
-            source=summary.source,
-            raw_gcs_uri=uploaded.gs_uri,
+            start_date=start_date,
+            end_date=end_date,
+            summaries=summaries,
+            captured_at=now,
         )
-        snapshot_store.upsert(record)
-        records.append(record)
+        object_path = _build_booking_snapshot_object_path(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            snapshot_date=snapshot_date,
+            captured_at=now,
+            run_id=run_id,
+        )
+        uploaded = _store_snapshot_payload(
+            gcs=gcs,
+            bucket=raw_bucket,
+            object_path=object_path,
+            payload=payload,
+        )
+
+        records: list[BookingSnapshotRecord] = []
+        for summary in summaries:
+            record = BookingSnapshotRecord(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                snapshot_date=snapshot_date,
+                service_date=summary.service_date,
+                service_name=summary.service_name,
+                booked_covers=summary.booked_covers,
+                booked_count=summary.booked_count,
+                source=summary.source,
+                raw_gcs_uri=uploaded.gs_uri,
+            )
+            snapshot_store.upsert(record)
+            records.append(record)
+    except Exception as exc:  # pragma: no cover - defensive logging
+        _log_booking_snapshot_run(
+            audit_log=audit_log,
+            tenant_id=tenant_id,
+            site_id=site_id,
+            status="failed",
+            message=str(exc),
+            now=now,
+            payload={
+                "snapshot_date": snapshot_date.isoformat(),
+                "run_id": run_id,
+            },
+        )
+        raise
+
+    _log_booking_snapshot_run(
+        audit_log=audit_log,
+        tenant_id=tenant_id,
+        site_id=site_id,
+        status="success",
+        message=None,
+        now=now,
+        payload={
+            "snapshot_date": snapshot_date.isoformat(),
+            "run_id": run_id,
+            "record_count": len(records),
+            "raw_gcs_uri": uploaded.gs_uri,
+        },
+    )
 
     return BookingPaceSnapshotRun(
         snapshot_date=snapshot_date,
         raw_gcs_uri=uploaded.gs_uri,
         records=tuple(records),
     )
+
+
+def _log_booking_snapshot_run(
+    *,
+    audit_log: AuditLogStore | None,
+    tenant_id: str,
+    site_id: str,
+    status: str,
+    message: str | None,
+    now: datetime,
+    payload: Mapping[str, Any] | None = None,
+) -> None:
+    if audit_log is None:
+        return
+    entry = AuditLogEntry(
+        tenant_id=tenant_id,
+        site_id=site_id,
+        actor_id=None,
+        action="cadence_booking_snapshot_run",
+        status=status,
+        message=message,
+        created_at=now,
+        payload=dict(payload or {}),
+    )
+    audit_log.log(entry)
 
 
 def compute_pace_curve(

@@ -92,7 +92,8 @@ def _make_task(
 
 def test_metrics_endpoint_returns_expected_rollup() -> None:
     client, task_store, candidate_store, draft_store, audit_log = _build_app()
-    now = datetime(2026, 1, 28, 12, 0, tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+    due_date = (now - timedelta(days=1)).date().isoformat()
 
     completed_metadata = {"status_updated_at": (now - timedelta(hours=1)).isoformat()}
     task_store.create(
@@ -100,7 +101,7 @@ def test_metrics_endpoint_returns_expected_rollup() -> None:
             task_id="1",
             status="completed",
             created_at=now - timedelta(hours=5),
-            due_date="2026-01-27",
+            due_date=due_date,
             due_time_local="09:00",
             metadata=completed_metadata,
         )
@@ -110,7 +111,7 @@ def test_metrics_endpoint_returns_expected_rollup() -> None:
             task_id="2",
             status="open",
             created_at=now - timedelta(days=1),
-            due_date="2026-01-27",
+            due_date=due_date,
             due_time_local="08:00",
         )
     )

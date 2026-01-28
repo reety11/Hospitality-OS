@@ -22,6 +22,12 @@ from hospo_os.cadence_engine.forecasting import (
     InMemoryForecastActualsStore,
     InMemoryForecastVersionStore,
 )
+from hospo_os.cadence_engine.metrics import (
+    CadenceMetricsSources,
+    InMemoryCadenceMetricsStore,
+    build_cadence_metrics_service,
+)
+from hospo_os.cadence_engine.shift_report_prompter import CadencePromptLogStore
 from hospo_os.cadence_engine.telegram_inbound import (
     CadenceTelegramWebhookAuthError,
     CadenceTelegramWebhookHandler,
@@ -35,6 +41,7 @@ def create_app(
     telegram_handler: TelegramWebhookHandler | None = None,
     cadence_telegram_handler: CadenceTelegramWebhookHandler | None = None,
     forecast_service: ForecastService | None = None,
+    cadence_prompt_log_store: CadencePromptLogStore | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Hospo-OS", version="0.1.0")
     handler = telegram_handler or build_default_telegram_handler()
@@ -63,6 +70,20 @@ def create_app(
             effective_config_provider=get_effective_config,
         )
     app.state.forecast_service = resolved_forecast_service
+    shift_flow = getattr(cadence_handler, "_shift_report_flow", None)
+    weekly_review_flow = getattr(cadence_handler, "_weekly_review_flow", None)
+    app.state.cadence_metrics_service = build_cadence_metrics_service(
+        sources=CadenceMetricsSources(
+            report_store=getattr(shift_flow, "_report_store", None),
+            section_store=getattr(shift_flow, "_section_store", None),
+            prompt_log_store=cadence_prompt_log_store,
+            weekly_review_store=getattr(weekly_review_flow, "_version_store", None),
+            forecast_version_store=getattr(resolved_forecast_service, "_version_store", None),
+            forecast_actuals_store=getattr(resolved_forecast_service, "_actuals_store", None),
+            metrics_store=InMemoryCadenceMetricsStore(),
+            audit_log=getattr(cadence_handler, "_audit_log", None),
+        )
+    )
 
     @app.get("/healthz")
     def healthz() -> dict:
@@ -169,6 +190,11 @@ def create_app(
     @app.get("/action_hub/metrics")
     def action_hub_metrics(tenant_id: str, site_id: str | None = None) -> dict:
         metrics_service = app.state.metrics_service
+        return metrics_service.collect(tenant_id=tenant_id, site_id=site_id)
+
+    @app.get("/cadence/metrics")
+    def cadence_metrics(tenant_id: str, site_id: str | None = None) -> dict:
+        metrics_service = app.state.cadence_metrics_service
         return metrics_service.collect(tenant_id=tenant_id, site_id=site_id)
 
     @app.get("/cadence/forecast", response_class=HTMLResponse)

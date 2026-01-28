@@ -75,6 +75,13 @@ class ShiftReportRerecordRequest:
 
 
 @dataclass(frozen=True)
+class VoiceAttachmentInfo:
+    gs_uri: str
+    duration_seconds: int | None = None
+    file_size: int | None = None
+
+
+@dataclass(frozen=True)
 class ShiftReportInstance:
     tenant_id: str
     shift_report_id: str
@@ -443,6 +450,7 @@ class ShiftReportFlowService:
         text: str | None,
         attachment_gcs_uris: list[str] | None = None,
         voice_attachment_gcs_uris: list[str] | None = None,
+        voice_attachment_metadata: list[VoiceAttachmentInfo] | None = None,
         now: datetime | None = None,
     ) -> dict[str, Any] | None:
         if not actor_id:
@@ -522,6 +530,11 @@ class ShiftReportFlowService:
             if attachment_gcs_uris
             else []
         )
+        voice_metadata_by_uri: dict[str, VoiceAttachmentInfo] = {}
+        if voice_attachment_metadata:
+            for meta in voice_attachment_metadata:
+                if isinstance(meta, VoiceAttachmentInfo) and meta.gs_uri:
+                    voice_metadata_by_uri[meta.gs_uri] = meta
         if voice_attachments:
             return self._capture_voice_answer(
                 report=report,
@@ -529,6 +542,7 @@ class ShiftReportFlowService:
                 actor_id=binding.hospo_user_id,
                 actor_chat_id=actor_id,
                 voice_gcs_uris=voice_attachments,
+                voice_metadata_by_uri=voice_metadata_by_uri,
                 now=now_utc,
             )
         if isinstance(text, str):
@@ -629,6 +643,7 @@ class ShiftReportFlowService:
         updated_answer = dict(answer)
         updated_answer["transcription_status"] = status
         updated_answer["transcription_error"] = error
+        updated_answer["transcription_completed_at"] = now_utc.isoformat()
         if status == TRANSCRIPTION_STATUS_COMPLETED and transcript:
             updated_answer["response_text"] = transcript
             updated_answer["transcription_text"] = transcript
@@ -640,6 +655,7 @@ class ShiftReportFlowService:
             ref_update = dict(audio_ref)
             ref_update["transcription_status"] = status
             ref_update["transcription_error"] = error
+            ref_update["transcription_completed_at"] = now_utc.isoformat()
             if status == TRANSCRIPTION_STATUS_COMPLETED and transcript:
                 ref_update["transcription_text"] = transcript
             audio_refs[module_id] = ref_update
@@ -668,6 +684,20 @@ class ShiftReportFlowService:
                     now=now_utc,
                 )
                 self._send_dm(actor_chat_id, VOICE_TRANSCRIPTION_FALLBACK)
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=report.site_id,
+                actor_id=section.claimed_by_user_id,
+                action="cadence_stt_transcription",
+                status="failed",
+                message=error or status,
+                payload={
+                    "shift_report_id": shift_report_id,
+                    "section_id": section_id,
+                    "module_id": module_id,
+                    "job_id": job_id,
+                },
+            )
         return {
             "status": status,
             "shift_report_id": shift_report_id,
@@ -993,6 +1023,7 @@ class ShiftReportFlowService:
         actor_id: str,
         actor_chat_id: str,
         voice_gcs_uris: list[str],
+        voice_metadata_by_uri: Mapping[str, VoiceAttachmentInfo] | None,
         now: datetime,
     ) -> dict[str, Any]:
         modules, module_index, template, override_used = self._resolve_module_for_response(
@@ -1017,6 +1048,9 @@ class ShiftReportFlowService:
             return {"status": "voice_missing", "module_id": template.module_id}
 
         voice_uri = voice_gcs_uris[0]
+        voice_meta = voice_metadata_by_uri.get(voice_uri) if voice_metadata_by_uri else None
+        duration_seconds = voice_meta.duration_seconds if voice_meta else None
+        file_size = voice_meta.file_size if voice_meta else None
         audio_refs = _normalise_audio_refs(section.audio_refs_json)
         existing_ref = audio_refs.get(template.module_id, {})
         rerecords_used = _safe_int(existing_ref.get("rerecords_used"), 0)
@@ -1033,6 +1067,7 @@ class ShiftReportFlowService:
 
         transcription_status = TRANSCRIPTION_STATUS_PENDING
         job_id = None
+        submitted_at = now.isoformat()
         if self._transcription_service:
             job = self._transcription_service.submit(
                 voice_uri,
@@ -1046,6 +1081,7 @@ class ShiftReportFlowService:
             "job_id": job_id,
             "status": transcription_status,
             "error": None,
+            "submitted_at": submitted_at,
         }
         answer = _build_module_answer(
             template=template,
@@ -1057,6 +1093,10 @@ class ShiftReportFlowService:
             voice_gcs_uri=voice_uri,
             transcription=transcription_payload,
         )
+        if duration_seconds is not None:
+            answer["audio_duration_seconds"] = duration_seconds
+        if file_size is not None:
+            answer["audio_file_size_bytes"] = file_size
 
         superseded_jobs = list(existing_ref.get("superseded_job_ids", [])) if existing_ref else []
         previous_job = (
@@ -1072,11 +1112,31 @@ class ShiftReportFlowService:
             "transcription_status": transcription_status,
             "transcription_error": None,
             "transcription_text": None,
+            "transcription_submitted_at": submitted_at,
+            "transcription_completed_at": None,
+            "duration_seconds": duration_seconds,
+            "file_size_bytes": file_size,
             "recorded_at": now.isoformat(),
             "actor_chat_id": actor_chat_id,
             "rerecords_used": new_rerecords_used,
             "superseded_job_ids": superseded_jobs,
         }
+        if transcription_status == TRANSCRIPTION_STATUS_UNAVAILABLE:
+            self._log_audit(
+                tenant_id=report.tenant_id,
+                site_id=report.site_id,
+                actor_id=actor_id,
+                action="cadence_stt_transcription",
+                status="failed",
+                message="transcription_unavailable",
+                payload={
+                    "shift_report_id": report.shift_report_id,
+                    "section_id": section.section_id,
+                    "module_id": template.module_id,
+                    "voice_gcs_uri": voice_uri,
+                    "duration_seconds": duration_seconds,
+                },
+            )
 
         updated_section = _apply_module_answer_to_section(
             section,
@@ -2028,6 +2088,8 @@ def _build_module_answer(
             answer["transcription_status"] = transcription.get("status")
             answer["transcription_error"] = transcription.get("error")
             answer["transcription_text"] = transcription.get("text")
+            answer["transcription_submitted_at"] = transcription.get("submitted_at")
+            answer["transcription_completed_at"] = transcription.get("completed_at")
     if template.response_type == "actions":
         answer["bullets"] = _parse_followup_bullets(response_text)
     if template.uses_metrics:
