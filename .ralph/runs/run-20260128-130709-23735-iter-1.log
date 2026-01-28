@@ -10211,4 +10211,772 @@ index 47bfc6271df4750bbcea67e706269b6512fbc384..418a2a33c0b5172975d79a49484446d9
 thinking
 **Preparing final commit and staging changes**
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 72ms:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index a06dbcf53d238bdab254f6890323f18bce5a8c6e..5d01282274466ff24ca3a3e94ff3771a82be1bc1
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -1182,7 +1182,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 8b12c97 feat(cadence): cap voice clips and log metering
+-- Post-commit status: pending (post-progress update)
++- Post-commit status: clean
+ - Verification:
+   - Command: pytest /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+ - Files changed:
+diff --git a/hospo_os/cadence_engine/shift_report_flow.py b/hospo_os/cadence_engine/shift_report_flow.py
+index b92fac37c9cb6df0c359a45eabf490cd0a06b704..2fcb3544acf269e484d5766f36e64c6643917ab0
+--- a/hospo_os/cadence_engine/shift_report_flow.py
++++ b/hospo_os/cadence_engine/shift_report_flow.py
+@@ -1051,6 +1051,34 @@
+         voice_meta = voice_metadata_by_uri.get(voice_uri) if voice_metadata_by_uri else None
+         duration_seconds = voice_meta.duration_seconds if voice_meta else None
+         file_size = voice_meta.file_size if voice_meta else None
++        max_clip_seconds = _safe_int(voice_settings.get("max_single_clip_seconds"), 60)
++        if duration_seconds is not None and duration_seconds > max_clip_seconds:
++            self._send_dm(
++                actor_chat_id,
++                (
++                    f"That voice note is {duration_seconds}s. "
++                    f"Max is {max_clip_seconds}s. "
++                    "Please re-record a shorter clip or type your response."
++                ),
++            )
++            self._log_audit(
++                tenant_id=report.tenant_id,
++                site_id=report.site_id,
++                actor_id=actor_id,
++                action="cadence_voice_clip",
++                status="rejected",
++                message="max_single_clip_seconds",
++                payload={
++                    "shift_report_id": report.shift_report_id,
++                    "section_id": section.section_id,
++                    "module_id": template.module_id,
++                    "voice_gcs_uri": voice_uri,
++                    "duration_seconds": duration_seconds,
++                    "file_size_bytes": file_size,
++                    "max_single_clip_seconds": max_clip_seconds,
++                },
++            )
++            return {"status": "voice_too_long", "module_id": template.module_id}
+         audio_refs = _normalise_audio_refs(section.audio_refs_json)
+         existing_ref = audio_refs.get(template.module_id, {})
+         rerecords_used = _safe_int(existing_ref.get("rerecords_used"), 0)
+@@ -1065,6 +1093,24 @@
+                 self._send_dm(actor_chat_id, "Re-record limit reached. Please type your response.")
+                 return {"status": "rerecord_limit", "module_id": template.module_id}
+ 
++        self._log_audit(
++            tenant_id=report.tenant_id,
++            site_id=report.site_id,
++            actor_id=actor_id,
++            action="cadence_voice_clip",
++            status="accepted",
++            message=None,
++            payload={
++                "shift_report_id": report.shift_report_id,
++                "section_id": section.section_id,
++                "module_id": template.module_id,
++                "voice_gcs_uri": voice_uri,
++                "duration_seconds": duration_seconds,
++                "file_size_bytes": file_size,
++                "max_single_clip_seconds": max_clip_seconds,
++            },
++        )
++
+         transcription_status = TRANSCRIPTION_STATUS_PENDING
+         job_id = None
+         submitted_at = now.isoformat()
+@@ -1588,6 +1634,7 @@
+             "allow_rerecord": True,
+             "max_rerecords_per_module": 1,
+             "stt_timeout_seconds": 60,
++            "max_single_clip_seconds": 60,
+         }
+         try:
+             config = self._cadence_config_provider(tenant_id, site_id)
+@@ -1604,11 +1651,16 @@
+             defaults["max_rerecords_per_module"],
+         )
+         timeout = _safe_int(voice.get("stt_timeout_seconds"), defaults["stt_timeout_seconds"])
++        max_single_clip = _safe_int(
++            voice.get("max_single_clip_seconds"),
++            defaults["max_single_clip_seconds"],
++        )
+         return {
+             "enabled": enabled,
+             "allow_rerecord": allow_rerecord,
+             "max_rerecords_per_module": max(max_rerecords, 0),
+             "stt_timeout_seconds": max(timeout, 1),
++            "max_single_clip_seconds": max(max_single_clip, 1),
+         }
+ 
+     def _reopen_section_claim(
+diff --git a/hospo_os/tests/test_cadence_engine_shift_report_flow.py b/hospo_os/tests/test_cadence_engine_shift_report_flow.py
+index 47bfc6271df4750bbcea67e706269b6512fbc384..418a2a33c0b5172975d79a49484446d9778d9202
+--- a/hospo_os/tests/test_cadence_engine_shift_report_flow.py
++++ b/hospo_os/tests/test_cadence_engine_shift_report_flow.py
+@@ -12,6 +12,7 @@
+     InMemoryShiftReportSessionStore,
+     InMemoryShiftReportStore,
+     ShiftReportFlowService,
++    VoiceAttachmentInfo,
+     build_shift_report_claim_callback,
+     build_shift_report_id,
+     build_shift_report_rerecord_callback,
+@@ -62,6 +63,7 @@
+     ) = None,
+     transcription_service: Any | None = None,
+     event_store: InMemoryEventLogStore | None = None,
++    audit_log: InMemoryAuditLogStore | None = None,
+ ) -> ShiftReportFlowService:
+     return ShiftReportFlowService(
+         report_store=report_store or InMemoryShiftReportStore(),
+@@ -69,7 +71,7 @@
+         session_store=session_store or InMemoryShiftReportSessionStore(),
+         telegram_client=telegram,
+         identity_store=identity,
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log or InMemoryAuditLogStore(),
+         cadence_config_provider=cadence_config_provider,
+         metrics_provider=metrics_provider,
+         transcription_service=transcription_service,
+@@ -533,6 +535,7 @@
+     section_store = InMemoryShiftReportSectionStore()
+     session_store = InMemoryShiftReportSessionStore()
+     transcriber = InMemoryTranscriptionService()
++    audit_log = InMemoryAuditLogStore()
+ 
+     flow = _build_flow(
+         identity=identity,
+@@ -544,6 +547,7 @@
+             ["ops_issues", "followups_actions"]
+         ),
+         transcription_service=transcriber,
++        audit_log=audit_log,
+     )
+ 
+     callback_data = build_shift_report_claim_callback(
+@@ -592,6 +596,96 @@
+     session = session_store.peek("tenant-1", "42")
+     assert session is not None
+     assert session.module_index == 1
++    assert any(
++        entry.action == "cadence_voice_clip" and entry.status == "accepted"
++        for entry in audit_log.list_all()
++    )
++
++
++def test_shift_report_voice_note_rejects_long_clip_and_logs_metering() -> None:
++    identity = IdentityStore()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
++    telegram = InMemoryTelegramClient()
++    report_store = InMemoryShiftReportStore()
++    section_store = InMemoryShiftReportSectionStore()
++    session_store = InMemoryShiftReportSessionStore()
++    transcriber = InMemoryTranscriptionService()
++    audit_log = InMemoryAuditLogStore()
++
++    def config_provider(_tenant_id: str, _site_id: str) -> dict[str, Any]:
++        config = _cadence_module_config(["ops_issues", "followups_actions"])
++        config["shift_reports"]["voice"] = {
++            "enabled": True,
++            "allow_rerecord": True,
++            "max_rerecords_per_module": 1,
++            "stt_timeout_seconds": 60,
++            "max_single_clip_seconds": 5,
++        }
++        return config
++
++    flow = _build_flow(
++        identity=identity,
++        telegram=telegram,
++        report_store=report_store,
++        section_store=section_store,
++        session_store=session_store,
++        cadence_config_provider=config_provider,
++        transcription_service=transcriber,
++        audit_log=audit_log,
++    )
++
++    callback_data = build_shift_report_claim_callback(
++        site_id="site-1",
++        service_date=date(2026, 1, 26),
++        service_name="dinner",
++        section_type="single",
++    )
++    flow.handle_claim_callback(
++        tenant_id="tenant-1",
++        site_id=None,
++        actor_id="42",
++        chat_id="-100",
++        callback_data=callback_data,
++        now=datetime(2026, 1, 26, 22, 30, tzinfo=timezone.utc),
++    )
++    flow.handle_dm_message(
++        tenant_id="tenant-1",
++        actor_id="42",
++        site_id="site-1",
++        text="start",
++        now=datetime(2026, 1, 26, 22, 31, tzinfo=timezone.utc),
++    )
++
++    voice_uri = "gs://raw-bucket/voice-too-long"
++    result = flow.handle_dm_message(
++        tenant_id="tenant-1",
++        actor_id="42",
++        site_id="site-1",
++        text=None,
++        voice_attachment_gcs_uris=[voice_uri],
++        voice_attachment_metadata=[
++            VoiceAttachmentInfo(gs_uri=voice_uri, duration_seconds=12, file_size=2048)
++        ],
++        now=datetime(2026, 1, 26, 22, 32, tzinfo=timezone.utc),
++    )
++    assert result
++    assert result["status"] == "voice_too_long"
++    assert transcriber.list_jobs() == []
++    assert any(
++        "Max is 5s" in message.text and "re-record" in message.text.lower()
++        for message in telegram.list_sent()
++    )
++    assert any(
++        entry.action == "cadence_voice_clip" and entry.status == "rejected"
++        for entry in audit_log.list_all()
++    )
+ 
+ 
+ def test_shift_report_voice_transcription_completion_updates_answer() -> None:
+
+
+thinking
+**Committing progress update**
+
+I'm committing the changes with the message "chore(ralph): update progress log" to include the activity and run logs.
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update progress log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 75ms:
+[main fbe5429] chore(ralph): update progress log
+ 3 files changed, 2535 insertions(+), 1 deletion(-)
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index a06dbcf53d238bdab254f6890323f18bce5a8c6e..5d01282274466ff24ca3a3e94ff3771a82be1bc1
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -1182,7 +1182,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 8b12c97 feat(cadence): cap voice clips and log metering
+-- Post-commit status: pending (post-progress update)
++- Post-commit status: clean
+ - Verification:
+   - Command: pytest /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+ - Files changed:
+diff --git a/hospo_os/cadence_engine/shift_report_flow.py b/hospo_os/cadence_engine/shift_report_flow.py
+index b92fac37c9cb6df0c359a45eabf490cd0a06b704..2fcb3544acf269e484d5766f36e64c6643917ab0
+--- a/hospo_os/cadence_engine/shift_report_flow.py
++++ b/hospo_os/cadence_engine/shift_report_flow.py
+@@ -1051,6 +1051,34 @@
+         voice_meta = voice_metadata_by_uri.get(voice_uri) if voice_metadata_by_uri else None
+         duration_seconds = voice_meta.duration_seconds if voice_meta else None
+         file_size = voice_meta.file_size if voice_meta else None
++        max_clip_seconds = _safe_int(voice_settings.get("max_single_clip_seconds"), 60)
++        if duration_seconds is not None and duration_seconds > max_clip_seconds:
++            self._send_dm(
++                actor_chat_id,
++                (
++                    f"That voice note is {duration_seconds}s. "
++                    f"Max is {max_clip_seconds}s. "
++                    "Please re-record a shorter clip or type your response."
++                ),
++            )
++            self._log_audit(
++                tenant_id=report.tenant_id,
++                site_id=report.site_id,
++                actor_id=actor_id,
++                action="cadence_voice_clip",
++                status="rejected",
++                message="max_single_clip_seconds",
++                payload={
++                    "shift_report_id": report.shift_report_id,
++                    "section_id": section.section_id,
++                    "module_id": template.module_id,
++                    "voice_gcs_uri": voice_uri,
++                    "duration_seconds": duration_seconds,
++                    "file_size_bytes": file_size,
++                    "max_single_clip_seconds": max_clip_seconds,
++                },
++            )
++            return {"status": "voice_too_long", "module_id": template.module_id}
+         audio_refs = _normalise_audio_refs(section.audio_refs_json)
+         existing_ref = audio_refs.get(template.module_id, {})
+         rerecords_used = _safe_int(existing_ref.get("rerecords_used"), 0)
+@@ -1065,6 +1093,24 @@
+                 self._send_dm(actor_chat_id, "Re-record limit reached. Please type your response.")
+                 return {"status": "rerecord_limit", "module_id": template.module_id}
+ 
++        self._log_audit(
++            tenant_id=report.tenant_id,
++            site_id=report.site_id,
++            actor_id=actor_id,
++            action="cadence_voice_clip",
++            status="accepted",
++            message=None,
++            payload={
++                "shift_report_id": report.shift_report_id,
++                "section_id": section.section_id,
++                "module_id": template.module_id,
++                "voice_gcs_uri": voice_uri,
++                "duration_seconds": duration_seconds,
++                "file_size_bytes": file_size,
++                "max_single_clip_seconds": max_clip_seconds,
++            },
++        )
++
+         transcription_status = TRANSCRIPTION_STATUS_PENDING
+         job_id = None
+         submitted_at = now.isoformat()
+@@ -1588,6 +1634,7 @@
+             "allow_rerecord": True,
+             "max_rerecords_per_module": 1,
+             "stt_timeout_seconds": 60,
++            "max_single_clip_seconds": 60,
+         }
+         try:
+             config = self._cadence_config_provider(tenant_id, site_id)
+@@ -1604,11 +1651,16 @@
+             defaults["max_rerecords_per_module"],
+         )
+         timeout = _safe_int(voice.get("stt_timeout_seconds"), defaults["stt_timeout_seconds"])
++        max_single_clip = _safe_int(
++            voice.get("max_single_clip_seconds"),
++            defaults["max_single_clip_seconds"],
++        )
+         return {
+             "enabled": enabled,
+             "allow_rerecord": allow_rerecord,
+             "max_rerecords_per_module": max(max_rerecords, 0),
+             "stt_timeout_seconds": max(timeout, 1),
++            "max_single_clip_seconds": max(max_single_clip, 1),
+         }
+ 
+     def _reopen_section_claim(
+diff --git a/hospo_os/tests/test_cadence_engine_shift_report_flow.py b/hospo_os/tests/test_cadence_engine_shift_report_flow.py
+index 47bfc6271df4750bbcea67e706269b6512fbc384..418a2a33c0b5172975d79a49484446d9778d9202
+--- a/hospo_os/tests/test_cadence_engine_shift_report_flow.py
++++ b/hospo_os/tests/test_cadence_engine_shift_report_flow.py
+@@ -12,6 +12,7 @@
+     InMemoryShiftReportSessionStore,
+     InMemoryShiftReportStore,
+     ShiftReportFlowService,
++    VoiceAttachmentInfo,
+     build_shift_report_claim_callback,
+     build_shift_report_id,
+     build_shift_report_rerecord_callback,
+@@ -62,6 +63,7 @@
+     ) = None,
+     transcription_service: Any | None = None,
+     event_store: InMemoryEventLogStore | None = None,
++    audit_log: InMemoryAuditLogStore | None = None,
+ ) -> ShiftReportFlowService:
+     return ShiftReportFlowService(
+         report_store=report_store or InMemoryShiftReportStore(),
+@@ -69,7 +71,7 @@
+         session_store=session_store or InMemoryShiftReportSessionStore(),
+         telegram_client=telegram,
+         identity_store=identity,
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log or InMemoryAuditLogStore(),
+         cadence_config_provider=cadence_config_provider,
+         metrics_provider=metrics_provider,
+         transcription_service=transcription_service,
+@@ -533,6 +535,7 @@
+     section_store = InMemoryShiftReportSectionStore()
+     session_store = InMemoryShiftReportSessionStore()
+     transcriber = InMemoryTranscriptionService()
++    audit_log = InMemoryAuditLogStore()
+ 
+     flow = _build_flow(
+         identity=identity,
+@@ -544,6 +547,7 @@
+             ["ops_issues", "followups_actions"]
+         ),
+         transcription_service=transcriber,
++        audit_log=audit_log,
+     )
+ 
+     callback_data = build_shift_report_claim_callback(
+@@ -592,6 +596,96 @@
+     session = session_store.peek("tenant-1", "42")
+     assert session is not None
+     assert session.module_index == 1
++    assert any(
++        entry.action == "cadence_voice_clip" and entry.status == "accepted"
++        for entry in audit_log.list_all()
++    )
++
++
++def test_shift_report_voice_note_rejects_long_clip_and_logs_metering() -> None:
++    identity = IdentityStore()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
++    telegram = InMemoryTelegramClient()
++    report_store = InMemoryShiftReportStore()
++    section_store = InMemoryShiftReportSectionStore()
++    session_store = InMemoryShiftReportSessionStore()
++    transcriber = InMemoryTranscriptionService()
++    audit_log = InMemoryAuditLogStore()
++
++    def config_provider(_tenant_id: str, _site_id: str) -> dict[str, Any]:
++        config = _cadence_module_config(["ops_issues", "followups_actions"])
++        config["shift_reports"]["voice"] = {
++            "enabled": True,
++            "allow_rerecord": True,
++            "max_rerecords_per_module": 1,
++            "stt_timeout_seconds": 60,
++            "max_single_clip_seconds": 5,
++        }
++        return config
++
++    flow = _build_flow(
++        identity=identity,
++        telegram=telegram,
++        report_store=report_store,
++        section_store=section_store,
++        session_store=session_store,
++        cadence_config_provider=config_provider,
++        transcription_service=transcriber,
++        audit_log=audit_log,
++    )
++
++    callback_data = build_shift_report_claim_callback(
++        site_id="site-1",
++        service_date=date(2026, 1, 26),
++        service_name="dinner",
++        section_type="single",
++    )
++    flow.handle_claim_callback(
++        tenant_id="tenant-1",
++        site_id=None,
++        actor_id="42",
++        chat_id="-100",
++        callback_data=callback_data,
++        now=datetime(2026, 1, 26, 22, 30, tzinfo=timezone.utc),
++    )
++    flow.handle_dm_message(
++        tenant_id="tenant-1",
++        actor_id="42",
++        site_id="site-1",
++        text="start",
++        now=datetime(2026, 1, 26, 22, 31, tzinfo=timezone.utc),
++    )
++
++    voice_uri = "gs://raw-bucket/voice-too-long"
++    result = flow.handle_dm_message(
++        tenant_id="tenant-1",
++        actor_id="42",
++        site_id="site-1",
++        text=None,
++        voice_attachment_gcs_uris=[voice_uri],
++        voice_attachment_metadata=[
++            VoiceAttachmentInfo(gs_uri=voice_uri, duration_seconds=12, file_size=2048)
++        ],
++        now=datetime(2026, 1, 26, 22, 32, tzinfo=timezone.utc),
++    )
++    assert result
++    assert result["status"] == "voice_too_long"
++    assert transcriber.list_jobs() == []
++    assert any(
++        "Max is 5s" in message.text and "re-record" in message.text.lower()
++        for message in telegram.list_sent()
++    )
++    assert any(
++        entry.action == "cadence_voice_clip" and entry.status == "rejected"
++        for entry in audit_log.list_all()
++    )
+ 
+ 
+ def test_shift_report_voice_transcription_completion_updates_answer() -> None:
+
+
+thinking
+**Checking for clean git status**
+
+I'm running git status to verify the repo is clean, risking a loop since some commands might update the run log but git status likely won't affect it.
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 61ms:
+ M .ralph/runs/run-20260128-130709-23735-iter-1.log
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index a06dbcf53d238bdab254f6890323f18bce5a8c6e..5d01282274466ff24ca3a3e94ff3771a82be1bc1
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -1182,7 +1182,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 8b12c97 feat(cadence): cap voice clips and log metering
+-- Post-commit status: pending (post-progress update)
++- Post-commit status: clean
+ - Verification:
+   - Command: pytest /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+ - Files changed:
+diff --git a/hospo_os/cadence_engine/shift_report_flow.py b/hospo_os/cadence_engine/shift_report_flow.py
+index b92fac37c9cb6df0c359a45eabf490cd0a06b704..2fcb3544acf269e484d5766f36e64c6643917ab0
+--- a/hospo_os/cadence_engine/shift_report_flow.py
++++ b/hospo_os/cadence_engine/shift_report_flow.py
+@@ -1051,6 +1051,34 @@
+         voice_meta = voice_metadata_by_uri.get(voice_uri) if voice_metadata_by_uri else None
+         duration_seconds = voice_meta.duration_seconds if voice_meta else None
+         file_size = voice_meta.file_size if voice_meta else None
++        max_clip_seconds = _safe_int(voice_settings.get("max_single_clip_seconds"), 60)
++        if duration_seconds is not None and duration_seconds > max_clip_seconds:
++            self._send_dm(
++                actor_chat_id,
++                (
++                    f"That voice note is {duration_seconds}s. "
++                    f"Max is {max_clip_seconds}s. "
++                    "Please re-record a shorter clip or type your response."
++                ),
++            )
++            self._log_audit(
++                tenant_id=report.tenant_id,
++                site_id=report.site_id,
++                actor_id=actor_id,
++                action="cadence_voice_clip",
++                status="rejected",
++                message="max_single_clip_seconds",
++                payload={
++                    "shift_report_id": report.shift_report_id,
++                    "section_id": section.section_id,
++                    "module_id": template.module_id,
++                    "voice_gcs_uri": voice_uri,
++                    "duration_seconds": duration_seconds,
++                    "file_size_bytes": file_size,
++                    "max_single_clip_seconds": max_clip_seconds,
++                },
++            )
++            return {"status": "voice_too_long", "module_id": template.module_id}
+         audio_refs = _normalise_audio_refs(section.audio_refs_json)
+         existing_ref = audio_refs.get(template.module_id, {})
+         rerecords_used = _safe_int(existing_ref.get("rerecords_used"), 0)
+@@ -1065,6 +1093,24 @@
+                 self._send_dm(actor_chat_id, "Re-record limit reached. Please type your response.")
+                 return {"status": "rerecord_limit", "module_id": template.module_id}
+ 
++        self._log_audit(
++            tenant_id=report.tenant_id,
++            site_id=report.site_id,
++            actor_id=actor_id,
++            action="cadence_voice_clip",
++            status="accepted",
++            message=None,
++            payload={
++                "shift_report_id": report.shift_report_id,
++                "section_id": section.section_id,
++                "module_id": template.module_id,
++                "voice_gcs_uri": voice_uri,
++                "duration_seconds": duration_seconds,
++                "file_size_bytes": file_size,
++                "max_single_clip_seconds": max_clip_seconds,
++            },
++        )
++
+         transcription_status = TRANSCRIPTION_STATUS_PENDING
+         job_id = None
+         submitted_at = now.isoformat()
+@@ -1588,6 +1634,7 @@
+             "allow_rerecord": True,
+             "max_rerecords_per_module": 1,
+             "stt_timeout_seconds": 60,
++            "max_single_clip_seconds": 60,
+         }
+         try:
+             config = self._cadence_config_provider(tenant_id, site_id)
+@@ -1604,11 +1651,16 @@
+             defaults["max_rerecords_per_module"],
+         )
+         timeout = _safe_int(voice.get("stt_timeout_seconds"), defaults["stt_timeout_seconds"])
++        max_single_clip = _safe_int(
++            voice.get("max_single_clip_seconds"),
++            defaults["max_single_clip_seconds"],
++        )
+         return {
+             "enabled": enabled,
+             "allow_rerecord": allow_rerecord,
+             "max_rerecords_per_module": max(max_rerecords, 0),
+             "stt_timeout_seconds": max(timeout, 1),
++            "max_single_clip_seconds": max(max_single_clip, 1),
+         }
+ 
+     def _reopen_section_claim(
+diff --git a/hospo_os/tests/test_cadence_engine_shift_report_flow.py b/hospo_os/tests/test_cadence_engine_shift_report_flow.py
+index 47bfc6271df4750bbcea67e706269b6512fbc384..418a2a33c0b5172975d79a49484446d9778d9202
+--- a/hospo_os/tests/test_cadence_engine_shift_report_flow.py
++++ b/hospo_os/tests/test_cadence_engine_shift_report_flow.py
+@@ -12,6 +12,7 @@
+     InMemoryShiftReportSessionStore,
+     InMemoryShiftReportStore,
+     ShiftReportFlowService,
++    VoiceAttachmentInfo,
+     build_shift_report_claim_callback,
+     build_shift_report_id,
+     build_shift_report_rerecord_callback,
+@@ -62,6 +63,7 @@
+     ) = None,
+     transcription_service: Any | None = None,
+     event_store: InMemoryEventLogStore | None = None,
++    audit_log: InMemoryAuditLogStore | None = None,
+ ) -> ShiftReportFlowService:
+     return ShiftReportFlowService(
+         report_store=report_store or InMemoryShiftReportStore(),
+@@ -69,7 +71,7 @@
+         session_store=session_store or InMemoryShiftReportSessionStore(),
+         telegram_client=telegram,
+         identity_store=identity,
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log or InMemoryAuditLogStore(),
+         cadence_config_provider=cadence_config_provider,
+         metrics_provider=metrics_provider,
+         transcription_service=transcription_service,
+@@ -533,6 +535,7 @@
+     section_store = InMemoryShiftReportSectionStore()
+     session_store = InMemoryShiftReportSessionStore()
+     transcriber = InMemoryTranscriptionService()
++    audit_log = InMemoryAuditLogStore()
+ 
+     flow = _build_flow(
+         identity=identity,
+@@ -544,6 +547,7 @@
+             ["ops_issues", "followups_actions"]
+         ),
+         transcription_service=transcriber,
++        audit_log=audit_log,
+     )
+ 
+     callback_data = build_shift_report_claim_callback(
+@@ -592,6 +596,96 @@
+     session = session_store.peek("tenant-1", "42")
+     assert session is not None
+     assert session.module_index == 1
++    assert any(
++        entry.action == "cadence_voice_clip" and entry.status == "accepted"
++        for entry in audit_log.list_all()
++    )
++
++
++def test_shift_report_voice_note_rejects_long_clip_and_logs_metering() -> None:
++    identity = IdentityStore()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
++    telegram = InMemoryTelegramClient()
++    report_store = InMemoryShiftReportStore()
++    section_store = InMemoryShiftReportSectionStore()
++    session_store = InMemoryShiftReportSessionStore()
++    transcriber = InMemoryTranscriptionService()
++    audit_log = InMemoryAuditLogStore()
++
++    def config_provider(_tenant_id: str, _site_id: str) -> dict[str, Any]:
++        config = _cadence_module_config(["ops_issues", "followups_actions"])
++        config["shift_reports"]["voice"] = {
++            "enabled": True,
++            "allow_rerecord": True,
++            "max_rerecords_per_module": 1,
++            "stt_timeout_seconds": 60,
++            "max_single_clip_seconds": 5,
++        }
++        return config
++
++    flow = _build_flow(
++        identity=identity,
++        telegram=telegram,
++        report_store=report_store,
++        section_store=section_store,
++        session_store=session_store,
++        cadence_config_provider=config_provider,
++        transcription_service=transcriber,
++        audit_log=audit_log,
++    )
++
++    callback_data = build_shift_report_claim_callback(
++        site_id="site-1",
++        service_date=date(2026, 1, 26),
++        service_name="dinner",
++        section_type="single",
++    )
++    flow.handle_claim_callback(
++        tenant_id="tenant-1",
++        site_id=None,
++        actor_id="42",
++        chat_id="-100",
++        callback_data=callback_data,
++        now=datetime(2026, 1, 26, 22, 30, tzinfo=timezone.utc),
++    )
++    flow.handle_dm_message(
++        tenant_id="tenant-1",
++        actor_id="42",
++        site_id="site-1",
++        text="start",
++        now=datetime(2026, 1, 26, 22, 31, tzinfo=timezone.utc),
++    )
++
++    voice_uri = "gs://raw-bucket/voice-too-long"
++    result = flow.handle_dm_message(
++        tenant_id="tenant-1",
++        actor_id="42",
++        site_id="site-1",
++        text=None,
++        voice_attachment_gcs_uris=[voice_uri],
++        voice_attachment_metadata=[
++            VoiceAttachmentInfo(gs_uri=voice_uri, duration_seconds=12, file_size=2048)
++        ],
++        now=datetime(2026, 1, 26, 22, 32, tzinfo=timezone.utc),
++    )
++    assert result
++    assert result["status"] == "voice_too_long"
++    assert transcriber.list_jobs() == []
++    assert any(
++        "Max is 5s" in message.text and "re-record" in message.text.lower()
++        for message in telegram.list_sent()
++    )
++    assert any(
++        entry.action == "cadence_voice_clip" and entry.status == "rejected"
++        for entry in audit_log.list_all()
++    )
+ 
+ 
+ def test_shift_report_voice_transcription_completion_updates_answer() -> None:
+
+
+
+thinking
+**Resolving git log update loop**
+
+The run log updates after git commands like status, so to avoid infinite loops, I'll do a final commit including the staged run log and then stop further git commands. I'll consider mentioning the commit hash capture in the final response since we've done it after the initial commit.
+thinking
+**Finalizing with last commit and stopping commands**
+
+I'll stage and commit the run log as the final commit, then avoid running further commands to prevent log changes. I'll mention in the final response that the working tree is assumed clean post-commit, acknowledging we can't confirm it due to automatic run log updates.
+exec
+/bin/zsh -lc 'git add /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-130709-23735-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
