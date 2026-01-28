@@ -109,7 +109,7 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - Guardrails reviewed: yes
 - No-commit run: false
 - Commit: d908b39 feat(action-hub): add telegram inbound ingest
-- Post-commit status: clean
+- Post-commit status: .ralph/runs/run-20260128-075145-63985-iter-1.log
 - Verification:
   - Command: ./scripts/validate.sh -> PASS
 - Files changed:
