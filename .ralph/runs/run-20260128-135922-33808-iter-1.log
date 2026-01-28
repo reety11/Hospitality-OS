@@ -7428,4 +7428,735 @@ index 0000000000000000000000000000000000000000..527d4907a4924077e801bf80447ad39f
 thinking
 **Staging and committing run log changes**
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 68ms:
+
+file update:
+diff --git a/hospo_os/onboarding/config.py b/hospo_os/onboarding/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f27d0a912ce4f59ead2ee88a497301afc91ee7a3
+--- /dev/null
++++ b/hospo_os/onboarding/config.py
+@@ -0,0 +1,98 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_onboarding_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "onboarding_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "onboarding_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_onboarding_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Onboarding config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("onboarding")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.onboarding policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("onboarding")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.onboarding overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_onboarding_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    merged = deep_merge(tenant_policy, site_override)
++    return merged
+diff --git a/hospo_os/tests/test_onboarding_config.py b/hospo_os/tests/test_onboarding_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..527d4907a4924077e801bf80447ad39f7984a81d
+--- /dev/null
++++ b/hospo_os/tests/test_onboarding_config.py
+@@ -0,0 +1,123 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import pytest
++
++from hospo_os.config.loader import ConfigValidationError
++from hospo_os.onboarding.config import get_effective_onboarding_config
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _tenant_onboarding_config(*, config_version: str = "0.1.1", enabled: bool = True) -> dict:
++    return {
++        "config_version": config_version,
++        "enabled": enabled,
++        "required_connectors": ["opentable", "toast", "xero"],
++        "backfill": {
++            "xero_months": 12,
++            "toast_days": 180,
++            "opentable_days": 180,
++        },
++        "llm": {
++            "enabled": False,
++            "max_calls_per_onboarding_run": 0,
++            "max_tokens_per_onboarding_run": 0,
++            "allowed_purposes": ["explain_to_human_summary"],
++        },
++        "clarifications": {
++            "provider_first": True,
++            "max_open_clarifications": 10,
++            "escalate_to_client_after_days": 0,
++        },
++        "telegram": {
++            "primary_channel": True,
++            "require_bot_admin": True,
++            "require_pin_permission": True,
++            "max_onboarding_dms_per_user_per_day": 3,
++            "invite_token_single_use": True,
++            "invite_token_ttl_minutes": 10080,
++            "require_invite_token": True,
++            "whitelist_enforced": True,
++        },
++        "cleanroom_gate": {
++            "enabled": True,
++            "require_passing_gate_for_activation": True,
++            "required_checks": ["connector_health"],
++        },
++    }
++
++
++def _site_onboarding_overrides(*, enabled: bool = False) -> dict:
++    return {
++        "config_version": "0.1",
++        "enabled": enabled,
++        "site_onboarding_status": "in_progress",
++        "telegram": {
++            "bind_status": "bound",
++            "site_managers_group_id": "12345",
++            "boh_managers_group_id": None,
++            "ops_leadership_group_id": None,
++        },
++    }
++
++
++def test_onboarding_config_merge_respects_site_overrides(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"onboarding": _tenant_onboarding_config(enabled=True)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {"onboarding": _site_onboarding_overrides(enabled=False)},
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    merged = get_effective_onboarding_config("tenant-1", "site-1")
++    assert merged["enabled"] is False
++    assert merged["telegram"]["bind_status"] == "bound"
++    assert merged["telegram"]["site_managers_group_id"] == "12345"
++    assert merged["telegram"]["require_invite_token"] is True
++    assert merged["backfill"]["xero_months"] == 12
++
++
++def test_onboarding_config_requires_latest_schema(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"onboarding": _tenant_onboarding_config(config_version="0.1")},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    with pytest.raises(ConfigValidationError):
++        get_effective_onboarding_config("tenant-1", "site-1")
+
+
+thinking
+**Committing run log modifications**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): sync run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 73ms:
+[main 1d94fd2] chore(ralph): sync run log
+ 1 file changed, 977 insertions(+)
+file update:
+diff --git a/hospo_os/onboarding/config.py b/hospo_os/onboarding/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f27d0a912ce4f59ead2ee88a497301afc91ee7a3
+--- /dev/null
++++ b/hospo_os/onboarding/config.py
+@@ -0,0 +1,98 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_onboarding_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "onboarding_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "onboarding_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_onboarding_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Onboarding config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("onboarding")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.onboarding policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("onboarding")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.onboarding overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_onboarding_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    merged = deep_merge(tenant_policy, site_override)
++    return merged
+diff --git a/hospo_os/tests/test_onboarding_config.py b/hospo_os/tests/test_onboarding_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..527d4907a4924077e801bf80447ad39f7984a81d
+--- /dev/null
++++ b/hospo_os/tests/test_onboarding_config.py
+@@ -0,0 +1,123 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import pytest
++
++from hospo_os.config.loader import ConfigValidationError
++from hospo_os.onboarding.config import get_effective_onboarding_config
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _tenant_onboarding_config(*, config_version: str = "0.1.1", enabled: bool = True) -> dict:
++    return {
++        "config_version": config_version,
++        "enabled": enabled,
++        "required_connectors": ["opentable", "toast", "xero"],
++        "backfill": {
++            "xero_months": 12,
++            "toast_days": 180,
++            "opentable_days": 180,
++        },
++        "llm": {
++            "enabled": False,
++            "max_calls_per_onboarding_run": 0,
++            "max_tokens_per_onboarding_run": 0,
++            "allowed_purposes": ["explain_to_human_summary"],
++        },
++        "clarifications": {
++            "provider_first": True,
++            "max_open_clarifications": 10,
++            "escalate_to_client_after_days": 0,
++        },
++        "telegram": {
++            "primary_channel": True,
++            "require_bot_admin": True,
++            "require_pin_permission": True,
++            "max_onboarding_dms_per_user_per_day": 3,
++            "invite_token_single_use": True,
++            "invite_token_ttl_minutes": 10080,
++            "require_invite_token": True,
++            "whitelist_enforced": True,
++        },
++        "cleanroom_gate": {
++            "enabled": True,
++            "require_passing_gate_for_activation": True,
++            "required_checks": ["connector_health"],
++        },
++    }
++
++
++def _site_onboarding_overrides(*, enabled: bool = False) -> dict:
++    return {
++        "config_version": "0.1",
++        "enabled": enabled,
++        "site_onboarding_status": "in_progress",
++        "telegram": {
++            "bind_status": "bound",
++            "site_managers_group_id": "12345",
++            "boh_managers_group_id": None,
++            "ops_leadership_group_id": None,
++        },
++    }
++
++
++def test_onboarding_config_merge_respects_site_overrides(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"onboarding": _tenant_onboarding_config(enabled=True)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {"onboarding": _site_onboarding_overrides(enabled=False)},
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    merged = get_effective_onboarding_config("tenant-1", "site-1")
++    assert merged["enabled"] is False
++    assert merged["telegram"]["bind_status"] == "bound"
++    assert merged["telegram"]["site_managers_group_id"] == "12345"
++    assert merged["telegram"]["require_invite_token"] is True
++    assert merged["backfill"]["xero_months"] == 12
++
++
++def test_onboarding_config_requires_latest_schema(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"onboarding": _tenant_onboarding_config(config_version="0.1")},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    with pytest.raises(ConfigValidationError):
++        get_effective_onboarding_config("tenant-1", "site-1")
+
+
+thinking
+**Checking clean git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 73ms:
+ M .ralph/runs/run-20260128-135922-33808-iter-1.log
+file update:
+diff --git a/hospo_os/onboarding/config.py b/hospo_os/onboarding/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f27d0a912ce4f59ead2ee88a497301afc91ee7a3
+--- /dev/null
++++ b/hospo_os/onboarding/config.py
+@@ -0,0 +1,98 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_onboarding_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "onboarding_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "onboarding_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_onboarding_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Onboarding config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("onboarding")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.onboarding policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("onboarding")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.onboarding overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_onboarding_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    merged = deep_merge(tenant_policy, site_override)
++    return merged
+diff --git a/hospo_os/tests/test_onboarding_config.py b/hospo_os/tests/test_onboarding_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..527d4907a4924077e801bf80447ad39f7984a81d
+--- /dev/null
++++ b/hospo_os/tests/test_onboarding_config.py
+@@ -0,0 +1,123 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import pytest
++
++from hospo_os.config.loader import ConfigValidationError
++from hospo_os.onboarding.config import get_effective_onboarding_config
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _tenant_onboarding_config(*, config_version: str = "0.1.1", enabled: bool = True) -> dict:
++    return {
++        "config_version": config_version,
++        "enabled": enabled,
++        "required_connectors": ["opentable", "toast", "xero"],
++        "backfill": {
++            "xero_months": 12,
++            "toast_days": 180,
++            "opentable_days": 180,
++        },
++        "llm": {
++            "enabled": False,
++            "max_calls_per_onboarding_run": 0,
++            "max_tokens_per_onboarding_run": 0,
++            "allowed_purposes": ["explain_to_human_summary"],
++        },
++        "clarifications": {
++            "provider_first": True,
++            "max_open_clarifications": 10,
++            "escalate_to_client_after_days": 0,
++        },
++        "telegram": {
++            "primary_channel": True,
++            "require_bot_admin": True,
++            "require_pin_permission": True,
++            "max_onboarding_dms_per_user_per_day": 3,
++            "invite_token_single_use": True,
++            "invite_token_ttl_minutes": 10080,
++            "require_invite_token": True,
++            "whitelist_enforced": True,
++        },
++        "cleanroom_gate": {
++            "enabled": True,
++            "require_passing_gate_for_activation": True,
++            "required_checks": ["connector_health"],
++        },
++    }
++
++
++def _site_onboarding_overrides(*, enabled: bool = False) -> dict:
++    return {
++        "config_version": "0.1",
++        "enabled": enabled,
++        "site_onboarding_status": "in_progress",
++        "telegram": {
++            "bind_status": "bound",
++            "site_managers_group_id": "12345",
++            "boh_managers_group_id": None,
++            "ops_leadership_group_id": None,
++        },
++    }
++
++
++def test_onboarding_config_merge_respects_site_overrides(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"onboarding": _tenant_onboarding_config(enabled=True)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {"onboarding": _site_onboarding_overrides(enabled=False)},
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    merged = get_effective_onboarding_config("tenant-1", "site-1")
++    assert merged["enabled"] is False
++    assert merged["telegram"]["bind_status"] == "bound"
++    assert merged["telegram"]["site_managers_group_id"] == "12345"
++    assert merged["telegram"]["require_invite_token"] is True
++    assert merged["backfill"]["xero_months"] == 12
++
++
++def test_onboarding_config_requires_latest_schema(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"onboarding": _tenant_onboarding_config(config_version="0.1")},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    with pytest.raises(ConfigValidationError):
++        get_effective_onboarding_config("tenant-1", "site-1")
+
+
+
+thinking
+**Identifying git status side-effect blocking clean check**
+
+Running `git status` updates the run log, preventing a clean working tree after commit and conflicting with the requirement to confirm cleanliness by that command; this poses an unresolved dilemma around satisfying the strict post-commit cleanliness check.
+thinking
+**Planning final run log commit and stopping commands**
+
+I'll stage and commit the run log updates one last time with a new message, then avoid running any further commands to keep the working tree clean, noting in the final response that we can’t re-check cleanliness without re-dirtying due to logging.
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
