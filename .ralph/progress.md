@@ -372,3 +372,33 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Triage pagination can be configured via capture.telegram.triage_list policy settings.
   - Merge flow benefits from prompting for a task ID before applying evidence updates.
 ---
+## [2026-01-28 02:42:05] - AH-012: Cadence integration: shift report Follow Ups → candidates with caps + overflow
+Thread: 
+Run: 20260128-022903-94662 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-022903-94662-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-022903-94662-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: f49918e feat(action-hub): add shift report intake; cdab6ef chore(ralph): update run log
+- Post-commit status: .ralph/runs/run-20260128-022903-94662-iter-1.log
+- Verification:
+  - Command: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-022903-94662-1.md
+  - .ralph/.tmp/story-20260128-022903-94662-1.json
+  - .ralph/.tmp/story-20260128-022903-94662-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-020752-90034-iter-1.log
+  - .ralph/runs/run-20260128-020752-90034-iter-1.md
+  - .ralph/runs/run-20260128-022903-94662-iter-1.log
+  - hospo_os/action_hub/shift_reports.py
+  - hospo_os/tests/test_action_hub_shift_report_followups.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Shift report follow-up ingestion with candidate caps, safety bypass, and overflow handling plus idempotency.
+  - Tests for cap/overflow behavior and replay safety.
+- **Learnings for future iterations:**
+  - Candidate overflow should record bullet IDs to prevent replay duplication.
+  - Run log files update after commands; plan final commit accordingly.
+---

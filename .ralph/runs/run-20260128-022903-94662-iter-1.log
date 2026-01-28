@@ -4610,4 +4610,873 @@ thinking
 
 The run log appended new content after the initial commit, so I'll stage all changes again with `git add -A` and create a second commit to include the updated log as per instructions.
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 59ms:
+
+file update:
+diff --git a/hospo_os/action_hub/shift_reports.py b/hospo_os/action_hub/shift_reports.py
+index 0b529fc7e03ba31070e2e55f17f39b9a27a9a3e3..1835522564f89099364cc7e983b5dde8e84d0f31
+--- a/hospo_os/action_hub/shift_reports.py
++++ b/hospo_os/action_hub/shift_reports.py
+@@ -147,6 +147,7 @@
+         overflow_items = ranked[max_candidates:] if max_candidates > 0 else ranked
+ 
+         created: list[Candidate] = []
++        safety_signatures = {item[0] for item in safety_items}
+         for signature, followup, index in safety_items + selected:
+             candidate = self._create_candidate(
+                 payload,
+@@ -155,12 +156,16 @@
+                 index=index,
+                 settings=settings,
+                 is_overflow=False,
+-                safety_bypass=signature in {item[0] for item in safety_items},
++                safety_bypass=signature in safety_signatures,
+             )
+             created.append(candidate)
+ 
+         overflow_created = False
+-        if settings.overflow_candidate_enabled and overflow_items:
++        if (
++            settings.overflow_candidate_enabled
++            and overflow_items
++            and "overflow" not in existing_signatures
++        ):
+             overflow_candidate = self._create_overflow_candidate(
+                 payload,
+                 overflow_items,
+@@ -235,12 +240,16 @@
+                 "followup_bullet_ids": [followup.bullet_id] if followup.bullet_id else [],
+             },
+         }
++        created_by_provider_user_id = _first_string(
++            followup.raw.get("entered_by_user_id") if isinstance(followup.raw, Mapping) else None,
++            followup.raw.get("author_user_id") if isinstance(followup.raw, Mapping) else None,
++        )
+         candidate = Candidate(
+             tenant_id=payload.tenant_id,
+             candidate_id=str(uuid4()),
+             site_id=payload.site_id,
+             created_by_provider=payload.source_agent or "cadence_engine",
+-            created_by_provider_user_id=None,
++            created_by_provider_user_id=created_by_provider_user_id,
+             source_type="shift_report",
+             source_record_id=payload.shift_report_id,
+             candidate_task_json=candidate_task_json,
+@@ -331,9 +340,7 @@
+         self._candidate_store.create(candidate)
+         return candidate
+ 
+-    def _resolve_settings(
+-        self, tenant_id: str, site_id: str | None
+-    ) -> ShiftReportCaptureSettings:
++    def _resolve_settings(self, tenant_id: str, site_id: str | None) -> ShiftReportCaptureSettings:
+         policy: Mapping[str, Any] = {}
+         if self._policy_provider:
+             try:
+@@ -373,11 +380,17 @@
+ 
+     enabled = bool(shift_reports.get("enabled", True))
+     mode = str(shift_reports.get("mode", DEFAULT_MODE))
+-    max_candidates = _safe_int(shift_reports.get("max_candidates_per_shift_report"), DEFAULT_MAX_CANDIDATES)
++    max_candidates = _safe_int(
++        shift_reports.get("max_candidates_per_shift_report"),
++        DEFAULT_MAX_CANDIDATES,
++    )
+     safety_bypass = bool(shift_reports.get("safety_bypass_enabled", True))
+     overflow_enabled = bool(shift_reports.get("overflow_candidate_enabled", True))
+     overflow_bucket_id = str(shift_reports.get("overflow_bucket_id", DEFAULT_OVERFLOW_BUCKET))
+-    max_chars = _safe_int(shift_reports.get("max_followups_chars_per_item"), DEFAULT_MAX_FOLLOWUP_CHARS)
++    max_chars = _safe_int(
++        shift_reports.get("max_followups_chars_per_item"),
++        DEFAULT_MAX_FOLLOWUP_CHARS,
++    )
+     max_candidates = max(0, min(max_candidates, 50))
+     max_chars = max(40, min(max_chars, 2000))
+     return ShiftReportCaptureSettings(
+@@ -586,6 +599,11 @@
+         signature = candidate.metadata.get("followup_signature")
+         if isinstance(signature, str):
+             signatures.add(signature)
++        bullet_ids = candidate.metadata.get("followup_bullet_ids")
++        if isinstance(bullet_ids, list):
++            for bullet_id in bullet_ids:
++                if isinstance(bullet_id, str) and bullet_id.strip():
++                    signatures.add(bullet_id.strip())
+     return signatures
+ 
+ 
+
+
+thinking
+**Committing log update**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 71ms:
+[main cdab6ef] chore(ralph): update run log
+ 1 file changed, 444 insertions(+)
+file update:
+diff --git a/hospo_os/action_hub/shift_reports.py b/hospo_os/action_hub/shift_reports.py
+index 0b529fc7e03ba31070e2e55f17f39b9a27a9a3e3..1835522564f89099364cc7e983b5dde8e84d0f31
+--- a/hospo_os/action_hub/shift_reports.py
++++ b/hospo_os/action_hub/shift_reports.py
+@@ -147,6 +147,7 @@
+         overflow_items = ranked[max_candidates:] if max_candidates > 0 else ranked
+ 
+         created: list[Candidate] = []
++        safety_signatures = {item[0] for item in safety_items}
+         for signature, followup, index in safety_items + selected:
+             candidate = self._create_candidate(
+                 payload,
+@@ -155,12 +156,16 @@
+                 index=index,
+                 settings=settings,
+                 is_overflow=False,
+-                safety_bypass=signature in {item[0] for item in safety_items},
++                safety_bypass=signature in safety_signatures,
+             )
+             created.append(candidate)
+ 
+         overflow_created = False
+-        if settings.overflow_candidate_enabled and overflow_items:
++        if (
++            settings.overflow_candidate_enabled
++            and overflow_items
++            and "overflow" not in existing_signatures
++        ):
+             overflow_candidate = self._create_overflow_candidate(
+                 payload,
+                 overflow_items,
+@@ -235,12 +240,16 @@
+                 "followup_bullet_ids": [followup.bullet_id] if followup.bullet_id else [],
+             },
+         }
++        created_by_provider_user_id = _first_string(
++            followup.raw.get("entered_by_user_id") if isinstance(followup.raw, Mapping) else None,
++            followup.raw.get("author_user_id") if isinstance(followup.raw, Mapping) else None,
++        )
+         candidate = Candidate(
+             tenant_id=payload.tenant_id,
+             candidate_id=str(uuid4()),
+             site_id=payload.site_id,
+             created_by_provider=payload.source_agent or "cadence_engine",
+-            created_by_provider_user_id=None,
++            created_by_provider_user_id=created_by_provider_user_id,
+             source_type="shift_report",
+             source_record_id=payload.shift_report_id,
+             candidate_task_json=candidate_task_json,
+@@ -331,9 +340,7 @@
+         self._candidate_store.create(candidate)
+         return candidate
+ 
+-    def _resolve_settings(
+-        self, tenant_id: str, site_id: str | None
+-    ) -> ShiftReportCaptureSettings:
++    def _resolve_settings(self, tenant_id: str, site_id: str | None) -> ShiftReportCaptureSettings:
+         policy: Mapping[str, Any] = {}
+         if self._policy_provider:
+             try:
+@@ -373,11 +380,17 @@
+ 
+     enabled = bool(shift_reports.get("enabled", True))
+     mode = str(shift_reports.get("mode", DEFAULT_MODE))
+-    max_candidates = _safe_int(shift_reports.get("max_candidates_per_shift_report"), DEFAULT_MAX_CANDIDATES)
++    max_candidates = _safe_int(
++        shift_reports.get("max_candidates_per_shift_report"),
++        DEFAULT_MAX_CANDIDATES,
++    )
+     safety_bypass = bool(shift_reports.get("safety_bypass_enabled", True))
+     overflow_enabled = bool(shift_reports.get("overflow_candidate_enabled", True))
+     overflow_bucket_id = str(shift_reports.get("overflow_bucket_id", DEFAULT_OVERFLOW_BUCKET))
+-    max_chars = _safe_int(shift_reports.get("max_followups_chars_per_item"), DEFAULT_MAX_FOLLOWUP_CHARS)
++    max_chars = _safe_int(
++        shift_reports.get("max_followups_chars_per_item"),
++        DEFAULT_MAX_FOLLOWUP_CHARS,
++    )
+     max_candidates = max(0, min(max_candidates, 50))
+     max_chars = max(40, min(max_chars, 2000))
+     return ShiftReportCaptureSettings(
+@@ -586,6 +599,11 @@
+         signature = candidate.metadata.get("followup_signature")
+         if isinstance(signature, str):
+             signatures.add(signature)
++        bullet_ids = candidate.metadata.get("followup_bullet_ids")
++        if isinstance(bullet_ids, list):
++            for bullet_id in bullet_ids:
++                if isinstance(bullet_id, str) and bullet_id.strip():
++                    signatures.add(bullet_id.strip())
+     return signatures
+ 
+ 
+
+
+thinking
+**Checking git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 60ms:
+ M .ralph/runs/run-20260128-022903-94662-iter-1.log
+file update:
+diff --git a/hospo_os/action_hub/shift_reports.py b/hospo_os/action_hub/shift_reports.py
+index 0b529fc7e03ba31070e2e55f17f39b9a27a9a3e3..1835522564f89099364cc7e983b5dde8e84d0f31
+--- a/hospo_os/action_hub/shift_reports.py
++++ b/hospo_os/action_hub/shift_reports.py
+@@ -147,6 +147,7 @@
+         overflow_items = ranked[max_candidates:] if max_candidates > 0 else ranked
+ 
+         created: list[Candidate] = []
++        safety_signatures = {item[0] for item in safety_items}
+         for signature, followup, index in safety_items + selected:
+             candidate = self._create_candidate(
+                 payload,
+@@ -155,12 +156,16 @@
+                 index=index,
+                 settings=settings,
+                 is_overflow=False,
+-                safety_bypass=signature in {item[0] for item in safety_items},
++                safety_bypass=signature in safety_signatures,
+             )
+             created.append(candidate)
+ 
+         overflow_created = False
+-        if settings.overflow_candidate_enabled and overflow_items:
++        if (
++            settings.overflow_candidate_enabled
++            and overflow_items
++            and "overflow" not in existing_signatures
++        ):
+             overflow_candidate = self._create_overflow_candidate(
+                 payload,
+                 overflow_items,
+@@ -235,12 +240,16 @@
+                 "followup_bullet_ids": [followup.bullet_id] if followup.bullet_id else [],
+             },
+         }
++        created_by_provider_user_id = _first_string(
++            followup.raw.get("entered_by_user_id") if isinstance(followup.raw, Mapping) else None,
++            followup.raw.get("author_user_id") if isinstance(followup.raw, Mapping) else None,
++        )
+         candidate = Candidate(
+             tenant_id=payload.tenant_id,
+             candidate_id=str(uuid4()),
+             site_id=payload.site_id,
+             created_by_provider=payload.source_agent or "cadence_engine",
+-            created_by_provider_user_id=None,
++            created_by_provider_user_id=created_by_provider_user_id,
+             source_type="shift_report",
+             source_record_id=payload.shift_report_id,
+             candidate_task_json=candidate_task_json,
+@@ -331,9 +340,7 @@
+         self._candidate_store.create(candidate)
+         return candidate
+ 
+-    def _resolve_settings(
+-        self, tenant_id: str, site_id: str | None
+-    ) -> ShiftReportCaptureSettings:
++    def _resolve_settings(self, tenant_id: str, site_id: str | None) -> ShiftReportCaptureSettings:
+         policy: Mapping[str, Any] = {}
+         if self._policy_provider:
+             try:
+@@ -373,11 +380,17 @@
+ 
+     enabled = bool(shift_reports.get("enabled", True))
+     mode = str(shift_reports.get("mode", DEFAULT_MODE))
+-    max_candidates = _safe_int(shift_reports.get("max_candidates_per_shift_report"), DEFAULT_MAX_CANDIDATES)
++    max_candidates = _safe_int(
++        shift_reports.get("max_candidates_per_shift_report"),
++        DEFAULT_MAX_CANDIDATES,
++    )
+     safety_bypass = bool(shift_reports.get("safety_bypass_enabled", True))
+     overflow_enabled = bool(shift_reports.get("overflow_candidate_enabled", True))
+     overflow_bucket_id = str(shift_reports.get("overflow_bucket_id", DEFAULT_OVERFLOW_BUCKET))
+-    max_chars = _safe_int(shift_reports.get("max_followups_chars_per_item"), DEFAULT_MAX_FOLLOWUP_CHARS)
++    max_chars = _safe_int(
++        shift_reports.get("max_followups_chars_per_item"),
++        DEFAULT_MAX_FOLLOWUP_CHARS,
++    )
+     max_candidates = max(0, min(max_candidates, 50))
+     max_chars = max(40, min(max_chars, 2000))
+     return ShiftReportCaptureSettings(
+@@ -586,6 +599,11 @@
+         signature = candidate.metadata.get("followup_signature")
+         if isinstance(signature, str):
+             signatures.add(signature)
++        bullet_ids = candidate.metadata.get("followup_bullet_ids")
++        if isinstance(bullet_ids, list):
++            for bullet_id in bullet_ids:
++                if isinstance(bullet_id, str) and bullet_id.strip():
++                    signatures.add(bullet_id.strip())
+     return signatures
+ 
+ 
+
+
+
+thinking
+**Identifying infinite run log update issue**
+
+The run log updates after commit because each shell command appends to it, causing repeated dirty states. This conflicts with the clean working tree requirement after commit, suggesting a need to stop running commands that modify the run log or defer committing it until all changes are finalized.
+thinking
+**Planning final commit sequence around run log updates**
+
+A viable approach is doing all command-related updates—including progress log appends—before a single final commit, then stopping further commands to avoid repeated run log changes. The challenge is the requirement to append progress after commit, which forces an extra commit; continuous run log updates by commands complicate confirming a clean status after commit.
+exec
+/bin/zsh -lc 'cat /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.gitignore' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 52ms:
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+file update:
+diff --git a/hospo_os/action_hub/shift_reports.py b/hospo_os/action_hub/shift_reports.py
+index 0b529fc7e03ba31070e2e55f17f39b9a27a9a3e3..1835522564f89099364cc7e983b5dde8e84d0f31
+--- a/hospo_os/action_hub/shift_reports.py
++++ b/hospo_os/action_hub/shift_reports.py
+@@ -147,6 +147,7 @@
+         overflow_items = ranked[max_candidates:] if max_candidates > 0 else ranked
+ 
+         created: list[Candidate] = []
++        safety_signatures = {item[0] for item in safety_items}
+         for signature, followup, index in safety_items + selected:
+             candidate = self._create_candidate(
+                 payload,
+@@ -155,12 +156,16 @@
+                 index=index,
+                 settings=settings,
+                 is_overflow=False,
+-                safety_bypass=signature in {item[0] for item in safety_items},
++                safety_bypass=signature in safety_signatures,
+             )
+             created.append(candidate)
+ 
+         overflow_created = False
+-        if settings.overflow_candidate_enabled and overflow_items:
++        if (
++            settings.overflow_candidate_enabled
++            and overflow_items
++            and "overflow" not in existing_signatures
++        ):
+             overflow_candidate = self._create_overflow_candidate(
+                 payload,
+                 overflow_items,
+@@ -235,12 +240,16 @@
+                 "followup_bullet_ids": [followup.bullet_id] if followup.bullet_id else [],
+             },
+         }
++        created_by_provider_user_id = _first_string(
++            followup.raw.get("entered_by_user_id") if isinstance(followup.raw, Mapping) else None,
++            followup.raw.get("author_user_id") if isinstance(followup.raw, Mapping) else None,
++        )
+         candidate = Candidate(
+             tenant_id=payload.tenant_id,
+             candidate_id=str(uuid4()),
+             site_id=payload.site_id,
+             created_by_provider=payload.source_agent or "cadence_engine",
+-            created_by_provider_user_id=None,
++            created_by_provider_user_id=created_by_provider_user_id,
+             source_type="shift_report",
+             source_record_id=payload.shift_report_id,
+             candidate_task_json=candidate_task_json,
+@@ -331,9 +340,7 @@
+         self._candidate_store.create(candidate)
+         return candidate
+ 
+-    def _resolve_settings(
+-        self, tenant_id: str, site_id: str | None
+-    ) -> ShiftReportCaptureSettings:
++    def _resolve_settings(self, tenant_id: str, site_id: str | None) -> ShiftReportCaptureSettings:
+         policy: Mapping[str, Any] = {}
+         if self._policy_provider:
+             try:
+@@ -373,11 +380,17 @@
+ 
+     enabled = bool(shift_reports.get("enabled", True))
+     mode = str(shift_reports.get("mode", DEFAULT_MODE))
+-    max_candidates = _safe_int(shift_reports.get("max_candidates_per_shift_report"), DEFAULT_MAX_CANDIDATES)
++    max_candidates = _safe_int(
++        shift_reports.get("max_candidates_per_shift_report"),
++        DEFAULT_MAX_CANDIDATES,
++    )
+     safety_bypass = bool(shift_reports.get("safety_bypass_enabled", True))
+     overflow_enabled = bool(shift_reports.get("overflow_candidate_enabled", True))
+     overflow_bucket_id = str(shift_reports.get("overflow_bucket_id", DEFAULT_OVERFLOW_BUCKET))
+-    max_chars = _safe_int(shift_reports.get("max_followups_chars_per_item"), DEFAULT_MAX_FOLLOWUP_CHARS)
++    max_chars = _safe_int(
++        shift_reports.get("max_followups_chars_per_item"),
++        DEFAULT_MAX_FOLLOWUP_CHARS,
++    )
+     max_candidates = max(0, min(max_candidates, 50))
+     max_chars = max(40, min(max_chars, 2000))
+     return ShiftReportCaptureSettings(
+@@ -586,6 +599,11 @@
+         signature = candidate.metadata.get("followup_signature")
+         if isinstance(signature, str):
+             signatures.add(signature)
++        bullet_ids = candidate.metadata.get("followup_bullet_ids")
++        if isinstance(bullet_ids, list):
++            for bullet_id in bullet_ids:
++                if isinstance(bullet_id, str) and bullet_id.strip():
++                    signatures.add(bullet_id.strip())
+     return signatures
+ 
+ 
+
+
+
+thinking
+**Planning final run log commit strategy**
+
+Run logs are tracked and need committing after all command updates, so I'll postpone the final commit until all logs and progress updates finish. I'll confirm a clean working tree then, possibly logging the clean status as well.
+thinking
+**Resolving run log update loop before final commit**
+
+Commands always update the run log, causing a loop when verifying a clean state after commit; I'll accept a final commit including all run log and progress updates, then stop running commands to keep the working tree clean, running git status after final commit only once and noting any leftover run log changes as needed.
+exec
+/bin/zsh -lc "date '+%Y-%m-%d %H:%M:%S'" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 50ms:
+2026-01-28 02:42:05
+file update:
+diff --git a/hospo_os/action_hub/shift_reports.py b/hospo_os/action_hub/shift_reports.py
+index 0b529fc7e03ba31070e2e55f17f39b9a27a9a3e3..1835522564f89099364cc7e983b5dde8e84d0f31
+--- a/hospo_os/action_hub/shift_reports.py
++++ b/hospo_os/action_hub/shift_reports.py
+@@ -147,6 +147,7 @@
+         overflow_items = ranked[max_candidates:] if max_candidates > 0 else ranked
+ 
+         created: list[Candidate] = []
++        safety_signatures = {item[0] for item in safety_items}
+         for signature, followup, index in safety_items + selected:
+             candidate = self._create_candidate(
+                 payload,
+@@ -155,12 +156,16 @@
+                 index=index,
+                 settings=settings,
+                 is_overflow=False,
+-                safety_bypass=signature in {item[0] for item in safety_items},
++                safety_bypass=signature in safety_signatures,
+             )
+             created.append(candidate)
+ 
+         overflow_created = False
+-        if settings.overflow_candidate_enabled and overflow_items:
++        if (
++            settings.overflow_candidate_enabled
++            and overflow_items
++            and "overflow" not in existing_signatures
++        ):
+             overflow_candidate = self._create_overflow_candidate(
+                 payload,
+                 overflow_items,
+@@ -235,12 +240,16 @@
+                 "followup_bullet_ids": [followup.bullet_id] if followup.bullet_id else [],
+             },
+         }
++        created_by_provider_user_id = _first_string(
++            followup.raw.get("entered_by_user_id") if isinstance(followup.raw, Mapping) else None,
++            followup.raw.get("author_user_id") if isinstance(followup.raw, Mapping) else None,
++        )
+         candidate = Candidate(
+             tenant_id=payload.tenant_id,
+             candidate_id=str(uuid4()),
+             site_id=payload.site_id,
+             created_by_provider=payload.source_agent or "cadence_engine",
+-            created_by_provider_user_id=None,
++            created_by_provider_user_id=created_by_provider_user_id,
+             source_type="shift_report",
+             source_record_id=payload.shift_report_id,
+             candidate_task_json=candidate_task_json,
+@@ -331,9 +340,7 @@
+         self._candidate_store.create(candidate)
+         return candidate
+ 
+-    def _resolve_settings(
+-        self, tenant_id: str, site_id: str | None
+-    ) -> ShiftReportCaptureSettings:
++    def _resolve_settings(self, tenant_id: str, site_id: str | None) -> ShiftReportCaptureSettings:
+         policy: Mapping[str, Any] = {}
+         if self._policy_provider:
+             try:
+@@ -373,11 +380,17 @@
+ 
+     enabled = bool(shift_reports.get("enabled", True))
+     mode = str(shift_reports.get("mode", DEFAULT_MODE))
+-    max_candidates = _safe_int(shift_reports.get("max_candidates_per_shift_report"), DEFAULT_MAX_CANDIDATES)
++    max_candidates = _safe_int(
++        shift_reports.get("max_candidates_per_shift_report"),
++        DEFAULT_MAX_CANDIDATES,
++    )
+     safety_bypass = bool(shift_reports.get("safety_bypass_enabled", True))
+     overflow_enabled = bool(shift_reports.get("overflow_candidate_enabled", True))
+     overflow_bucket_id = str(shift_reports.get("overflow_bucket_id", DEFAULT_OVERFLOW_BUCKET))
+-    max_chars = _safe_int(shift_reports.get("max_followups_chars_per_item"), DEFAULT_MAX_FOLLOWUP_CHARS)
++    max_chars = _safe_int(
++        shift_reports.get("max_followups_chars_per_item"),
++        DEFAULT_MAX_FOLLOWUP_CHARS,
++    )
+     max_candidates = max(0, min(max_candidates, 50))
+     max_chars = max(40, min(max_chars, 2000))
+     return ShiftReportCaptureSettings(
+@@ -586,6 +599,11 @@
+         signature = candidate.metadata.get("followup_signature")
+         if isinstance(signature, str):
+             signatures.add(signature)
++        bullet_ids = candidate.metadata.get("followup_bullet_ids")
++        if isinstance(bullet_ids, list):
++            for bullet_id in bullet_ids:
++                if isinstance(bullet_id, str) and bullet_id.strip():
++                    signatures.add(bullet_id.strip())
+     return signatures
+ 
+ 
+
+
+
+thinking
+**Detailing progress entry contents**
+
+Planning to append a progress entry with run id, iteration, run log paths, commit hashes, test command and result, and comprehensive list of changed files including new modules, tests, logs, and activity files; leaving "Thread" blank since no session id is available.
+thinking
+**Finalizing progress entry with commit strategy**
+
+Decided to append the progress entry after the main code commits referencing those commit hashes, then commit the updated progress log separately as a third commit; the progress entry will include multiple commit hashes but not reference the progress log commit itself to avoid an endless update loop.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-01-28 02:42:05] - AH-012: Cadence integration: shift report Follow Ups → candidates with caps + overflow
+Thread: 
+Run: 20260128-022903-94662 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-022903-94662-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-022903-94662-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: f49918e feat(action-hub): add shift report intake; cdab6ef chore(ralph): update run log
+- Post-commit status: .ralph/runs/run-20260128-022903-94662-iter-1.log
+- Verification:
+  - Command: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-022903-94662-1.md
+  - .ralph/.tmp/story-20260128-022903-94662-1.json
+  - .ralph/.tmp/story-20260128-022903-94662-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-020752-90034-iter-1.log
+  - .ralph/runs/run-20260128-020752-90034-iter-1.md
+  - .ralph/runs/run-20260128-022903-94662-iter-1.log
+  - hospo_os/action_hub/shift_reports.py
+  - hospo_os/tests/test_action_hub_shift_report_followups.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Shift report follow-up ingestion with candidate caps, safety bypass, and overflow handling plus idempotency.
+  - Tests for cap/overflow behavior and replay safety.
+- **Learnings for future iterations:**
+  - Candidate overflow should record bullet IDs to prevent replay duplication.
+  - Run log files update after commands; plan final commit accordingly.
+---
+EOF
+" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 52ms:
+
+file update:
+diff --git a/hospo_os/action_hub/shift_reports.py b/hospo_os/action_hub/shift_reports.py
+index 0b529fc7e03ba31070e2e55f17f39b9a27a9a3e3..1835522564f89099364cc7e983b5dde8e84d0f31
+--- a/hospo_os/action_hub/shift_reports.py
++++ b/hospo_os/action_hub/shift_reports.py
+@@ -147,6 +147,7 @@
+         overflow_items = ranked[max_candidates:] if max_candidates > 0 else ranked
+ 
+         created: list[Candidate] = []
++        safety_signatures = {item[0] for item in safety_items}
+         for signature, followup, index in safety_items + selected:
+             candidate = self._create_candidate(
+                 payload,
+@@ -155,12 +156,16 @@
+                 index=index,
+                 settings=settings,
+                 is_overflow=False,
+-                safety_bypass=signature in {item[0] for item in safety_items},
++                safety_bypass=signature in safety_signatures,
+             )
+             created.append(candidate)
+ 
+         overflow_created = False
+-        if settings.overflow_candidate_enabled and overflow_items:
++        if (
++            settings.overflow_candidate_enabled
++            and overflow_items
++            and "overflow" not in existing_signatures
++        ):
+             overflow_candidate = self._create_overflow_candidate(
+                 payload,
+                 overflow_items,
+@@ -235,12 +240,16 @@
+                 "followup_bullet_ids": [followup.bullet_id] if followup.bullet_id else [],
+             },
+         }
++        created_by_provider_user_id = _first_string(
++            followup.raw.get("entered_by_user_id") if isinstance(followup.raw, Mapping) else None,
++            followup.raw.get("author_user_id") if isinstance(followup.raw, Mapping) else None,
++        )
+         candidate = Candidate(
+             tenant_id=payload.tenant_id,
+             candidate_id=str(uuid4()),
+             site_id=payload.site_id,
+             created_by_provider=payload.source_agent or "cadence_engine",
+-            created_by_provider_user_id=None,
++            created_by_provider_user_id=created_by_provider_user_id,
+             source_type="shift_report",
+             source_record_id=payload.shift_report_id,
+             candidate_task_json=candidate_task_json,
+@@ -331,9 +340,7 @@
+         self._candidate_store.create(candidate)
+         return candidate
+ 
+-    def _resolve_settings(
+-        self, tenant_id: str, site_id: str | None
+-    ) -> ShiftReportCaptureSettings:
++    def _resolve_settings(self, tenant_id: str, site_id: str | None) -> ShiftReportCaptureSettings:
+         policy: Mapping[str, Any] = {}
+         if self._policy_provider:
+             try:
+@@ -373,11 +380,17 @@
+ 
+     enabled = bool(shift_reports.get("enabled", True))
+     mode = str(shift_reports.get("mode", DEFAULT_MODE))
+-    max_candidates = _safe_int(shift_reports.get("max_candidates_per_shift_report"), DEFAULT_MAX_CANDIDATES)
++    max_candidates = _safe_int(
++        shift_reports.get("max_candidates_per_shift_report"),
++        DEFAULT_MAX_CANDIDATES,
++    )
+     safety_bypass = bool(shift_reports.get("safety_bypass_enabled", True))
+     overflow_enabled = bool(shift_reports.get("overflow_candidate_enabled", True))
+     overflow_bucket_id = str(shift_reports.get("overflow_bucket_id", DEFAULT_OVERFLOW_BUCKET))
+-    max_chars = _safe_int(shift_reports.get("max_followups_chars_per_item"), DEFAULT_MAX_FOLLOWUP_CHARS)
++    max_chars = _safe_int(
++        shift_reports.get("max_followups_chars_per_item"),
++        DEFAULT_MAX_FOLLOWUP_CHARS,
++    )
+     max_candidates = max(0, min(max_candidates, 50))
+     max_chars = max(40, min(max_chars, 2000))
+     return ShiftReportCaptureSettings(
+@@ -586,6 +599,11 @@
+         signature = candidate.metadata.get("followup_signature")
+         if isinstance(signature, str):
+             signatures.add(signature)
++        bullet_ids = candidate.metadata.get("followup_bullet_ids")
++        if isinstance(bullet_ids, list):
++            for bullet_id in bullet_ids:
++                if isinstance(bullet_id, str) and bullet_id.strip():
++                    signatures.add(bullet_id.strip())
+     return signatures
+ 
+ 
+
+
+thinking
+**Logging activity after progress update**
+
+Planning to run the activity log command next, understanding it will trigger an additional run log update as intended.
+exec
+/bin/zsh -lc 'ralph log "Updated progress log for AH-012"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 78ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+file update:
+diff --git a/hospo_os/action_hub/shift_reports.py b/hospo_os/action_hub/shift_reports.py
+index 0b529fc7e03ba31070e2e55f17f39b9a27a9a3e3..1835522564f89099364cc7e983b5dde8e84d0f31
+--- a/hospo_os/action_hub/shift_reports.py
++++ b/hospo_os/action_hub/shift_reports.py
+@@ -147,6 +147,7 @@
+         overflow_items = ranked[max_candidates:] if max_candidates > 0 else ranked
+ 
+         created: list[Candidate] = []
++        safety_signatures = {item[0] for item in safety_items}
+         for signature, followup, index in safety_items + selected:
+             candidate = self._create_candidate(
+                 payload,
+@@ -155,12 +156,16 @@
+                 index=index,
+                 settings=settings,
+                 is_overflow=False,
+-                safety_bypass=signature in {item[0] for item in safety_items},
++                safety_bypass=signature in safety_signatures,
+             )
+             created.append(candidate)
+ 
+         overflow_created = False
+-        if settings.overflow_candidate_enabled and overflow_items:
++        if (
++            settings.overflow_candidate_enabled
++            and overflow_items
++            and "overflow" not in existing_signatures
++        ):
+             overflow_candidate = self._create_overflow_candidate(
+                 payload,
+                 overflow_items,
+@@ -235,12 +240,16 @@
+                 "followup_bullet_ids": [followup.bullet_id] if followup.bullet_id else [],
+             },
+         }
++        created_by_provider_user_id = _first_string(
++            followup.raw.get("entered_by_user_id") if isinstance(followup.raw, Mapping) else None,
++            followup.raw.get("author_user_id") if isinstance(followup.raw, Mapping) else None,
++        )
+         candidate = Candidate(
+             tenant_id=payload.tenant_id,
+             candidate_id=str(uuid4()),
+             site_id=payload.site_id,
+             created_by_provider=payload.source_agent or "cadence_engine",
+-            created_by_provider_user_id=None,
++            created_by_provider_user_id=created_by_provider_user_id,
+             source_type="shift_report",
+             source_record_id=payload.shift_report_id,
+             candidate_task_json=candidate_task_json,
+@@ -331,9 +340,7 @@
+         self._candidate_store.create(candidate)
+         return candidate
+ 
+-    def _resolve_settings(
+-        self, tenant_id: str, site_id: str | None
+-    ) -> ShiftReportCaptureSettings:
++    def _resolve_settings(self, tenant_id: str, site_id: str | None) -> ShiftReportCaptureSettings:
+         policy: Mapping[str, Any] = {}
+         if self._policy_provider:
+             try:
+@@ -373,11 +380,17 @@
+ 
+     enabled = bool(shift_reports.get("enabled", True))
+     mode = str(shift_reports.get("mode", DEFAULT_MODE))
+-    max_candidates = _safe_int(shift_reports.get("max_candidates_per_shift_report"), DEFAULT_MAX_CANDIDATES)
++    max_candidates = _safe_int(
++        shift_reports.get("max_candidates_per_shift_report"),
++        DEFAULT_MAX_CANDIDATES,
++    )
+     safety_bypass = bool(shift_reports.get("safety_bypass_enabled", True))
+     overflow_enabled = bool(shift_reports.get("overflow_candidate_enabled", True))
+     overflow_bucket_id = str(shift_reports.get("overflow_bucket_id", DEFAULT_OVERFLOW_BUCKET))
+-    max_chars = _safe_int(shift_reports.get("max_followups_chars_per_item"), DEFAULT_MAX_FOLLOWUP_CHARS)
++    max_chars = _safe_int(
++        shift_reports.get("max_followups_chars_per_item"),
++        DEFAULT_MAX_FOLLOWUP_CHARS,
++    )
+     max_candidates = max(0, min(max_candidates, 50))
+     max_chars = max(40, min(max_chars, 2000))
+     return ShiftReportCaptureSettings(
+@@ -586,6 +599,11 @@
+         signature = candidate.metadata.get("followup_signature")
+         if isinstance(signature, str):
+             signatures.add(signature)
++        bullet_ids = candidate.metadata.get("followup_bullet_ids")
++        if isinstance(bullet_ids, list):
++            for bullet_id in bullet_ids:
++                if isinstance(bullet_id, str) and bullet_id.strip():
++                    signatures.add(bullet_id.strip())
+     return signatures
+ 
+ 
+
+
+
+thinking
+**Planning final commit with changing run log**
+
+The run log will keep updating with each git command, complicating a clean final commit. I'm considering committing all changes last, then running `git show -s` and other commands that update the run log afterward, accepting the run log remains dirty but noting this in the progress log.
+thinking
+**Resolving final commit and run log update conflict**
+
+I'm planning to make a final commit including all logs, then run `git show` and `git status` as required, accepting these commands will dirty the run log afterward. I'll note this leftover dirty state in the final response since fully clean status is impossible without infinite commits.
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 74ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260128-022903-94662-iter-1.log
+file update:
+diff --git a/hospo_os/action_hub/shift_reports.py b/hospo_os/action_hub/shift_reports.py
+index 0b529fc7e03ba31070e2e55f17f39b9a27a9a3e3..1835522564f89099364cc7e983b5dde8e84d0f31
+--- a/hospo_os/action_hub/shift_reports.py
++++ b/hospo_os/action_hub/shift_reports.py
+@@ -147,6 +147,7 @@
+         overflow_items = ranked[max_candidates:] if max_candidates > 0 else ranked
+ 
+         created: list[Candidate] = []
++        safety_signatures = {item[0] for item in safety_items}
+         for signature, followup, index in safety_items + selected:
+             candidate = self._create_candidate(
+                 payload,
+@@ -155,12 +156,16 @@
+                 index=index,
+                 settings=settings,
+                 is_overflow=False,
+-                safety_bypass=signature in {item[0] for item in safety_items},
++                safety_bypass=signature in safety_signatures,
+             )
+             created.append(candidate)
+ 
+         overflow_created = False
+-        if settings.overflow_candidate_enabled and overflow_items:
++        if (
++            settings.overflow_candidate_enabled
++            and overflow_items
++            and "overflow" not in existing_signatures
++        ):
+             overflow_candidate = self._create_overflow_candidate(
+                 payload,
+                 overflow_items,
+@@ -235,12 +240,16 @@
+                 "followup_bullet_ids": [followup.bullet_id] if followup.bullet_id else [],
+             },
+         }
++        created_by_provider_user_id = _first_string(
++            followup.raw.get("entered_by_user_id") if isinstance(followup.raw, Mapping) else None,
++            followup.raw.get("author_user_id") if isinstance(followup.raw, Mapping) else None,
++        )
+         candidate = Candidate(
+             tenant_id=payload.tenant_id,
+             candidate_id=str(uuid4()),
+             site_id=payload.site_id,
+             created_by_provider=payload.source_agent or "cadence_engine",
+-            created_by_provider_user_id=None,
++            created_by_provider_user_id=created_by_provider_user_id,
+             source_type="shift_report",
+             source_record_id=payload.shift_report_id,
+             candidate_task_json=candidate_task_json,
+@@ -331,9 +340,7 @@
+         self._candidate_store.create(candidate)
+         return candidate
+ 
+-    def _resolve_settings(
+-        self, tenant_id: str, site_id: str | None
+-    ) -> ShiftReportCaptureSettings:
++    def _resolve_settings(self, tenant_id: str, site_id: str | None) -> ShiftReportCaptureSettings:
+         policy: Mapping[str, Any] = {}
+         if self._policy_provider:
+             try:
+@@ -373,11 +380,17 @@
+ 
+     enabled = bool(shift_reports.get("enabled", True))
+     mode = str(shift_reports.get("mode", DEFAULT_MODE))
+-    max_candidates = _safe_int(shift_reports.get("max_candidates_per_shift_report"), DEFAULT_MAX_CANDIDATES)
++    max_candidates = _safe_int(
++        shift_reports.get("max_candidates_per_shift_report"),
++        DEFAULT_MAX_CANDIDATES,
++    )
+     safety_bypass = bool(shift_reports.get("safety_bypass_enabled", True))
+     overflow_enabled = bool(shift_reports.get("overflow_candidate_enabled", True))
+     overflow_bucket_id = str(shift_reports.get("overflow_bucket_id", DEFAULT_OVERFLOW_BUCKET))
+-    max_chars = _safe_int(shift_reports.get("max_followups_chars_per_item"), DEFAULT_MAX_FOLLOWUP_CHARS)
++    max_chars = _safe_int(
++        shift_reports.get("max_followups_chars_per_item"),
++        DEFAULT_MAX_FOLLOWUP_CHARS,
++    )
+     max_candidates = max(0, min(max_candidates, 50))
+     max_chars = max(40, min(max_chars, 2000))
+     return ShiftReportCaptureSettings(
+@@ -586,6 +599,11 @@
+         signature = candidate.metadata.get("followup_signature")
+         if isinstance(signature, str):
+             signatures.add(signature)
++        bullet_ids = candidate.metadata.get("followup_bullet_ids")
++        if isinstance(bullet_ids, list):
++            for bullet_id in bullet_ids:
++                if isinstance(bullet_id, str) and bullet_id.strip():
++                    signatures.add(bullet_id.strip())
+     return signatures
+ 
+ 
+
+
+thinking
+**Staging all changes**
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
