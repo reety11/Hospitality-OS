@@ -987,3 +987,41 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Preserve audio refs when replacing voice with typed fallback to keep evidence links.
   - Ruff format is required after adding large flow updates.
 ---
+## [2026-01-28 10:43:10] - CE-009: Shift report submission: circulate summary + emit shift_report.submitted event for Action Hub
+Thread: 
+Run: 20260128-093131-88410 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-093131-88410-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-093131-88410-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 56498d4 feat(cadence): emit shift report submission events
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-085805-80570-iter-1.log
+  - .ralph/runs/run-20260128-085805-80570-iter-1.md
+  - .ralph/runs/run-20260128-093131-88410-iter-1.log
+  - .ralph/.tmp/prompt-20260128-093131-88410-1.md
+  - .ralph/.tmp/story-20260128-093131-88410-1.json
+  - .ralph/.tmp/story-20260128-093131-88410-1.md
+  - hospo_os/auth/identity.py
+  - hospo_os/cadence_engine/shift_report_flow.py
+  - hospo_os/cadence_engine/shift_report_prompter.py
+  - hospo_os/event_log.py
+  - hospo_os/tests/test_cadence_engine_shift_report_flow.py
+  - hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+- What was implemented
+  - Added deterministic shift report summary circulation, Action Hub follow-up event emission, and partial finalisation logic for split reports.
+  - Added event log storage and recipient role lookup, plus tests for summary/event consumption and deadline partials.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Prompt log deadlines are useful for deadline-driven finalisation.
+  - Gotchas encountered
+  - Summary circulation should stay DM-first unless a dedicated summary chat is bound.
+  - Useful context
+  - Action Hub follow-up parsing accepts either name or event_type fields.
+---
