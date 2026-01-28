@@ -82,6 +82,17 @@ class TelegramMediaAttachment:
     kind: str
 
 
+@dataclass(frozen=True)
+class StoredTelegramAttachment:
+    file_id: str
+    kind: str
+    content_type: str
+    file_name: str | None
+    file_size: int | None
+    gs_uri: str | None
+    error: str | None
+
+
 def build_raw_update_object_path(tenant_id: str, update_id: str) -> str:
     cleaned = tenant_id.strip()
     if not cleaned:
@@ -380,6 +391,7 @@ class CadenceTelegramWebhookHandler:
         from_id: str | None = None
         text: str | None = None
         attachment_gcs_uris: list[str] = []
+        voice_gcs_uris: list[str] = []
         extracted = _extract_message(update)
         if extracted:
             _message_kind, message = extracted
@@ -408,19 +420,35 @@ class CadenceTelegramWebhookHandler:
                 chat_id=chat_id,
                 chat_type=chat_type,
             )
-            attachment_gcs_uris = self._store_telegram_attachments(
+            stored_attachments = self._store_telegram_attachments(
                 tenant_id=tenant_id,
                 site_id=resolved_site_id,
                 update_id=update_id,
                 message=message,
             )
-            if text and chat_type == "private" and from_id and self._shift_report_flow is not None:
+            attachment_gcs_uris = [
+                attachment.gs_uri
+                for attachment in stored_attachments
+                if isinstance(attachment.gs_uri, str)
+            ]
+            voice_gcs_uris = [
+                attachment.gs_uri
+                for attachment in stored_attachments
+                if attachment.kind == "voice" and isinstance(attachment.gs_uri, str)
+            ]
+            if (
+                (text or voice_gcs_uris)
+                and chat_type == "private"
+                and from_id
+                and self._shift_report_flow is not None
+            ):
                 dm_result = self._shift_report_flow.handle_dm_message(
                     tenant_id=tenant_id,
                     actor_id=from_id,
                     site_id=resolved_site_id,
                     text=text,
                     attachment_gcs_uris=attachment_gcs_uris,
+                    voice_attachment_gcs_uris=voice_gcs_uris,
                 )
 
         messages = normalise_update(
@@ -553,6 +581,14 @@ class CadenceTelegramWebhookHandler:
                 chat_id=chat_id,
                 callback_data=data,
             )
+            if shift_report_result and shift_report_result.get("status") == "ignored":
+                rerecord_result = self._shift_report_flow.handle_rerecord_callback(
+                    tenant_id=tenant_id,
+                    actor_id=actor_id,
+                    callback_data=data,
+                )
+                if rerecord_result and rerecord_result.get("status") != "ignored":
+                    shift_report_result = rerecord_result
 
         return {
             "ok": True,
@@ -619,7 +655,7 @@ class CadenceTelegramWebhookHandler:
         site_id: str | None,
         update_id: str,
         message: Mapping[str, Any],
-    ) -> list[str]:
+    ) -> list[StoredTelegramAttachment]:
         attachments = _extract_attachments(message)
         if not attachments:
             return []
@@ -646,8 +682,19 @@ class CadenceTelegramWebhookHandler:
                     stored_uri=None,
                     error=error,
                 )
-            return []
-        stored_uris: list[str] = []
+            return [
+                StoredTelegramAttachment(
+                    file_id=attachment.file_id,
+                    kind=attachment.kind,
+                    content_type=attachment.content_type,
+                    file_name=attachment.file_name,
+                    file_size=attachment.file_size,
+                    gs_uri=None,
+                    error=error,
+                )
+                for attachment in attachments
+            ]
+        stored_attachments: list[StoredTelegramAttachment] = []
         for attachment in attachments:
             error = None
             stored_uri = None
@@ -677,7 +724,6 @@ class CadenceTelegramWebhookHandler:
                     content_type=attachment.content_type,
                 )
                 stored_uri = uploaded.gs_uri
-                stored_uris.append(uploaded.gs_uri)
             self._store_media_metadata(
                 tenant_id=tenant_id,
                 update_id=update_id,
@@ -685,7 +731,18 @@ class CadenceTelegramWebhookHandler:
                 stored_uri=stored_uri,
                 error=error,
             )
-        return stored_uris
+            stored_attachments.append(
+                StoredTelegramAttachment(
+                    file_id=attachment.file_id,
+                    kind=attachment.kind,
+                    content_type=attachment.content_type,
+                    file_name=attachment.file_name,
+                    file_size=attachment.file_size,
+                    gs_uri=stored_uri,
+                    error=error,
+                )
+            )
+        return stored_attachments
 
     def _resolve_site_id(
         self,

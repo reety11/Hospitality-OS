@@ -16,9 +16,17 @@ from hospo_os.cadence_engine.shift_report_modules import (
     build_module_prompt,
     resolve_shift_report_module_ids,
 )
+from hospo_os.cadence_engine.voice_transcription import (
+    TRANSCRIPTION_STATUS_COMPLETED,
+    TRANSCRIPTION_STATUS_FAILED,
+    TRANSCRIPTION_STATUS_PENDING,
+    TRANSCRIPTION_STATUS_UNAVAILABLE,
+    TranscriptionService,
+)
 from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
 
 CLAIM_CALLBACK_PREFIX = "shift_report_claim"
+RERECORD_CALLBACK_PREFIX = "shift_report_rerecord"
 SECTION_TYPES = ("single", "foh", "boh")
 
 REPORT_STATUS_CLAIMED = "claimed"
@@ -32,6 +40,12 @@ SECTION_STATUS_SUBMITTED = "submitted"
 
 DEFAULT_CLAIM_HOLD_MINS = 60
 
+VOICE_RESPONSE_MODE = "voice"
+TEXT_RESPONSE_MODE = "text"
+VOICE_TRANSCRIPTION_FALLBACK = (
+    "Voice transcription is currently unavailable, please type your response."
+)
+
 
 @dataclass(frozen=True)
 class ShiftReportClaim:
@@ -39,6 +53,13 @@ class ShiftReportClaim:
     service_date: date
     service_name: str
     section_type: str
+
+
+@dataclass(frozen=True)
+class ShiftReportRerecordRequest:
+    shift_report_id: str
+    section_id: str
+    module_id: str
 
 
 @dataclass(frozen=True)
@@ -86,6 +107,7 @@ class ShiftReportSession:
     state: str
     started_at: datetime
     module_index: int = 0
+    override_module_id: str | None = None
 
 
 class ShiftReportStore:
@@ -251,6 +273,7 @@ class ShiftReportFlowService:
         audit_log: AuditLogStore,
         cadence_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
         metrics_provider: ShiftReportMetricsProvider | None = None,
+        transcription_service: TranscriptionService | None = None,
     ) -> None:
         self._report_store = report_store
         self._section_store = section_store
@@ -260,6 +283,7 @@ class ShiftReportFlowService:
         self._audit_log = audit_log
         self._cadence_config_provider = cadence_config_provider or get_effective_cadence_config
         self._metrics_provider = metrics_provider
+        self._transcription_service = transcription_service
 
     def handle_claim_callback(
         self,
@@ -400,8 +424,9 @@ class ShiftReportFlowService:
         tenant_id: str,
         actor_id: str | None,
         site_id: str | None,
-        text: str,
+        text: str | None,
         attachment_gcs_uris: list[str] | None = None,
+        voice_attachment_gcs_uris: list[str] | None = None,
         now: datetime | None = None,
     ) -> dict[str, Any] | None:
         if not actor_id:
@@ -445,7 +470,7 @@ class ShiftReportFlowService:
             self._send_dm(actor_id, "Shift report already submitted.")
             return {"status": "already_submitted"}
 
-        cleaned = text.strip().lower()
+        cleaned = text.strip().lower() if isinstance(text, str) else ""
         if cleaned in {"start", "begin", "go"}:
             return self._start_section(
                 report=report,
@@ -467,20 +492,39 @@ class ShiftReportFlowService:
         if section.status != SECTION_STATUS_IN_PROGRESS:
             return None
 
+        voice_attachments = (
+            [uri for uri in voice_attachment_gcs_uris if isinstance(uri, str)]
+            if voice_attachment_gcs_uris
+            else []
+        )
         attachments = (
-            [uri for uri in attachment_gcs_uris if isinstance(uri, str)]
+            [
+                uri
+                for uri in (attachment_gcs_uris or [])
+                if isinstance(uri, str) and uri not in voice_attachments
+            ]
             if attachment_gcs_uris
             else []
         )
-        return self._capture_module_answer(
-            report=report,
-            section=section,
-            actor_id=binding.hospo_user_id,
-            actor_chat_id=actor_id,
-            text=text,
-            attachment_gcs_uris=attachments,
-            now=now_utc,
-        )
+        if voice_attachments:
+            return self._capture_voice_answer(
+                report=report,
+                section=section,
+                actor_id=binding.hospo_user_id,
+                actor_chat_id=actor_id,
+                voice_gcs_uris=voice_attachments,
+                now=now_utc,
+            )
+        if isinstance(text, str):
+            return self._capture_module_answer(
+                report=report,
+                section=section,
+                actor_id=binding.hospo_user_id,
+                actor_chat_id=actor_id,
+                text=text,
+                attachment_gcs_uris=attachments,
+                now=now_utc,
+            )
 
         return None
 
@@ -532,6 +576,154 @@ class ShiftReportFlowService:
             )
         return reopened
 
+    def handle_voice_transcription_result(
+        self,
+        *,
+        tenant_id: str,
+        shift_report_id: str,
+        section_id: str,
+        module_id: str,
+        job_id: str,
+        status: str,
+        transcript: str | None = None,
+        error: str | None = None,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        section = self._section_store.get(tenant_id, shift_report_id, section_id)
+        report = self._report_store.get(tenant_id, shift_report_id)
+        if not section or not report:
+            return {"status": "not_found", "shift_report_id": shift_report_id}
+
+        answers = _normalise_module_answers(section.module_answers_json)
+        answer = answers.get(module_id)
+        if not isinstance(answer, Mapping):
+            return {"status": "missing_answer", "module_id": module_id}
+
+        current_job = answer.get("transcription_job_id")
+        if current_job and current_job != job_id:
+            return {"status": "superseded", "module_id": module_id}
+        if (
+            answer.get("response_mode") == TEXT_RESPONSE_MODE
+            and isinstance(answer.get("response_text"), str)
+            and answer.get("response_text")
+        ):
+            return {"status": "ignored", "reason": "typed_fallback", "module_id": module_id}
+
+        now_utc = _ensure_utc(now)
+        updated_answer = dict(answer)
+        updated_answer["transcription_status"] = status
+        updated_answer["transcription_error"] = error
+        if status == TRANSCRIPTION_STATUS_COMPLETED and transcript:
+            updated_answer["response_text"] = transcript
+            updated_answer["transcription_text"] = transcript
+            if updated_answer.get("response_type") == "actions":
+                updated_answer["bullets"] = _parse_followup_bullets(transcript)
+        audio_refs = _normalise_audio_refs(section.audio_refs_json)
+        audio_ref = audio_refs.get(module_id)
+        if isinstance(audio_ref, Mapping):
+            ref_update = dict(audio_ref)
+            ref_update["transcription_status"] = status
+            ref_update["transcription_error"] = error
+            if status == TRANSCRIPTION_STATUS_COMPLETED and transcript:
+                ref_update["transcription_text"] = transcript
+            audio_refs[module_id] = ref_update
+
+        updated_section = _apply_module_answer_to_section(
+            section,
+            updated_answer,
+            audio_refs_json=audio_refs,
+        )
+        self._section_store.update(updated_section)
+
+        updated_report = _apply_module_answer_to_report(report, updated_section, updated_answer)
+        if updated_report != report:
+            self._report_store.update(updated_report)
+
+        if status in {TRANSCRIPTION_STATUS_FAILED, TRANSCRIPTION_STATUS_UNAVAILABLE}:
+            actor_chat_id = None
+            if isinstance(audio_ref, Mapping):
+                actor_chat_id = audio_ref.get("actor_chat_id")
+            if isinstance(actor_chat_id, str) and actor_chat_id:
+                self._set_session_override(
+                    actor_chat_id=actor_chat_id,
+                    report=report,
+                    section=section,
+                    override_module_id=module_id,
+                    now=now_utc,
+                )
+                self._send_dm(actor_chat_id, VOICE_TRANSCRIPTION_FALLBACK)
+        return {
+            "status": status,
+            "shift_report_id": shift_report_id,
+            "section_id": section_id,
+            "module_id": module_id,
+        }
+
+    def handle_rerecord_callback(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str | None,
+        callback_data: str,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        request = parse_shift_report_rerecord_callback(callback_data)
+        if not request:
+            return {"status": "ignored", "reason": "not_shift_report_rerecord"}
+        if not actor_id:
+            return {"status": "ignored", "reason": "missing_actor"}
+
+        try:
+            binding = self._identity_store.require_binding(tenant_id, actor_id)
+        except UnboundUserError:
+            self._send_dm(actor_id, "Please complete onboarding before submitting shift reports.")
+            return {"status": "denied", "reason": "unbound_user"}
+
+        section = self._section_store.get(tenant_id, request.shift_report_id, request.section_id)
+        report = self._report_store.get(tenant_id, request.shift_report_id)
+        if not section or not report:
+            self._send_dm(actor_id, "Shift report not found.")
+            return {"status": "not_found", "shift_report_id": request.shift_report_id}
+        if section.claimed_by_user_id != binding.hospo_user_id:
+            self._send_dm(actor_id, "You're not assigned to this report section.")
+            return {"status": "denied", "reason": "not_owner"}
+
+        voice_settings = self._resolve_voice_settings(tenant_id, report.site_id)
+        if not voice_settings["enabled"]:
+            self._send_dm(actor_id, "Voice responses are not enabled for this site.")
+            return {"status": "denied", "reason": "voice_disabled"}
+
+        audio_refs = _normalise_audio_refs(section.audio_refs_json)
+        audio_ref = audio_refs.get(request.module_id, {})
+        rerecords_used = _safe_int(audio_ref.get("rerecords_used"), 0)
+        if not voice_settings["allow_rerecord"]:
+            self._send_dm(actor_id, "Re-record is not available. Please type your response.")
+            return {"status": "denied", "reason": "rerecord_disabled"}
+        if rerecords_used >= voice_settings["max_rerecords_per_module"]:
+            self._send_dm(actor_id, "Re-record limit reached. Please type your response.")
+            return {"status": "denied", "reason": "rerecord_limit"}
+
+        modules = self._resolve_module_templates(report.tenant_id, report.site_id)
+        template = next((m for m in modules if m.module_id == request.module_id), None)
+        if not template:
+            return {"status": "not_found", "module_id": request.module_id}
+
+        now_utc = _ensure_utc(now)
+        self._set_session_override(
+            actor_chat_id=actor_id,
+            report=report,
+            section=section,
+            override_module_id=request.module_id,
+            now=now_utc,
+        )
+        self._send_dm(actor_id, f"Please re-record your response for {template.title}.")
+        return {
+            "status": "rerecord_prompted",
+            "shift_report_id": request.shift_report_id,
+            "section_id": request.section_id,
+            "module_id": request.module_id,
+        }
+
     def _capture_module_answer(
         self,
         *,
@@ -543,26 +735,12 @@ class ShiftReportFlowService:
         attachment_gcs_uris: list[str],
         now: datetime,
     ) -> dict[str, Any]:
-        modules = self._resolve_module_templates(report.tenant_id, report.site_id)
-        if not modules:
-            self._send_dm(actor_chat_id, "No shift report modules are configured.")
-            return {"status": "no_modules", "shift_report_id": report.shift_report_id}
-
-        session = self._session_store.peek(report.tenant_id, actor_chat_id)
-        if session:
-            module_index = session.module_index
-        else:
-            module_index = _next_unanswered_module_index(
-                modules,
-                _normalise_module_answers(section.module_answers_json),
-            )
-            if module_index is None:
-                module_index = len(modules)
-        if module_index >= len(modules):
-            self._send_dm(actor_chat_id, "All modules captured. Reply SUBMIT when ready.")
-            return {"status": "modules_complete", "shift_report_id": report.shift_report_id}
-
-        template = modules[module_index]
+        modules, module_index, template, override_used = self._resolve_module_for_response(
+            report, section, actor_chat_id
+        )
+        if template is None:
+            status = "no_modules" if not modules else "modules_complete"
+            return {"status": status, "shift_report_id": report.shift_report_id}
         response_text = text.strip()
         if not response_text:
             self._send_dm(actor_chat_id, "Please enter a response for the current module.")
@@ -579,7 +757,22 @@ class ShiftReportFlowService:
             attachment_gcs_uris=attachment_gcs_uris,
             metrics_snapshot=metrics_snapshot,
             now=now,
+            response_mode=TEXT_RESPONSE_MODE,
         )
+        existing_answers = _normalise_module_answers(section.module_answers_json)
+        existing_answer = existing_answers.get(template.module_id)
+        if isinstance(existing_answer, Mapping):
+            audio_uri = existing_answer.get("audio_gcs_uri")
+            if isinstance(audio_uri, str) and audio_uri.strip():
+                answer["audio_gcs_uri"] = audio_uri
+                for key in (
+                    "transcription_job_id",
+                    "transcription_status",
+                    "transcription_error",
+                    "transcription_text",
+                ):
+                    if key in existing_answer:
+                        answer[key] = existing_answer.get(key)
 
         updated_section = _apply_module_answer_to_section(section, answer)
         self._section_store.update(updated_section)
@@ -588,24 +781,254 @@ class ShiftReportFlowService:
         if updated_report != report:
             self._report_store.update(updated_report)
 
-        next_index = module_index + 1
-        self._set_session_module_index(
-            actor_chat_id=actor_chat_id,
-            report=report,
-            section=section,
-            module_index=next_index,
-            now=now,
-        )
-
-        prompt_result = self._prompt_next_module(
-            report=updated_report,
-            section=updated_section,
-            actor_chat_id=actor_chat_id,
-            now=now,
-            module_index=next_index,
-        )
+        prompt_result = None
+        if override_used:
+            self._set_session_override(
+                actor_chat_id=actor_chat_id,
+                report=report,
+                section=section,
+                override_module_id=None,
+                now=now,
+            )
+            prompt_result = self._prompt_next_module(
+                report=updated_report,
+                section=updated_section,
+                actor_chat_id=actor_chat_id,
+                now=now,
+            )
+        else:
+            next_index = module_index + 1
+            self._set_session_module_index(
+                actor_chat_id=actor_chat_id,
+                report=report,
+                section=section,
+                module_index=next_index,
+                now=now,
+            )
+            prompt_result = self._prompt_next_module(
+                report=updated_report,
+                section=updated_section,
+                actor_chat_id=actor_chat_id,
+                now=now,
+                module_index=next_index,
+            )
         response = {
             "status": "answered",
+            "shift_report_id": report.shift_report_id,
+            "module_id": template.module_id,
+        }
+        if prompt_result:
+            response["prompt"] = prompt_result
+        return response
+
+    def _resolve_module_for_response(
+        self,
+        report: ShiftReportInstance,
+        section: ShiftReportSection,
+        actor_chat_id: str,
+    ) -> tuple[list[ShiftReportModuleTemplate], int, ShiftReportModuleTemplate | None, bool]:
+        modules = self._resolve_module_templates(report.tenant_id, report.site_id)
+        if not modules:
+            self._send_dm(actor_chat_id, "No shift report modules are configured.")
+            return [], 0, None, False
+
+        session = self._session_store.peek(report.tenant_id, actor_chat_id)
+        override_module_id = session.override_module_id if session else None
+        if override_module_id:
+            for index, template in enumerate(modules):
+                if template.module_id == override_module_id:
+                    return modules, index, template, True
+
+        if session:
+            module_index = session.module_index
+        else:
+            module_index = _next_unanswered_module_index(
+                modules,
+                _normalise_module_answers(section.module_answers_json),
+            )
+            if module_index is None:
+                module_index = len(modules)
+        if module_index >= len(modules):
+            self._send_dm(actor_chat_id, "All modules captured. Reply SUBMIT when ready.")
+            return modules, module_index, None, False
+        return modules, module_index, modules[module_index], False
+
+    def _capture_voice_answer(
+        self,
+        *,
+        report: ShiftReportInstance,
+        section: ShiftReportSection,
+        actor_id: str,
+        actor_chat_id: str,
+        voice_gcs_uris: list[str],
+        now: datetime,
+    ) -> dict[str, Any]:
+        modules, module_index, template, override_used = self._resolve_module_for_response(
+            report, section, actor_chat_id
+        )
+        if template is None:
+            status = "no_modules" if not modules else "modules_complete"
+            return {"status": status, "shift_report_id": report.shift_report_id}
+
+        voice_settings = self._resolve_voice_settings(report.tenant_id, report.site_id)
+        if not voice_settings["enabled"]:
+            self._send_dm(
+                actor_chat_id,
+                "Voice responses are not enabled. Please type your response.",
+            )
+            return {"status": "voice_disabled", "shift_report_id": report.shift_report_id}
+        if not _voice_allowed_for_template(template):
+            self._send_dm(actor_chat_id, "Please type your response for this module.")
+            return {"status": "voice_not_allowed", "module_id": template.module_id}
+        if not voice_gcs_uris:
+            self._send_dm(actor_chat_id, "No voice note found. Please try again.")
+            return {"status": "voice_missing", "module_id": template.module_id}
+
+        voice_uri = voice_gcs_uris[0]
+        audio_refs = _normalise_audio_refs(section.audio_refs_json)
+        existing_ref = audio_refs.get(template.module_id, {})
+        rerecords_used = _safe_int(existing_ref.get("rerecords_used"), 0)
+        if existing_ref:
+            if not voice_settings["allow_rerecord"]:
+                self._send_dm(
+                    actor_chat_id,
+                    "Re-record is not available. Please type your response.",
+                )
+                return {"status": "rerecord_disabled", "module_id": template.module_id}
+            if rerecords_used >= voice_settings["max_rerecords_per_module"]:
+                self._send_dm(actor_chat_id, "Re-record limit reached. Please type your response.")
+                return {"status": "rerecord_limit", "module_id": template.module_id}
+
+        transcription_status = TRANSCRIPTION_STATUS_PENDING
+        job_id = None
+        if self._transcription_service:
+            job = self._transcription_service.submit(
+                voice_uri,
+                timeout_seconds=voice_settings["stt_timeout_seconds"],
+            )
+            job_id = job.job_id
+        else:
+            transcription_status = TRANSCRIPTION_STATUS_UNAVAILABLE
+
+        transcription_payload = {
+            "job_id": job_id,
+            "status": transcription_status,
+            "error": None,
+        }
+        answer = _build_module_answer(
+            template=template,
+            response_text="",
+            attachment_gcs_uris=[],
+            metrics_snapshot=self._resolve_metrics_snapshot(report, template),
+            now=now,
+            response_mode=VOICE_RESPONSE_MODE,
+            voice_gcs_uri=voice_uri,
+            transcription=transcription_payload,
+        )
+
+        superseded_jobs = list(existing_ref.get("superseded_job_ids", [])) if existing_ref else []
+        previous_job = (
+            existing_ref.get("transcription_job_id") if isinstance(existing_ref, Mapping) else None
+        )
+        if isinstance(previous_job, str) and previous_job:
+            superseded_jobs.append(previous_job)
+        new_rerecords_used = rerecords_used + (1 if existing_ref else 0)
+        audio_refs[template.module_id] = {
+            "module_id": template.module_id,
+            "gcs_uri": voice_uri,
+            "transcription_job_id": job_id,
+            "transcription_status": transcription_status,
+            "transcription_error": None,
+            "transcription_text": None,
+            "recorded_at": now.isoformat(),
+            "actor_chat_id": actor_chat_id,
+            "rerecords_used": new_rerecords_used,
+            "superseded_job_ids": superseded_jobs,
+        }
+
+        updated_section = _apply_module_answer_to_section(
+            section,
+            answer,
+            audio_refs_json=audio_refs,
+        )
+        self._section_store.update(updated_section)
+
+        updated_report = _apply_module_answer_to_report(report, updated_section, answer)
+        if updated_report != report:
+            self._report_store.update(updated_report)
+
+        if transcription_status == TRANSCRIPTION_STATUS_UNAVAILABLE:
+            self._set_session_override(
+                actor_chat_id=actor_chat_id,
+                report=report,
+                section=section,
+                override_module_id=template.module_id,
+                now=now,
+            )
+            self._send_dm(actor_chat_id, VOICE_TRANSCRIPTION_FALLBACK)
+            return {
+                "status": "voice_unavailable",
+                "shift_report_id": report.shift_report_id,
+                "module_id": template.module_id,
+            }
+
+        buttons = None
+        if (
+            voice_settings["allow_rerecord"]
+            and voice_settings["max_rerecords_per_module"] > new_rerecords_used
+        ):
+            buttons = [
+                [
+                    TelegramInlineButton(
+                        text="Re-record",
+                        callback_data=build_shift_report_rerecord_callback(
+                            shift_report_id=report.shift_report_id,
+                            section_id=section.section_id,
+                            module_id=template.module_id,
+                        ),
+                    )
+                ]
+            ]
+        self._send_dm_with_buttons(
+            actor_chat_id,
+            "Voice note received. Transcribing now — you can keep going.",
+            buttons,
+        )
+
+        prompt_result = None
+        if override_used:
+            self._set_session_override(
+                actor_chat_id=actor_chat_id,
+                report=report,
+                section=section,
+                override_module_id=None,
+                now=now,
+            )
+            prompt_result = self._prompt_next_module(
+                report=updated_report,
+                section=updated_section,
+                actor_chat_id=actor_chat_id,
+                now=now,
+            )
+        else:
+            next_index = module_index + 1
+            self._set_session_module_index(
+                actor_chat_id=actor_chat_id,
+                report=report,
+                section=section,
+                module_index=next_index,
+                now=now,
+            )
+            prompt_result = self._prompt_next_module(
+                report=updated_report,
+                section=updated_section,
+                actor_chat_id=actor_chat_id,
+                now=now,
+                module_index=next_index,
+            )
+
+        response = {
+            "status": "voice_answered",
             "shift_report_id": report.shift_report_id,
             "module_id": template.module_id,
         }
@@ -709,6 +1132,8 @@ class ShiftReportFlowService:
         module_index: int,
         now: datetime,
     ) -> None:
+        existing = self._session_store.peek(report.tenant_id, actor_chat_id)
+        override_module_id = existing.override_module_id if existing else None
         session = ShiftReportSession(
             tenant_id=report.tenant_id,
             actor_id=actor_chat_id,
@@ -717,6 +1142,30 @@ class ShiftReportFlowService:
             state=SECTION_STATUS_IN_PROGRESS,
             started_at=now,
             module_index=module_index,
+            override_module_id=override_module_id,
+        )
+        self._session_store.start(session)
+
+    def _set_session_override(
+        self,
+        *,
+        actor_chat_id: str,
+        report: ShiftReportInstance,
+        section: ShiftReportSection,
+        override_module_id: str | None,
+        now: datetime,
+    ) -> None:
+        existing = self._session_store.peek(report.tenant_id, actor_chat_id)
+        module_index = existing.module_index if existing else 0
+        session = ShiftReportSession(
+            tenant_id=report.tenant_id,
+            actor_id=actor_chat_id,
+            shift_report_id=report.shift_report_id,
+            section_id=section.section_id,
+            state=SECTION_STATUS_IN_PROGRESS,
+            started_at=now,
+            module_index=module_index,
+            override_module_id=override_module_id,
         )
         self._session_store.start(session)
 
@@ -930,6 +1379,35 @@ class ShiftReportFlowService:
                 return int(raw)
         return DEFAULT_CLAIM_HOLD_MINS
 
+    def _resolve_voice_settings(self, tenant_id: str, site_id: str) -> dict[str, Any]:
+        defaults = {
+            "enabled": True,
+            "allow_rerecord": True,
+            "max_rerecords_per_module": 1,
+            "stt_timeout_seconds": 60,
+        }
+        try:
+            config = self._cadence_config_provider(tenant_id, site_id)
+        except Exception:
+            return defaults
+        shift_reports = config.get("shift_reports") if isinstance(config, Mapping) else None
+        voice = shift_reports.get("voice") if isinstance(shift_reports, Mapping) else None
+        if not isinstance(voice, Mapping):
+            return defaults
+        enabled = bool(voice.get("enabled", defaults["enabled"]))
+        allow_rerecord = bool(voice.get("allow_rerecord", defaults["allow_rerecord"]))
+        max_rerecords = _safe_int(
+            voice.get("max_rerecords_per_module"),
+            defaults["max_rerecords_per_module"],
+        )
+        timeout = _safe_int(voice.get("stt_timeout_seconds"), defaults["stt_timeout_seconds"])
+        return {
+            "enabled": enabled,
+            "allow_rerecord": allow_rerecord,
+            "max_rerecords_per_module": max(max_rerecords, 0),
+            "stt_timeout_seconds": max(timeout, 1),
+        }
+
     def _reopen_section_claim(
         self,
         section: ShiftReportSection,
@@ -965,12 +1443,14 @@ class ShiftReportFlowService:
     ) -> None:
         existing = self._session_store.peek(tenant_id, actor_id)
         module_index = 0
+        override_module_id = None
         if (
             existing
             and existing.shift_report_id == shift_report_id
             and existing.section_id == section_id
         ):
             module_index = existing.module_index
+            override_module_id = existing.override_module_id
         session = ShiftReportSession(
             tenant_id=tenant_id,
             actor_id=actor_id,
@@ -979,6 +1459,7 @@ class ShiftReportFlowService:
             state=SECTION_STATUS_CLAIMED,
             started_at=now,
             module_index=module_index,
+            override_module_id=override_module_id,
         )
         self._session_store.start(session)
 
@@ -987,6 +1468,23 @@ class ShiftReportFlowService:
             return
         try:
             self._telegram.send_message(chat_id=str(actor_id), text=text)
+        except Exception:
+            return
+
+    def _send_dm_with_buttons(
+        self,
+        actor_id: str,
+        text: str,
+        buttons: list[list[TelegramInlineButton]] | None,
+    ) -> None:
+        if not self._telegram:
+            return
+        try:
+            self._telegram.send_message(
+                chat_id=str(actor_id),
+                text=text,
+                reply_markup=buttons,
+            )
         except Exception:
             return
 
@@ -1061,6 +1559,44 @@ def parse_shift_report_claim_callback(data: str) -> ShiftReportClaim | None:
         service_date=service_date,
         service_name=unquote(service_name_raw),
         section_type=section_type,
+    )
+
+
+def build_shift_report_rerecord_callback(
+    *,
+    shift_report_id: str,
+    section_id: str,
+    module_id: str,
+) -> str:
+    encoded_report = quote(shift_report_id, safe="")
+    encoded_section = quote(section_id, safe="")
+    encoded_module = quote(module_id, safe="")
+    return "|".join(
+        [
+            RERECORD_CALLBACK_PREFIX,
+            encoded_report,
+            encoded_section,
+            encoded_module,
+        ]
+    )
+
+
+def parse_shift_report_rerecord_callback(data: str) -> ShiftReportRerecordRequest | None:
+    if not data or not data.startswith(RERECORD_CALLBACK_PREFIX + "|"):
+        return None
+    parts = data.split("|", 3)
+    if len(parts) != 4:
+        return None
+    _prefix, report_id, section_id, module_id = parts
+    report_id = unquote(report_id).strip()
+    section_id = unquote(section_id).strip()
+    module_id = unquote(module_id).strip()
+    if not report_id or not section_id or not module_id:
+        return None
+    return ShiftReportRerecordRequest(
+        shift_report_id=report_id,
+        section_id=section_id,
+        module_id=module_id,
     )
 
 
@@ -1163,6 +1699,9 @@ def _build_module_answer(
     attachment_gcs_uris: list[str],
     metrics_snapshot: ShiftReportMetricsSnapshot | None,
     now: datetime,
+    response_mode: str = TEXT_RESPONSE_MODE,
+    voice_gcs_uri: str | None = None,
+    transcription: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     answer: dict[str, Any] = {
         "module_id": template.module_id,
@@ -1170,7 +1709,15 @@ def _build_module_answer(
         "response_text": response_text,
         "attachments": attachment_gcs_uris if template.allow_attachments else [],
         "entered_at": now.isoformat(),
+        "response_mode": response_mode,
     }
+    if response_mode == VOICE_RESPONSE_MODE and voice_gcs_uri:
+        answer["audio_gcs_uri"] = voice_gcs_uri
+        if transcription:
+            answer["transcription_job_id"] = transcription.get("job_id")
+            answer["transcription_status"] = transcription.get("status")
+            answer["transcription_error"] = transcription.get("error")
+            answer["transcription_text"] = transcription.get("text")
     if template.response_type == "actions":
         answer["bullets"] = _parse_followup_bullets(response_text)
     if template.uses_metrics:
@@ -1200,6 +1747,8 @@ def _parse_followup_bullets(text: str) -> list[str]:
 def _apply_module_answer_to_section(
     section: ShiftReportSection,
     answer: Mapping[str, Any],
+    *,
+    audio_refs_json: Mapping[str, Any] | None = None,
 ) -> ShiftReportSection:
     module_answers = _normalise_module_answers(section.module_answers_json)
     module_id = answer.get("module_id")
@@ -1222,7 +1771,7 @@ def _apply_module_answer_to_section(
         submitted_at=section.submitted_at,
         module_answers_json=module_answers,
         followups_text=followups_text,
-        audio_refs_json=section.audio_refs_json,
+        audio_refs_json=audio_refs_json if audio_refs_json is not None else section.audio_refs_json,
         prompt_chat_id=section.prompt_chat_id,
         claim_hold_mins=section.claim_hold_mins,
         claim_hold_notified_at=section.claim_hold_notified_at,
@@ -1276,10 +1825,43 @@ def _normalise_module_answers(payload: Mapping[str, Any] | None) -> dict[str, An
     return {}
 
 
+def _normalise_audio_refs(payload: Mapping[str, Any] | None) -> dict[str, Any]:
+    if isinstance(payload, Mapping):
+        normalised: dict[str, Any] = {}
+        for key, value in payload.items():
+            if isinstance(value, Mapping):
+                normalised[str(key)] = dict(value)
+            else:
+                normalised[str(key)] = value
+        return normalised
+    return {}
+
+
+def _voice_allowed_for_template(template: ShiftReportModuleTemplate) -> bool:
+    return template.response_type in {"text", "actions"}
+
+
+def _safe_int(value: Any, default: int) -> int:
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value)
+    return default
+
+
 def _is_answer_complete(answer: Mapping[str, Any] | None) -> bool:
     if not isinstance(answer, Mapping):
         return False
     text = answer.get("response_text")
+    if answer.get("response_mode") == VOICE_RESPONSE_MODE:
+        audio_uri = answer.get("audio_gcs_uri")
+        status = answer.get("transcription_status")
+        if isinstance(audio_uri, str) and audio_uri.strip():
+            if status in {TRANSCRIPTION_STATUS_FAILED, TRANSCRIPTION_STATUS_UNAVAILABLE} and not (
+                isinstance(text, str) and text.strip()
+            ):
+                return False
+            return True
     if isinstance(text, str) and text.strip():
         return True
     return False
@@ -1329,6 +1911,9 @@ def _build_shift_report_evidence_bundle(
                 for uri in module_attachments:
                     if isinstance(uri, str) and uri.strip():
                         attachments.append(uri)
+            audio_uri = answer.get("audio_gcs_uri")
+            if isinstance(audio_uri, str) and audio_uri.strip():
+                attachments.append(audio_uri)
             metrics_payload = answer.get("metrics")
             if isinstance(metrics_payload, Mapping):
                 metrics_key = f"{section_id}:{module_id}"

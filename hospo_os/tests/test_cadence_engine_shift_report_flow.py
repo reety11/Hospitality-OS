@@ -12,11 +12,17 @@ from hospo_os.cadence_engine.shift_report_flow import (
     ShiftReportFlowService,
     build_shift_report_claim_callback,
     build_shift_report_id,
+    build_shift_report_rerecord_callback,
 )
 from hospo_os.cadence_engine.shift_report_modules import (
     MODULE_LIBRARY,
     ShiftReportMetricEvidence,
     ShiftReportMetricsSnapshot,
+)
+from hospo_os.cadence_engine.voice_transcription import (
+    TRANSCRIPTION_STATUS_COMPLETED,
+    TRANSCRIPTION_STATUS_FAILED,
+    InMemoryTranscriptionService,
 )
 from hospo_os.telegram.client import InMemoryTelegramClient
 
@@ -51,6 +57,7 @@ def _build_flow(
     metrics_provider: (
         Callable[[str, str, date, str], ShiftReportMetricsSnapshot | None] | None
     ) = None,
+    transcription_service: Any | None = None,
 ) -> ShiftReportFlowService:
     return ShiftReportFlowService(
         report_store=report_store or InMemoryShiftReportStore(),
@@ -61,6 +68,7 @@ def _build_flow(
         audit_log=InMemoryAuditLogStore(),
         cadence_config_provider=cadence_config_provider,
         metrics_provider=metrics_provider,
+        transcription_service=transcription_service,
     )
 
 
@@ -503,3 +511,343 @@ def test_shift_report_submit_requires_remaining_modules() -> None:
     assert submit
     assert submit["status"] == "incomplete"
     assert "Follow Ups / Actions" in telegram.list_sent()[-1].text
+
+
+def test_shift_report_voice_note_submits_transcription_and_advances() -> None:
+    identity = IdentityStore()
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-42",
+        roles=("gm",),
+        site_ids=("site-1",),
+    )
+    telegram = InMemoryTelegramClient()
+    report_store = InMemoryShiftReportStore()
+    section_store = InMemoryShiftReportSectionStore()
+    session_store = InMemoryShiftReportSessionStore()
+    transcriber = InMemoryTranscriptionService()
+
+    flow = _build_flow(
+        identity=identity,
+        telegram=telegram,
+        report_store=report_store,
+        section_store=section_store,
+        session_store=session_store,
+        cadence_config_provider=lambda _t, _s: _cadence_module_config(
+            ["ops_issues", "followups_actions"]
+        ),
+        transcription_service=transcriber,
+    )
+
+    callback_data = build_shift_report_claim_callback(
+        site_id="site-1",
+        service_date=date(2026, 1, 26),
+        service_name="dinner",
+        section_type="single",
+    )
+    flow.handle_claim_callback(
+        tenant_id="tenant-1",
+        site_id=None,
+        actor_id="42",
+        chat_id="-100",
+        callback_data=callback_data,
+        now=datetime(2026, 1, 26, 22, 30, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="start",
+        now=datetime(2026, 1, 26, 22, 31, tzinfo=timezone.utc),
+    )
+
+    voice_uri = "gs://raw-bucket/voice-1"
+    result = flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text=None,
+        voice_attachment_gcs_uris=[voice_uri],
+        now=datetime(2026, 1, 26, 22, 32, tzinfo=timezone.utc),
+    )
+    assert result
+    assert result["status"] == "voice_answered"
+
+    section = section_store.list_all()[0]
+    answer = section.module_answers_json["ops_issues"]
+    assert answer["response_mode"] == "voice"
+    assert answer["audio_gcs_uri"] == voice_uri
+    assert answer["transcription_status"] == "pending"
+
+    audio_refs = section.audio_refs_json or {}
+    assert "ops_issues" in audio_refs
+
+    session = session_store.peek("tenant-1", "42")
+    assert session is not None
+    assert session.module_index == 1
+
+
+def test_shift_report_voice_transcription_completion_updates_answer() -> None:
+    identity = IdentityStore()
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-42",
+        roles=("gm",),
+        site_ids=("site-1",),
+    )
+    telegram = InMemoryTelegramClient()
+    report_store = InMemoryShiftReportStore()
+    section_store = InMemoryShiftReportSectionStore()
+    transcriber = InMemoryTranscriptionService()
+
+    flow = _build_flow(
+        identity=identity,
+        telegram=telegram,
+        report_store=report_store,
+        section_store=section_store,
+        cadence_config_provider=lambda _t, _s: _cadence_module_config(
+            ["ops_issues", "followups_actions"]
+        ),
+        transcription_service=transcriber,
+    )
+
+    callback_data = build_shift_report_claim_callback(
+        site_id="site-1",
+        service_date=date(2026, 1, 26),
+        service_name="dinner",
+        section_type="single",
+    )
+    flow.handle_claim_callback(
+        tenant_id="tenant-1",
+        site_id=None,
+        actor_id="42",
+        chat_id="-100",
+        callback_data=callback_data,
+        now=datetime(2026, 1, 26, 22, 30, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="start",
+        now=datetime(2026, 1, 26, 22, 31, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text=None,
+        voice_attachment_gcs_uris=["gs://raw-bucket/voice-2"],
+        now=datetime(2026, 1, 26, 22, 32, tzinfo=timezone.utc),
+    )
+
+    section = section_store.list_all()[0]
+    answer = section.module_answers_json["ops_issues"]
+    job_id = answer["transcription_job_id"]
+    transcriber.complete_job(job_id, "All good")
+
+    flow.handle_voice_transcription_result(
+        tenant_id="tenant-1",
+        shift_report_id=section.shift_report_id,
+        section_id=section.section_id,
+        module_id="ops_issues",
+        job_id=job_id,
+        status=TRANSCRIPTION_STATUS_COMPLETED,
+        transcript="All good",
+        now=datetime(2026, 1, 26, 22, 33, tzinfo=timezone.utc),
+    )
+
+    updated = section_store.list_all()[0].module_answers_json["ops_issues"]
+    assert updated["response_text"] == "All good"
+    assert updated["transcription_status"] == TRANSCRIPTION_STATUS_COMPLETED
+
+
+def test_shift_report_voice_transcription_failure_prompts_typed_fallback() -> None:
+    identity = IdentityStore()
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-42",
+        roles=("gm",),
+        site_ids=("site-1",),
+    )
+    telegram = InMemoryTelegramClient()
+    report_store = InMemoryShiftReportStore()
+    section_store = InMemoryShiftReportSectionStore()
+    transcriber = InMemoryTranscriptionService()
+
+    flow = _build_flow(
+        identity=identity,
+        telegram=telegram,
+        report_store=report_store,
+        section_store=section_store,
+        cadence_config_provider=lambda _t, _s: _cadence_module_config(
+            ["ops_issues", "followups_actions"]
+        ),
+        transcription_service=transcriber,
+    )
+
+    callback_data = build_shift_report_claim_callback(
+        site_id="site-1",
+        service_date=date(2026, 1, 26),
+        service_name="dinner",
+        section_type="single",
+    )
+    flow.handle_claim_callback(
+        tenant_id="tenant-1",
+        site_id=None,
+        actor_id="42",
+        chat_id="-100",
+        callback_data=callback_data,
+        now=datetime(2026, 1, 26, 22, 30, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="start",
+        now=datetime(2026, 1, 26, 22, 31, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text=None,
+        voice_attachment_gcs_uris=["gs://raw-bucket/voice-3"],
+        now=datetime(2026, 1, 26, 22, 32, tzinfo=timezone.utc),
+    )
+    section = section_store.list_all()[0]
+    answer = section.module_answers_json["ops_issues"]
+    job_id = answer["transcription_job_id"]
+
+    flow.handle_voice_transcription_result(
+        tenant_id="tenant-1",
+        shift_report_id=section.shift_report_id,
+        section_id=section.section_id,
+        module_id="ops_issues",
+        job_id=job_id,
+        status=TRANSCRIPTION_STATUS_FAILED,
+        error="timeout",
+        now=datetime(2026, 1, 26, 22, 33, tzinfo=timezone.utc),
+    )
+
+    assert any(
+        "Voice transcription is currently unavailable" in msg.text for msg in telegram.list_sent()
+    )
+
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="Typed fallback",
+        now=datetime(2026, 1, 26, 22, 34, tzinfo=timezone.utc),
+    )
+
+    updated = section_store.list_all()[0].module_answers_json["ops_issues"]
+    assert updated["response_text"] == "Typed fallback"
+
+
+def test_shift_report_voice_rerecord_limited_to_one() -> None:
+    identity = IdentityStore()
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-42",
+        roles=("gm",),
+        site_ids=("site-1",),
+    )
+    telegram = InMemoryTelegramClient()
+    report_store = InMemoryShiftReportStore()
+    section_store = InMemoryShiftReportSectionStore()
+    transcriber = InMemoryTranscriptionService()
+
+    def config_provider(_tenant_id: str, _site_id: str) -> dict[str, Any]:
+        config = _cadence_module_config(["ops_issues", "followups_actions"])
+        config["shift_reports"]["voice"] = {
+            "enabled": True,
+            "allow_rerecord": True,
+            "max_rerecords_per_module": 1,
+            "stt_timeout_seconds": 60,
+        }
+        return config
+
+    flow = _build_flow(
+        identity=identity,
+        telegram=telegram,
+        report_store=report_store,
+        section_store=section_store,
+        cadence_config_provider=config_provider,
+        transcription_service=transcriber,
+    )
+
+    callback_data = build_shift_report_claim_callback(
+        site_id="site-1",
+        service_date=date(2026, 1, 26),
+        service_name="dinner",
+        section_type="single",
+    )
+    flow.handle_claim_callback(
+        tenant_id="tenant-1",
+        site_id=None,
+        actor_id="42",
+        chat_id="-100",
+        callback_data=callback_data,
+        now=datetime(2026, 1, 26, 22, 30, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="start",
+        now=datetime(2026, 1, 26, 22, 31, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text=None,
+        voice_attachment_gcs_uris=["gs://raw-bucket/voice-4"],
+        now=datetime(2026, 1, 26, 22, 32, tzinfo=timezone.utc),
+    )
+
+    section = section_store.list_all()[0]
+    rerecord_callback = build_shift_report_rerecord_callback(
+        shift_report_id=section.shift_report_id,
+        section_id=section.section_id,
+        module_id="ops_issues",
+    )
+    rerecord = flow.handle_rerecord_callback(
+        tenant_id="tenant-1",
+        actor_id="42",
+        callback_data=rerecord_callback,
+        now=datetime(2026, 1, 26, 22, 33, tzinfo=timezone.utc),
+    )
+    assert rerecord["status"] == "rerecord_prompted"
+
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text=None,
+        voice_attachment_gcs_uris=["gs://raw-bucket/voice-5"],
+        now=datetime(2026, 1, 26, 22, 34, tzinfo=timezone.utc),
+    )
+
+    updated_audio = section_store.list_all()[0].audio_refs_json["ops_issues"]
+    assert updated_audio["gcs_uri"] == "gs://raw-bucket/voice-5"
+    assert updated_audio["rerecords_used"] == 1
+
+    denied = flow.handle_rerecord_callback(
+        tenant_id="tenant-1",
+        actor_id="42",
+        callback_data=rerecord_callback,
+        now=datetime(2026, 1, 26, 22, 35, tzinfo=timezone.utc),
+    )
+    assert denied["status"] == "denied"
+    assert denied["reason"] == "rerecord_limit"
