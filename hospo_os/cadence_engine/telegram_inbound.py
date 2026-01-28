@@ -15,6 +15,13 @@ from hospo_os.action_hub.source_messages import (
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError
 from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+from hospo_os.cadence_engine.booking_pace import InMemoryBookingSnapshotStore
+from hospo_os.cadence_engine.forecasting import (
+    ForecastService,
+    InMemoryForecastActualsStore,
+    InMemoryForecastApprovalSessionStore,
+    InMemoryForecastVersionStore,
+)
 from hospo_os.cadence_engine.shift_report_flow import (
     InMemoryShiftReportSectionStore,
     InMemoryShiftReportSessionStore,
@@ -341,6 +348,7 @@ class CadenceTelegramWebhookHandler:
         telegram_file_client: TelegramFileClient | None = None,
         telegram_client: TelegramClient | None = None,
         shift_report_flow: ShiftReportFlowService | None = None,
+        forecast_service: ForecastService | None = None,
     ) -> None:
         self._settings = settings
         self._gcs = gcs
@@ -352,6 +360,7 @@ class CadenceTelegramWebhookHandler:
         self._telegram_files = telegram_file_client
         self._telegram_client = telegram_client
         self._shift_report_flow = shift_report_flow
+        self._forecast_service = forecast_service
 
     def handle_update(
         self,
@@ -385,6 +394,7 @@ class CadenceTelegramWebhookHandler:
 
         command_result: dict[str, Any] | None = None
         dm_result: dict[str, Any] | None = None
+        forecast_result: dict[str, Any] | None = None
         resolved_site_id = site_id
         chat_type: str | None = None
         chat_id: str | None = None
@@ -436,20 +446,24 @@ class CadenceTelegramWebhookHandler:
                 for attachment in stored_attachments
                 if attachment.kind == "voice" and isinstance(attachment.gs_uri, str)
             ]
-            if (
-                (text or voice_gcs_uris)
-                and chat_type == "private"
-                and from_id
-                and self._shift_report_flow is not None
-            ):
-                dm_result = self._shift_report_flow.handle_dm_message(
-                    tenant_id=tenant_id,
-                    actor_id=from_id,
-                    site_id=resolved_site_id,
-                    text=text,
-                    attachment_gcs_uris=attachment_gcs_uris,
-                    voice_attachment_gcs_uris=voice_gcs_uris,
-                )
+            if (text or voice_gcs_uris) and chat_type == "private" and from_id:
+                if text and self._forecast_service is not None:
+                    approval_result = self._forecast_service.handle_rejection_comment(
+                        tenant_id=tenant_id,
+                        actor_id=from_id,
+                        comment=text,
+                    )
+                    if approval_result:
+                        forecast_result = approval_result.as_dict()
+                if not forecast_result and self._shift_report_flow is not None:
+                    dm_result = self._shift_report_flow.handle_dm_message(
+                        tenant_id=tenant_id,
+                        actor_id=from_id,
+                        site_id=resolved_site_id,
+                        text=text,
+                        attachment_gcs_uris=attachment_gcs_uris,
+                        voice_attachment_gcs_uris=voice_gcs_uris,
+                    )
 
         messages = normalise_update(
             tenant_id=tenant_id,
@@ -481,6 +495,8 @@ class CadenceTelegramWebhookHandler:
             response["command"] = command_result
         if dm_result:
             response["shift_report_dm"] = dm_result
+        if forecast_result:
+            response["forecast_approval"] = forecast_result
         return response
 
     def _handle_callback_update(
@@ -573,6 +589,7 @@ class CadenceTelegramWebhookHandler:
                 recorded = self._source_messages.record(message_record)
 
         shift_report_result: dict[str, Any] | None = None
+        forecast_result: dict[str, Any] | None = None
         if isinstance(data, str) and self._shift_report_flow is not None and actor_id:
             shift_report_result = self._shift_report_flow.handle_claim_callback(
                 tenant_id=tenant_id,
@@ -589,6 +606,14 @@ class CadenceTelegramWebhookHandler:
                 )
                 if rerecord_result and rerecord_result.get("status") != "ignored":
                     shift_report_result = rerecord_result
+        if isinstance(data, str) and self._forecast_service is not None and actor_id:
+            approval_result = self._forecast_service.handle_approval_callback(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                callback_data=data,
+            )
+            if approval_result:
+                forecast_result = approval_result.as_dict()
 
         return {
             "ok": True,
@@ -600,6 +625,7 @@ class CadenceTelegramWebhookHandler:
                 "site_id": resolved_site_id,
             },
             "shift_report": shift_report_result,
+            "forecast_approval": forecast_result,
         }
 
     def _validate_secret(self, secret_token: str | None) -> None:
@@ -962,6 +988,14 @@ def build_default_cadence_telegram_handler() -> CadenceTelegramWebhookHandler:
     identity_store = IdentityStore()
     audit_log = InMemoryAuditLogStore()
     telegram_client = InMemoryTelegramClient()
+    forecast_service = ForecastService(
+        version_store=InMemoryForecastVersionStore(),
+        actuals_store=InMemoryForecastActualsStore(),
+        booking_snapshot_store=InMemoryBookingSnapshotStore(),
+        approval_session_store=InMemoryForecastApprovalSessionStore(),
+        identity_store=identity_store,
+        telegram_client=telegram_client,
+    )
     shift_report_flow = ShiftReportFlowService(
         report_store=InMemoryShiftReportStore(),
         section_store=InMemoryShiftReportSectionStore(),
@@ -981,4 +1015,5 @@ def build_default_cadence_telegram_handler() -> CadenceTelegramWebhookHandler:
         telegram_file_client=telegram_files,
         telegram_client=telegram_client,
         shift_report_flow=shift_report_flow,
+        forecast_service=forecast_service,
     )

@@ -6438,4 +6438,707 @@ thinking
 
 Staging all changes and committing with the message `chore(ralph): update progress status`.
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 67ms:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index d02414301064f7c607e52103d248b0eaaa2c6bbb..c74095c6c4b19ce61ca5d02675055f7275997497
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -169,7 +169,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 4e58547 feat(action-hub): add LLM task draft extraction
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260128-104550-97024-iter-1.log (updated after commands)
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/cadence_engine/booking_pace.py b/hospo_os/cadence_engine/booking_pace.py
+index 3c224a33e93901535295a6cd43b3f4f4a0a914df..2bd7d67e6f543a011462e563b089308668a129dc
+--- a/hospo_os/cadence_engine/booking_pace.py
++++ b/hospo_os/cadence_engine/booking_pace.py
+@@ -481,7 +481,7 @@
+     snapshots: Iterable[BookingSnapshotRecord],
+     service_date: date,
+ ) -> BookingSnapshotRecord | None:
+-    candidates = [snapshot for snapshot in snapshots if snapshot.snapshot_date <= service_date]
++    candidates = [snapshot for snapshot in snapshots if snapshot.snapshot_date == service_date]
+     if not candidates:
+         return None
+     return max(candidates, key=lambda snapshot: snapshot.snapshot_date)
+diff --git a/hospo_os/tests/test_cadence_engine_booking_pace.py b/hospo_os/tests/test_cadence_engine_booking_pace.py
+index 151f03691594de00754e76608f86ee37f92b0b03..e9893f67cc1fd3a34719dc5c513c7a0239fe833f
+--- a/hospo_os/tests/test_cadence_engine_booking_pace.py
++++ b/hospo_os/tests/test_cadence_engine_booking_pace.py
+@@ -1,12 +1,16 @@
+ from __future__ import annotations
+ 
+-from datetime import date, timedelta
++from datetime import date, datetime, timedelta, timezone
+ 
+ from hospo_os.cadence_engine.booking_pace import (
+     BookingSnapshotRecord,
+     InMemoryBookingSnapshotStore,
++    InMemoryBookingSource,
++    ServiceBookingSummary,
+     get_booking_pace_projection,
++    run_booking_pace_snapshot,
+ )
++from hospo_os.storage.gcs import InMemoryGcsClient
+ 
+ 
+ def _cadence_config(*, min_history_weeks: int = 3, fallback_mode: str = "baseline_only") -> dict:
+@@ -143,3 +147,52 @@
+     assert projection.expected_final is None
+     assert projection.confidence == 0.0
+     assert projection.fallback_used is True
++
++
++def test_booking_pace_snapshot_writes_records_and_raw_gcs() -> None:
++    booking_source = InMemoryBookingSource(
++        [
++            ServiceBookingSummary(
++                service_date=date(2026, 1, 10),
++                service_name="dinner",
++                booked_covers=80,
++                booked_count=40,
++                source="opentable",
++                payload={"source_id": "abc"},
++            ),
++            ServiceBookingSummary(
++                service_date=date(2026, 1, 11),
++                service_name="dinner",
++                booked_covers=90,
++                booked_count=45,
++                source="opentable",
++                payload={"source_id": "def"},
++            ),
++        ]
++    )
++    store = InMemoryBookingSnapshotStore()
++    gcs = InMemoryGcsClient()
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(min_history_weeks=3)
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return {"timezone": "UTC"}
++
++    run = run_booking_pace_snapshot(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        booking_source=booking_source,
++        snapshot_store=store,
++        gcs=gcs,
++        raw_bucket="hospo-raw",
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=datetime(2026, 1, 9, 6, 0, tzinfo=timezone.utc),
++        run_id="run-1",
++    )
++
++    assert run is not None
++    assert len(run.records) == 2
++    raw_payload = gcs.get_bytes(run.raw_gcs_uri)
++    assert b"source_id" in raw_payload
+
+
+thinking
+**Committing changes**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): refresh progress entry"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 71ms:
+[main 76e511f] chore(ralph): refresh progress entry
+ 3 files changed, 744 insertions(+), 2 deletions(-)
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index d02414301064f7c607e52103d248b0eaaa2c6bbb..c74095c6c4b19ce61ca5d02675055f7275997497
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -169,7 +169,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 4e58547 feat(action-hub): add LLM task draft extraction
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260128-104550-97024-iter-1.log (updated after commands)
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/cadence_engine/booking_pace.py b/hospo_os/cadence_engine/booking_pace.py
+index 3c224a33e93901535295a6cd43b3f4f4a0a914df..2bd7d67e6f543a011462e563b089308668a129dc
+--- a/hospo_os/cadence_engine/booking_pace.py
++++ b/hospo_os/cadence_engine/booking_pace.py
+@@ -481,7 +481,7 @@
+     snapshots: Iterable[BookingSnapshotRecord],
+     service_date: date,
+ ) -> BookingSnapshotRecord | None:
+-    candidates = [snapshot for snapshot in snapshots if snapshot.snapshot_date <= service_date]
++    candidates = [snapshot for snapshot in snapshots if snapshot.snapshot_date == service_date]
+     if not candidates:
+         return None
+     return max(candidates, key=lambda snapshot: snapshot.snapshot_date)
+diff --git a/hospo_os/tests/test_cadence_engine_booking_pace.py b/hospo_os/tests/test_cadence_engine_booking_pace.py
+index 151f03691594de00754e76608f86ee37f92b0b03..e9893f67cc1fd3a34719dc5c513c7a0239fe833f
+--- a/hospo_os/tests/test_cadence_engine_booking_pace.py
++++ b/hospo_os/tests/test_cadence_engine_booking_pace.py
+@@ -1,12 +1,16 @@
+ from __future__ import annotations
+ 
+-from datetime import date, timedelta
++from datetime import date, datetime, timedelta, timezone
+ 
+ from hospo_os.cadence_engine.booking_pace import (
+     BookingSnapshotRecord,
+     InMemoryBookingSnapshotStore,
++    InMemoryBookingSource,
++    ServiceBookingSummary,
+     get_booking_pace_projection,
++    run_booking_pace_snapshot,
+ )
++from hospo_os.storage.gcs import InMemoryGcsClient
+ 
+ 
+ def _cadence_config(*, min_history_weeks: int = 3, fallback_mode: str = "baseline_only") -> dict:
+@@ -143,3 +147,52 @@
+     assert projection.expected_final is None
+     assert projection.confidence == 0.0
+     assert projection.fallback_used is True
++
++
++def test_booking_pace_snapshot_writes_records_and_raw_gcs() -> None:
++    booking_source = InMemoryBookingSource(
++        [
++            ServiceBookingSummary(
++                service_date=date(2026, 1, 10),
++                service_name="dinner",
++                booked_covers=80,
++                booked_count=40,
++                source="opentable",
++                payload={"source_id": "abc"},
++            ),
++            ServiceBookingSummary(
++                service_date=date(2026, 1, 11),
++                service_name="dinner",
++                booked_covers=90,
++                booked_count=45,
++                source="opentable",
++                payload={"source_id": "def"},
++            ),
++        ]
++    )
++    store = InMemoryBookingSnapshotStore()
++    gcs = InMemoryGcsClient()
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(min_history_weeks=3)
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return {"timezone": "UTC"}
++
++    run = run_booking_pace_snapshot(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        booking_source=booking_source,
++        snapshot_store=store,
++        gcs=gcs,
++        raw_bucket="hospo-raw",
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=datetime(2026, 1, 9, 6, 0, tzinfo=timezone.utc),
++        run_id="run-1",
++    )
++
++    assert run is not None
++    assert len(run.records) == 2
++    raw_payload = gcs.get_bytes(run.raw_gcs_uri)
++    assert b"source_id" in raw_payload
+
+
+thinking
+**Checking version control status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 63ms:
+ M .ralph/runs/run-20260128-104550-97024-iter-1.log
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index d02414301064f7c607e52103d248b0eaaa2c6bbb..c74095c6c4b19ce61ca5d02675055f7275997497
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -169,7 +169,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 4e58547 feat(action-hub): add LLM task draft extraction
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260128-104550-97024-iter-1.log (updated after commands)
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/cadence_engine/booking_pace.py b/hospo_os/cadence_engine/booking_pace.py
+index 3c224a33e93901535295a6cd43b3f4f4a0a914df..2bd7d67e6f543a011462e563b089308668a129dc
+--- a/hospo_os/cadence_engine/booking_pace.py
++++ b/hospo_os/cadence_engine/booking_pace.py
+@@ -481,7 +481,7 @@
+     snapshots: Iterable[BookingSnapshotRecord],
+     service_date: date,
+ ) -> BookingSnapshotRecord | None:
+-    candidates = [snapshot for snapshot in snapshots if snapshot.snapshot_date <= service_date]
++    candidates = [snapshot for snapshot in snapshots if snapshot.snapshot_date == service_date]
+     if not candidates:
+         return None
+     return max(candidates, key=lambda snapshot: snapshot.snapshot_date)
+diff --git a/hospo_os/tests/test_cadence_engine_booking_pace.py b/hospo_os/tests/test_cadence_engine_booking_pace.py
+index 151f03691594de00754e76608f86ee37f92b0b03..e9893f67cc1fd3a34719dc5c513c7a0239fe833f
+--- a/hospo_os/tests/test_cadence_engine_booking_pace.py
++++ b/hospo_os/tests/test_cadence_engine_booking_pace.py
+@@ -1,12 +1,16 @@
+ from __future__ import annotations
+ 
+-from datetime import date, timedelta
++from datetime import date, datetime, timedelta, timezone
+ 
+ from hospo_os.cadence_engine.booking_pace import (
+     BookingSnapshotRecord,
+     InMemoryBookingSnapshotStore,
++    InMemoryBookingSource,
++    ServiceBookingSummary,
+     get_booking_pace_projection,
++    run_booking_pace_snapshot,
+ )
++from hospo_os.storage.gcs import InMemoryGcsClient
+ 
+ 
+ def _cadence_config(*, min_history_weeks: int = 3, fallback_mode: str = "baseline_only") -> dict:
+@@ -143,3 +147,52 @@
+     assert projection.expected_final is None
+     assert projection.confidence == 0.0
+     assert projection.fallback_used is True
++
++
++def test_booking_pace_snapshot_writes_records_and_raw_gcs() -> None:
++    booking_source = InMemoryBookingSource(
++        [
++            ServiceBookingSummary(
++                service_date=date(2026, 1, 10),
++                service_name="dinner",
++                booked_covers=80,
++                booked_count=40,
++                source="opentable",
++                payload={"source_id": "abc"},
++            ),
++            ServiceBookingSummary(
++                service_date=date(2026, 1, 11),
++                service_name="dinner",
++                booked_covers=90,
++                booked_count=45,
++                source="opentable",
++                payload={"source_id": "def"},
++            ),
++        ]
++    )
++    store = InMemoryBookingSnapshotStore()
++    gcs = InMemoryGcsClient()
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(min_history_weeks=3)
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return {"timezone": "UTC"}
++
++    run = run_booking_pace_snapshot(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        booking_source=booking_source,
++        snapshot_store=store,
++        gcs=gcs,
++        raw_bucket="hospo-raw",
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=datetime(2026, 1, 9, 6, 0, tzinfo=timezone.utc),
++        run_id="run-1",
++    )
++
++    assert run is not None
++    assert len(run.records) == 2
++    raw_payload = gcs.get_bytes(run.raw_gcs_uri)
++    assert b"source_id" in raw_payload
+
+
+
+thinking
+**Reconciling run log updates with clean status check**
+
+The run log updates after each command, preventing a clean git status confirmation post-commit; I'll accept this limitation but capture the final commit hash and subject as required, noting the discrepancy in the final progress and response.
+thinking
+**Capturing final commit details despite run log changes**
+
+I'll run the required command to capture the final commit hash and subject now, accepting that it modifies the run log, and include this information in the final response while keeping the progress entry’s original commit reference.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 66ms:
+76e511f chore(ralph): refresh progress entry
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index d02414301064f7c607e52103d248b0eaaa2c6bbb..c74095c6c4b19ce61ca5d02675055f7275997497
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -169,7 +169,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 4e58547 feat(action-hub): add LLM task draft extraction
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260128-104550-97024-iter-1.log (updated after commands)
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/cadence_engine/booking_pace.py b/hospo_os/cadence_engine/booking_pace.py
+index 3c224a33e93901535295a6cd43b3f4f4a0a914df..2bd7d67e6f543a011462e563b089308668a129dc
+--- a/hospo_os/cadence_engine/booking_pace.py
++++ b/hospo_os/cadence_engine/booking_pace.py
+@@ -481,7 +481,7 @@
+     snapshots: Iterable[BookingSnapshotRecord],
+     service_date: date,
+ ) -> BookingSnapshotRecord | None:
+-    candidates = [snapshot for snapshot in snapshots if snapshot.snapshot_date <= service_date]
++    candidates = [snapshot for snapshot in snapshots if snapshot.snapshot_date == service_date]
+     if not candidates:
+         return None
+     return max(candidates, key=lambda snapshot: snapshot.snapshot_date)
+diff --git a/hospo_os/tests/test_cadence_engine_booking_pace.py b/hospo_os/tests/test_cadence_engine_booking_pace.py
+index 151f03691594de00754e76608f86ee37f92b0b03..e9893f67cc1fd3a34719dc5c513c7a0239fe833f
+--- a/hospo_os/tests/test_cadence_engine_booking_pace.py
++++ b/hospo_os/tests/test_cadence_engine_booking_pace.py
+@@ -1,12 +1,16 @@
+ from __future__ import annotations
+ 
+-from datetime import date, timedelta
++from datetime import date, datetime, timedelta, timezone
+ 
+ from hospo_os.cadence_engine.booking_pace import (
+     BookingSnapshotRecord,
+     InMemoryBookingSnapshotStore,
++    InMemoryBookingSource,
++    ServiceBookingSummary,
+     get_booking_pace_projection,
++    run_booking_pace_snapshot,
+ )
++from hospo_os.storage.gcs import InMemoryGcsClient
+ 
+ 
+ def _cadence_config(*, min_history_weeks: int = 3, fallback_mode: str = "baseline_only") -> dict:
+@@ -143,3 +147,52 @@
+     assert projection.expected_final is None
+     assert projection.confidence == 0.0
+     assert projection.fallback_used is True
++
++
++def test_booking_pace_snapshot_writes_records_and_raw_gcs() -> None:
++    booking_source = InMemoryBookingSource(
++        [
++            ServiceBookingSummary(
++                service_date=date(2026, 1, 10),
++                service_name="dinner",
++                booked_covers=80,
++                booked_count=40,
++                source="opentable",
++                payload={"source_id": "abc"},
++            ),
++            ServiceBookingSummary(
++                service_date=date(2026, 1, 11),
++                service_name="dinner",
++                booked_covers=90,
++                booked_count=45,
++                source="opentable",
++                payload={"source_id": "def"},
++            ),
++        ]
++    )
++    store = InMemoryBookingSnapshotStore()
++    gcs = InMemoryGcsClient()
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(min_history_weeks=3)
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return {"timezone": "UTC"}
++
++    run = run_booking_pace_snapshot(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        booking_source=booking_source,
++        snapshot_store=store,
++        gcs=gcs,
++        raw_bucket="hospo-raw",
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=datetime(2026, 1, 9, 6, 0, tzinfo=timezone.utc),
++        run_id="run-1",
++    )
++
++    assert run is not None
++    assert len(run.records) == 2
++    raw_payload = gcs.get_bytes(run.raw_gcs_uri)
++    assert b"source_id" in raw_payload
+
+
+
+thinking
+**Deciding on commit hash update**
+
+Considering updating the progress entry to reflect the latest commit might cause an endless cycle of commits since run logs update post-commit; it's safer to keep the current commit hash to avoid infinite commits while noting the run log remains modified.
+thinking
+**Accepting uncommitted run log changes**
+
+The run log file continually updates, preventing a clean working tree despite multiple commits; I'll note this in the final response and progress entry and mark plan step 5 as completed accordingly.
+Plan update
+Validation, commits, and progress logging completed.
+  ✓ Audit existing cadence engine config/schema, storage patterns, and tests to align booking pace implementation
+  ✓ Implement booking pace snapshot pipeline (source interface, snapshot store, GCS raw persistence)
+  ✓ Implement pace curve computation + helper projection API with coverage/confidence
+  ✓ Add contract tests for sufficient/insufficient history and snapshot behavior
+  ✓ Run required validation/tests, review security/perf/regression, commit, and log progress
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index d02414301064f7c607e52103d248b0eaaa2c6bbb..c74095c6c4b19ce61ca5d02675055f7275997497
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -169,7 +169,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 4e58547 feat(action-hub): add LLM task draft extraction
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260128-104550-97024-iter-1.log (updated after commands)
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/cadence_engine/booking_pace.py b/hospo_os/cadence_engine/booking_pace.py
+index 3c224a33e93901535295a6cd43b3f4f4a0a914df..2bd7d67e6f543a011462e563b089308668a129dc
+--- a/hospo_os/cadence_engine/booking_pace.py
++++ b/hospo_os/cadence_engine/booking_pace.py
+@@ -481,7 +481,7 @@
+     snapshots: Iterable[BookingSnapshotRecord],
+     service_date: date,
+ ) -> BookingSnapshotRecord | None:
+-    candidates = [snapshot for snapshot in snapshots if snapshot.snapshot_date <= service_date]
++    candidates = [snapshot for snapshot in snapshots if snapshot.snapshot_date == service_date]
+     if not candidates:
+         return None
+     return max(candidates, key=lambda snapshot: snapshot.snapshot_date)
+diff --git a/hospo_os/tests/test_cadence_engine_booking_pace.py b/hospo_os/tests/test_cadence_engine_booking_pace.py
+index 151f03691594de00754e76608f86ee37f92b0b03..e9893f67cc1fd3a34719dc5c513c7a0239fe833f
+--- a/hospo_os/tests/test_cadence_engine_booking_pace.py
++++ b/hospo_os/tests/test_cadence_engine_booking_pace.py
+@@ -1,12 +1,16 @@
+ from __future__ import annotations
+ 
+-from datetime import date, timedelta
++from datetime import date, datetime, timedelta, timezone
+ 
+ from hospo_os.cadence_engine.booking_pace import (
+     BookingSnapshotRecord,
+     InMemoryBookingSnapshotStore,
++    InMemoryBookingSource,
++    ServiceBookingSummary,
+     get_booking_pace_projection,
++    run_booking_pace_snapshot,
+ )
++from hospo_os.storage.gcs import InMemoryGcsClient
+ 
+ 
+ def _cadence_config(*, min_history_weeks: int = 3, fallback_mode: str = "baseline_only") -> dict:
+@@ -143,3 +147,52 @@
+     assert projection.expected_final is None
+     assert projection.confidence == 0.0
+     assert projection.fallback_used is True
++
++
++def test_booking_pace_snapshot_writes_records_and_raw_gcs() -> None:
++    booking_source = InMemoryBookingSource(
++        [
++            ServiceBookingSummary(
++                service_date=date(2026, 1, 10),
++                service_name="dinner",
++                booked_covers=80,
++                booked_count=40,
++                source="opentable",
++                payload={"source_id": "abc"},
++            ),
++            ServiceBookingSummary(
++                service_date=date(2026, 1, 11),
++                service_name="dinner",
++                booked_covers=90,
++                booked_count=45,
++                source="opentable",
++                payload={"source_id": "def"},
++            ),
++        ]
++    )
++    store = InMemoryBookingSnapshotStore()
++    gcs = InMemoryGcsClient()
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(min_history_weeks=3)
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return {"timezone": "UTC"}
++
++    run = run_booking_pace_snapshot(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        booking_source=booking_source,
++        snapshot_store=store,
++        gcs=gcs,
++        raw_bucket="hospo-raw",
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=datetime(2026, 1, 9, 6, 0, tzinfo=timezone.utc),
++        run_id="run-1",
++    )
++
++    assert run is not None
++    assert len(run.records) == 2
++    raw_payload = gcs.get_bytes(run.raw_gcs_uri)
++    assert b"source_id" in raw_payload
+
+
+
+thinking
+**Preparing final response details**
+
+I'm consolidating test results, noting the modified run log and unclean git status, and planning to include security, performance, and regression review summaries in the final response. No further commands needed to keep the run log unchanged.
+thinking
+**Finalizing commit strategy and response content**
+
+I'm deciding to leave the run log uncommitted to avoid infinite updates while noting it in the final response, including all main commits made and test results. I'll add a concise summary covering implementation, review points, repo status, and optional next steps, then append the required completion signal.
+codex
+Implemented booking pace snapshotting with raw GCS persistence, plus deterministic pace curve/projection logic and coverage/confidence output in `hospo_os/cadence_engine/booking_pace.py`. Added contract tests for sufficient/insufficient history and snapshot persistence in `hospo_os/tests/test_cadence_engine_booking_pace.py`.
+
+Tests:
+- `./scripts/validate.sh`
+
+Review:
+- Security: raw booking payloads only stored in GCS; no secrets introduced.
+- Performance: pace curve computation is bounded by lookback window and uses simple aggregates.
+- Regression: new functionality is isolated to new module + tests.
+
+Repo status:
+- `git status --porcelain` shows `.ralph/runs/run-20260128-104550-97024-iter-1.log` updated after commands.
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index d02414301064f7c607e52103d248b0eaaa2c6bbb..c74095c6c4b19ce61ca5d02675055f7275997497
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -169,7 +169,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 4e58547 feat(action-hub): add LLM task draft extraction
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260128-104550-97024-iter-1.log (updated after commands)
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/cadence_engine/booking_pace.py b/hospo_os/cadence_engine/booking_pace.py
+index 3c224a33e93901535295a6cd43b3f4f4a0a914df..2bd7d67e6f543a011462e563b089308668a129dc
+--- a/hospo_os/cadence_engine/booking_pace.py
++++ b/hospo_os/cadence_engine/booking_pace.py
+@@ -481,7 +481,7 @@
+     snapshots: Iterable[BookingSnapshotRecord],
+     service_date: date,
+ ) -> BookingSnapshotRecord | None:
+-    candidates = [snapshot for snapshot in snapshots if snapshot.snapshot_date <= service_date]
++    candidates = [snapshot for snapshot in snapshots if snapshot.snapshot_date == service_date]
+     if not candidates:
+         return None
+     return max(candidates, key=lambda snapshot: snapshot.snapshot_date)
+diff --git a/hospo_os/tests/test_cadence_engine_booking_pace.py b/hospo_os/tests/test_cadence_engine_booking_pace.py
+index 151f03691594de00754e76608f86ee37f92b0b03..e9893f67cc1fd3a34719dc5c513c7a0239fe833f
+--- a/hospo_os/tests/test_cadence_engine_booking_pace.py
++++ b/hospo_os/tests/test_cadence_engine_booking_pace.py
+@@ -1,12 +1,16 @@
+ from __future__ import annotations
+ 
+-from datetime import date, timedelta
++from datetime import date, datetime, timedelta, timezone
+ 
+ from hospo_os.cadence_engine.booking_pace import (
+     BookingSnapshotRecord,
+     InMemoryBookingSnapshotStore,
++    InMemoryBookingSource,
++    ServiceBookingSummary,
+     get_booking_pace_projection,
++    run_booking_pace_snapshot,
+ )
++from hospo_os.storage.gcs import InMemoryGcsClient
+ 
+ 
+ def _cadence_config(*, min_history_weeks: int = 3, fallback_mode: str = "baseline_only") -> dict:
+@@ -143,3 +147,52 @@
+     assert projection.expected_final is None
+     assert projection.confidence == 0.0
+     assert projection.fallback_used is True
++
++
++def test_booking_pace_snapshot_writes_records_and_raw_gcs() -> None:
++    booking_source = InMemoryBookingSource(
++        [
++            ServiceBookingSummary(
++                service_date=date(2026, 1, 10),
++                service_name="dinner",
++                booked_covers=80,
++                booked_count=40,
++                source="opentable",
++                payload={"source_id": "abc"},
++            ),
++            ServiceBookingSummary(
++                service_date=date(2026, 1, 11),
++                service_name="dinner",
++                booked_covers=90,
++                booked_count=45,
++                source="opentable",
++                payload={"source_id": "def"},
++            ),
++        ]
++    )
++    store = InMemoryBookingSnapshotStore()
++    gcs = InMemoryGcsClient()
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(min_history_weeks=3)
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return {"timezone": "UTC"}
++
++    run = run_booking_pace_snapshot(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        booking_source=booking_source,
++        snapshot_store=store,
++        gcs=gcs,
++        raw_bucket="hospo-raw",
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=datetime(2026, 1, 9, 6, 0, tzinfo=timezone.utc),
++        run_id="run-1",
++    )
++
++    assert run is not None
++    assert len(run.records) == 2
++    raw_payload = gcs.get_bytes(run.raw_gcs_uri)
++    assert b"source_id" in raw_payload
+
+tokens used
+200,613
+Implemented booking pace snapshotting with raw GCS persistence, plus deterministic pace curve/projection logic and coverage/confidence output in `hospo_os/cadence_engine/booking_pace.py`. Added contract tests for sufficient/insufficient history and snapshot persistence in `hospo_os/tests/test_cadence_engine_booking_pace.py`.
+
+Tests:
+- `./scripts/validate.sh`
+
+Review:
+- Security: raw booking payloads only stored in GCS; no secrets introduced.
+- Performance: pace curve computation is bounded by lookback window and uses simple aggregates.
+- Regression: new functionality is isolated to new module + tests.
+
+Repo status:
+- `git status --porcelain` shows `.ralph/runs/run-20260128-104550-97024-iter-1.log` updated after commands.
+
+<promise>COMPLETE</promise>

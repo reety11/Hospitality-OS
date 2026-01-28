@@ -1,5 +1,9 @@
-from fastapi import FastAPI, HTTPException, Request
+from datetime import date
 
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse
+
+from hospo_os.action_hub.config import get_effective_config
 from hospo_os.action_hub.metrics import ActionHubMetricsSources, build_action_hub_metrics_service
 from hospo_os.action_hub.monitoring import log_webhook_ingest_failure
 from hospo_os.action_hub.telegram_inbound import (
@@ -8,6 +12,15 @@ from hospo_os.action_hub.telegram_inbound import (
     TelegramWebhookHandler,
     TelegramWebhookPayloadError,
     build_default_telegram_handler,
+)
+from hospo_os.auth.identity import IdentityStore
+from hospo_os.cadence_engine.booking_pace import InMemoryBookingSnapshotStore
+from hospo_os.cadence_engine.config import get_effective_cadence_config
+from hospo_os.cadence_engine.forecast_ui import render_forecast_page
+from hospo_os.cadence_engine.forecasting import (
+    ForecastService,
+    InMemoryForecastActualsStore,
+    InMemoryForecastVersionStore,
 )
 from hospo_os.cadence_engine.telegram_inbound import (
     CadenceTelegramWebhookAuthError,
@@ -21,6 +34,7 @@ def create_app(
     *,
     telegram_handler: TelegramWebhookHandler | None = None,
     cadence_telegram_handler: CadenceTelegramWebhookHandler | None = None,
+    forecast_service: ForecastService | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Hospo-OS", version="0.1.0")
     handler = telegram_handler or build_default_telegram_handler()
@@ -35,6 +49,20 @@ def create_app(
             audit_log=getattr(handler, "_audit_log", None),
         )
     )
+    resolved_forecast_service = forecast_service or getattr(
+        cadence_handler, "_forecast_service", None
+    )
+    if resolved_forecast_service is None:
+        resolved_forecast_service = ForecastService(
+            version_store=InMemoryForecastVersionStore(),
+            actuals_store=InMemoryForecastActualsStore(),
+            booking_snapshot_store=InMemoryBookingSnapshotStore(),
+            identity_store=getattr(cadence_handler, "_identity_store", IdentityStore()),
+            telegram_client=getattr(cadence_handler, "_telegram_client", None),
+            cadence_config_provider=get_effective_cadence_config,
+            effective_config_provider=get_effective_config,
+        )
+    app.state.forecast_service = resolved_forecast_service
 
     @app.get("/healthz")
     def healthz() -> dict:
@@ -142,6 +170,66 @@ def create_app(
     def action_hub_metrics(tenant_id: str, site_id: str | None = None) -> dict:
         metrics_service = app.state.metrics_service
         return metrics_service.collect(tenant_id=tenant_id, site_id=site_id)
+
+    @app.get("/cadence/forecast", response_class=HTMLResponse)
+    def cadence_forecast_page() -> HTMLResponse:
+        return HTMLResponse(render_forecast_page())
+
+    @app.get("/cadence/forecast/context")
+    def cadence_forecast_context(
+        tenant_id: str,
+        site_id: str,
+        week_start: str | None = None,
+    ) -> dict:
+        service = app.state.forecast_service
+        week_start_date = None
+        if week_start:
+            try:
+                week_start_date = date.fromisoformat(week_start)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid week_start") from exc
+        return service.build_context(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            week_start_date=week_start_date,
+        )
+
+    @app.post("/cadence/forecast/submit")
+    async def cadence_forecast_submit(
+        request: Request,
+        tenant_id: str,
+        site_id: str,
+    ) -> dict:
+        service = app.state.forecast_service
+        payload = await request.json()
+        actor_id = str(payload.get("actor_id") or "").strip()
+        if not actor_id:
+            raise HTTPException(status_code=400, detail="Missing actor_id")
+        week_start_value = payload.get("week_start_date")
+        if not isinstance(week_start_value, str):
+            raise HTTPException(status_code=400, detail="Missing week_start_date")
+        try:
+            week_start_date = date.fromisoformat(week_start_value)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid week_start_date") from exc
+        line_inputs = payload.get("lines")
+        if not isinstance(line_inputs, list):
+            raise HTTPException(status_code=400, detail="Missing lines")
+        assumptions_text = payload.get("assumptions_text")
+        idempotency_key = payload.get("idempotency_key")
+        try:
+            result = service.submit_forecast(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                actor_id=actor_id,
+                week_start_date=week_start_date,
+                line_inputs=line_inputs,
+                assumptions_text=str(assumptions_text) if assumptions_text else None,
+                idempotency_key=str(idempotency_key) if idempotency_key else None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return result.as_dict()
 
     return app
 
