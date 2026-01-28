@@ -541,3 +541,39 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Avoid pre-chunking digests so truncation can add view-more links.
   - Formatter runs can touch unrelated files; batch formatting together.
 ---
+## [2026-01-28 04:40:37] - AH-018: Alert handling confirmations: Undo + View history deep links
+Thread: 
+Run: 20260128-042259-17510 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-042259-17510-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-042259-17510-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 53bf636 feat(action-hub): add undo + history links
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-042259-17510-1.md
+  - .ralph/.tmp/story-20260128-042259-17510-1.json
+  - .ralph/.tmp/story-20260128-042259-17510-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-040127-11524-iter-1.log
+  - .ralph/runs/run-20260128-040127-11524-iter-1.md
+  - .ralph/runs/run-20260128-042259-17510-iter-1.log
+  - .ralph/runs/run-20260128-042259-17510-iter-1.md
+  - hospo_os/action_hub/history_links.py
+  - hospo_os/action_hub/telegram_alerts.py
+  - hospo_os/action_hub/telegram_tasks.py
+  - hospo_os/tests/test_action_hub_telegram_alerts.py
+  - hospo_os/tests/test_action_hub_telegram_tasks.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Added history link builder and settings parsing for undo/history UX.
+  - Sent task completion and alert dismissal confirmations with undo + history callbacks.
+  - Added undo handlers and tests for task/alert history flows.
+- **Learnings for future iterations:**
+  - Ruff format checks may fail after edits; format before validate.
+  - Undo windows rely on alerts_inbox defaults; keep tests aligned with config.
+  - Run logs can update after commands; plan log-only commits.
+---
