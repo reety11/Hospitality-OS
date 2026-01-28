@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 
 from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
 from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
-from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
+from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
 from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
 from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore
 from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
@@ -284,3 +285,64 @@ def test_edit_flow_updates_draft() -> None:
     assert updated.draft_task_json["title"] == "New title"
     assert updated.draft_task_json["summary"] == "New summary"
     assert any("New title" in msg.text for msg in telegram_client.list_sent())
+
+
+def test_confirm_callback_rejects_expired_draft() -> None:
+    handler, draft_store, task_store, _meta_store, telegram_client = _build_handler()
+    update = _telegram_update(
+        110,
+        210,
+        text="@hospo_bot please fix freezer",
+        chat_id=-100,
+        chat_type="group",
+        from_id=42,
+    )
+
+    handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=update,
+        secret_token="secret",
+    )
+    draft = draft_store.list_all()[0]
+    expired = TaskDraft(
+        tenant_id=draft.tenant_id,
+        draft_id=draft.draft_id,
+        site_id=draft.site_id,
+        created_by_provider=draft.created_by_provider,
+        created_by_provider_user_id=draft.created_by_provider_user_id,
+        source_type=draft.source_type,
+        source_record_id=draft.source_record_id,
+        draft_task_json=draft.draft_task_json,
+        status="pending_confirm",
+        created_at=draft.created_at,
+        expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
+    )
+    draft_store.update(expired)
+
+    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
+    dm_message_id = dm_message.message_id
+    callback_update = {
+        "update_id": 111,
+        "callback_query": {
+            "id": "cb-expired",
+            "from": {"id": 42},
+            "data": f"draft_confirm:{draft.draft_id}",
+            "message": {"message_id": dm_message_id, "chat": {"id": 42}},
+        },
+    }
+
+    response = handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=callback_update,
+        secret_token="secret",
+    )
+
+    assert response["ok"] is True
+    updated = draft_store.get("tenant-1", draft.draft_id)
+    assert updated is not None
+    assert updated.status == "expired"
+    assert task_store.list_all() == []
+    audit_log = getattr(handler, "_audit_log")
+    assert any(entry.action == "draft_expired" for entry in audit_log.list_all())

@@ -364,7 +364,7 @@ def task_extraction_settings_from_policy(
         max_output_tokens=int(llm_policy.get("max_output_tokens", 600)),
         require_human_confirmation=bool(llm_policy.get("require_human_confirmation", True)),
         max_json_repair_attempts=int(max_json_repair_attempts),
-        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 7)),
+        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 1)),
     )
 
 

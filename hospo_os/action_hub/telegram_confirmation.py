@@ -4,7 +4,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore
+from hospo_os.action_hub.task_drafts import (
+    TaskDraft,
+    TaskDraftStore,
+    expire_draft,
+    is_draft_expired,
+)
 from hospo_os.action_hub.tasks import (
     Task,
     TaskMetaStore,
@@ -137,6 +142,32 @@ class DraftConfirmationService:
             )
             return {"status": "not_found", "draft_id": draft_id}
 
+        now = datetime.now(timezone.utc)
+        if is_draft_expired(draft, now):
+            expired = draft
+            if draft.status != "expired":
+                expired = expire_draft(draft)
+                self._draft_store.update(expired)
+                self._log_audit(
+                    tenant_id=expired.tenant_id,
+                    site_id=expired.site_id,
+                    actor_id=actor_id,
+                    action="draft_expired",
+                    status="success",
+                    message=None,
+                    payload={
+                        "draft_id": expired.draft_id,
+                        "expires_at": expired.expires_at.isoformat(),
+                        "trigger": "callback",
+                        "callback_action": action,
+                    },
+                )
+            if chat_id and message_id:
+                self._edit_confirmation_message(chat_id, message_id, "Draft expired.")
+            else:
+                self._send_dm(actor_id, "Draft expired.")
+            return {"status": "expired", "draft_id": expired.draft_id}
+
         if actor_id and draft.created_by_provider_user_id:
             if actor_id != draft.created_by_provider_user_id:
                 self._send_dm(actor_id, "Only the original requester can confirm this draft.")
@@ -175,6 +206,27 @@ class DraftConfirmationService:
         if not draft:
             self._send_dm(actor_id, "Draft not found.")
             return {"status": "not_found"}
+        now = datetime.now(timezone.utc)
+        if is_draft_expired(draft, now):
+            expired = draft
+            if draft.status != "expired":
+                expired = expire_draft(draft)
+                self._draft_store.update(expired)
+                self._log_audit(
+                    tenant_id=expired.tenant_id,
+                    site_id=expired.site_id,
+                    actor_id=actor_id,
+                    action="draft_expired",
+                    status="success",
+                    message=None,
+                    payload={
+                        "draft_id": expired.draft_id,
+                        "expires_at": expired.expires_at.isoformat(),
+                        "trigger": "edit_session",
+                    },
+                )
+            self._send_dm(actor_id, "Draft expired.")
+            return {"status": "expired", "draft_id": expired.draft_id}
 
         title, summary = _parse_edit_text(text)
         updated_payload = dict(draft.draft_task_json)

@@ -1096,7 +1096,7 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         max_output_tokens=200,
         require_human_confirmation=True,
         max_json_repair_attempts=0,
-        draft_expiry_days=7,
+        draft_expiry_days=1,
     )
     draft_service = TaskDraftService(
         llm_client=InMemoryLlmClient([]),

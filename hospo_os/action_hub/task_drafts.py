@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -83,3 +83,35 @@ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
     if expiry_days < 0:
         raise ValueError("expiry days must be non-negative")
     return created_at + timedelta(days=expiry_days)
+
+
+def is_draft_expired(draft: TaskDraft, now: datetime) -> bool:
+    if draft.status == "expired":
+        return True
+    if draft.status != "pending_confirm":
+        return False
+    return _dt_to_epoch(now) >= _dt_to_epoch(draft.expires_at)
+
+
+def expire_draft(draft: TaskDraft) -> TaskDraft:
+    if draft.status == "expired":
+        return draft
+    return TaskDraft(
+        tenant_id=draft.tenant_id,
+        draft_id=draft.draft_id,
+        site_id=draft.site_id,
+        created_by_provider=draft.created_by_provider,
+        created_by_provider_user_id=draft.created_by_provider_user_id,
+        source_type=draft.source_type,
+        source_record_id=draft.source_record_id,
+        draft_task_json=draft.draft_task_json,
+        status="expired",
+        created_at=draft.created_at,
+        expires_at=draft.expires_at,
+    )
+
+
+def _dt_to_epoch(value: datetime) -> float:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc).timestamp()
+    return value.timestamp()

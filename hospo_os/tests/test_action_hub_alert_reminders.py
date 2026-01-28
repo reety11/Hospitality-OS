@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, InMemoryAlertStore
+from hospo_os.action_hub.alerts import (
+    ALERT_STATUS_ASSIGNED,
+    ALERT_STATUS_NEW,
+    Alert,
+    InMemoryAlertStore,
+)
 from hospo_os.action_hub.reminders import run_alert_unread_scan
 from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION
 from hospo_os.audit_log import InMemoryAuditLogStore
