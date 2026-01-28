@@ -1207,3 +1207,38 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: run log files update during the run.
   - Useful context: voice metadata duration enables enforcement without extra API calls.
 ---
+## [2026-01-28 13:45:13 UTC] - CE-015: Final review granular editing + bounded re-record
+Thread: 
+Run: 20260128-132003-26610 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-132003-26610-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-132003-26610-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: bff61dc feat(shift-report): add final review edits
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+- Files changed:
+  - AGENTS.md
+  - hospo_os/cadence_engine/shift_report_flow.py
+  - hospo_os/cadence_engine/telegram_inbound.py
+  - hospo_os/tests/test_cadence_engine_shift_report_flow.py
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-130709-23735-iter-1.log
+  - .ralph/runs/run-20260128-130709-23735-iter-1.md
+  - .ralph/runs/run-20260128-132003-26610-iter-1.log
+  - .ralph/.tmp/prompt-20260128-132003-26610-1.md
+  - .ralph/.tmp/story-20260128-132003-26610-1.json
+  - .ralph/.tmp/story-20260128-132003-26610-1.md
+  - .ralph/progress.md
+- What was implemented
+  - Added final review DM with per-module edit buttons and submit action.
+  - Enabled edit/submit callbacks and optional re-record availability from review.
+  - Added tests for review editing flow and audio evidence retention.
+- **Learnings for future iterations:**
+  - Patterns discovered: reuse session override for targeted module edits.
+  - Gotchas encountered: module selection must include followups_actions when required.
+  - Useful context: run logs update with each tool call.
+---
