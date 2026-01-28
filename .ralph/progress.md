@@ -161,3 +161,37 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - ./scripts/validate.sh enforces ruff format and pytest together.
   - Group chat site_id resolution now prefers chat bindings over query params.
 ---
+## [2026-01-28 00:25:08] - AH-007: LLM task extraction: create Task Card drafts from explicit capture signals
+Thread: 
+Run: 20260128-000650-57444 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-000650-57444-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-000650-57444-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 4e58547 feat(action-hub): add LLM task draft extraction
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-000650-57444-1.md
+  - .ralph/.tmp/story-20260128-000650-57444-1.json
+  - .ralph/.tmp/story-20260128-000650-57444-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260127-235014-53198-iter-1.log
+  - .ralph/runs/run-20260127-235014-53198-iter-1.md
+  - .ralph/runs/run-20260128-000650-57444-iter-1.log
+  - hospo_os/action_hub/task_drafts.py
+  - hospo_os/action_hub/task_extraction.py
+  - hospo_os/agent_runs.py
+  - hospo_os/llm/gemini.py
+  - hospo_os/tests/test_action_hub_task_extraction.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Added Gemini LLM client and task extraction service with schema validation and fallback drafts.
+  - Created task draft + agent run stores and audit logging for token usage/latency.
+  - Added tests covering tagged Telegram and email-forwarded draft creation.
+- **Learnings for future iterations:**
+  - Schema repair attempts default to tenant llm_runtime; keep tests explicit when forcing fallback.
+  - Draft expiry uses telegram dm_confirmation defaults even for email captures.
+---

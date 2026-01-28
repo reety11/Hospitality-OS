@@ -5268,4 +5268,1638 @@ index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8f
 thinking
 **Confirming no immediate update for run file**
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 92ms:
+
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cc37f55a3c59acade3584e7c2f59d611fa266d9e..8fbcc949853399245595d9949b223d02f60d8da9
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -25,7 +25,9 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
+     def list_all(self) -> list[TaskDraft]:
+@@ -39,10 +41,14 @@
+ 
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+-        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = draft.draft_id
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
+         return draft
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         key = (tenant_id, source_type, source_record_id)
+         draft_id = self._source_index.get(key)
+         if not draft_id:
+@@ -58,10 +64,6 @@
+ 
+ 
+ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
+-    return created_at + timedelta_days(expiry_days)
+-
+-
+-def timedelta_days(days: int) -> datetime:
+-    if days < 0:
++    if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+-    return datetime.fromtimestamp(days * 86400, tz=timezone.utc) - datetime.fromtimestamp(0, tz=timezone.utc)
++    return created_at + timedelta(days=expiry_days)
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 00f835ccbdb67d3ec23228d8ab05330631ba6363..18f09f788f5bf138ec1d94c6297efde58c9b8750
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -9,7 +9,12 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.source_messages import SourceMessage
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore, build_expires_at, new_draft_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
+ from hospo_os.agent_runs import AgentRunEntry, AgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
+@@ -425,7 +430,7 @@
+ def _truncate(text: str, max_len: int) -> str:
+     if len(text) <= max_len:
+         return text
+-    return text[: max_len - 1] + "…"
++    return text[:max_len]
+ 
+ 
+ def _summarize_responses(
+diff --git a/hospo_os/llm/gemini.py b/hospo_os/llm/gemini.py
+index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8fb66245bc
+--- a/hospo_os/llm/gemini.py
++++ b/hospo_os/llm/gemini.py
+@@ -92,7 +92,12 @@
+             completion_tokens=_coerce_int(usage_meta.get("candidatesTokenCount")),
+             total_tokens=_coerce_int(usage_meta.get("totalTokenCount")),
+         )
+-        return LlmResponse(output_text=text, model=self._settings.model, usage=usage, raw_response=raw)
++        return LlmResponse(
++            output_text=text,
++            model=self._settings.model,
++            usage=usage,
++            raw_response=raw,
++        )
+ 
+ 
+ class InMemoryLlmClient(LlmClient):
+
+
+thinking
+**Confirming staged changes**
+exec
+/bin/zsh -lc 'git status --short' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 57ms:
+A  .ralph/.tmp/prompt-20260128-000650-57444-1.md
+A  .ralph/.tmp/story-20260128-000650-57444-1.json
+A  .ralph/.tmp/story-20260128-000650-57444-1.md
+M  .ralph/activity.log
+M  .ralph/errors.log
+M  .ralph/runs/run-20260127-235014-53198-iter-1.log
+A  .ralph/runs/run-20260127-235014-53198-iter-1.md
+AM .ralph/runs/run-20260128-000650-57444-iter-1.log
+A  hospo_os/action_hub/task_drafts.py
+A  hospo_os/action_hub/task_extraction.py
+A  hospo_os/agent_runs.py
+A  hospo_os/llm/gemini.py
+A  hospo_os/tests/test_action_hub_task_extraction.py
+M  ralph/prd_action_hub_v0.2.3.json
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cc37f55a3c59acade3584e7c2f59d611fa266d9e..8fbcc949853399245595d9949b223d02f60d8da9
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -25,7 +25,9 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
+     def list_all(self) -> list[TaskDraft]:
+@@ -39,10 +41,14 @@
+ 
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+-        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = draft.draft_id
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
+         return draft
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         key = (tenant_id, source_type, source_record_id)
+         draft_id = self._source_index.get(key)
+         if not draft_id:
+@@ -58,10 +64,6 @@
+ 
+ 
+ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
+-    return created_at + timedelta_days(expiry_days)
+-
+-
+-def timedelta_days(days: int) -> datetime:
+-    if days < 0:
++    if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+-    return datetime.fromtimestamp(days * 86400, tz=timezone.utc) - datetime.fromtimestamp(0, tz=timezone.utc)
++    return created_at + timedelta(days=expiry_days)
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 00f835ccbdb67d3ec23228d8ab05330631ba6363..18f09f788f5bf138ec1d94c6297efde58c9b8750
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -9,7 +9,12 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.source_messages import SourceMessage
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore, build_expires_at, new_draft_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
+ from hospo_os.agent_runs import AgentRunEntry, AgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
+@@ -425,7 +430,7 @@
+ def _truncate(text: str, max_len: int) -> str:
+     if len(text) <= max_len:
+         return text
+-    return text[: max_len - 1] + "…"
++    return text[:max_len]
+ 
+ 
+ def _summarize_responses(
+diff --git a/hospo_os/llm/gemini.py b/hospo_os/llm/gemini.py
+index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8fb66245bc
+--- a/hospo_os/llm/gemini.py
++++ b/hospo_os/llm/gemini.py
+@@ -92,7 +92,12 @@
+             completion_tokens=_coerce_int(usage_meta.get("candidatesTokenCount")),
+             total_tokens=_coerce_int(usage_meta.get("totalTokenCount")),
+         )
+-        return LlmResponse(output_text=text, model=self._settings.model, usage=usage, raw_response=raw)
++        return LlmResponse(
++            output_text=text,
++            model=self._settings.model,
++            usage=usage,
++            raw_response=raw,
++        )
+ 
+ 
+ class InMemoryLlmClient(LlmClient):
+
+
+thinking
+**Committing LLM task draft extraction**
+
+I'm preparing a commit with a concise subject and a bullet-pointed body referencing AH-007 before executing the git commit.
+exec
+/bin/zsh -lc 'git commit -m "feat(action-hub): add LLM task draft extraction
+
+Implement Gemini-backed task extraction with schema validation and fallback drafts.
+Record token usage/latency in agent runs and audit logs.
+Add draft store and tests for tagged Telegram and email capture.
+
+Reference: AH-007"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 103ms:
+[main 4e58547] feat(action-hub): add LLM task draft extraction
+ 14 files changed, 7792 insertions(+), 5 deletions(-)
+ create mode 100644 .ralph/.tmp/prompt-20260128-000650-57444-1.md
+ create mode 100644 .ralph/.tmp/story-20260128-000650-57444-1.json
+ create mode 100644 .ralph/.tmp/story-20260128-000650-57444-1.md
+ create mode 100644 .ralph/runs/run-20260127-235014-53198-iter-1.md
+ create mode 100644 .ralph/runs/run-20260128-000650-57444-iter-1.log
+ create mode 100644 hospo_os/action_hub/task_drafts.py
+ create mode 100644 hospo_os/action_hub/task_extraction.py
+ create mode 100644 hospo_os/agent_runs.py
+ create mode 100644 hospo_os/llm/gemini.py
+ create mode 100644 hospo_os/tests/test_action_hub_task_extraction.py
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cc37f55a3c59acade3584e7c2f59d611fa266d9e..8fbcc949853399245595d9949b223d02f60d8da9
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -25,7 +25,9 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
+     def list_all(self) -> list[TaskDraft]:
+@@ -39,10 +41,14 @@
+ 
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+-        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = draft.draft_id
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
+         return draft
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         key = (tenant_id, source_type, source_record_id)
+         draft_id = self._source_index.get(key)
+         if not draft_id:
+@@ -58,10 +64,6 @@
+ 
+ 
+ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
+-    return created_at + timedelta_days(expiry_days)
+-
+-
+-def timedelta_days(days: int) -> datetime:
+-    if days < 0:
++    if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+-    return datetime.fromtimestamp(days * 86400, tz=timezone.utc) - datetime.fromtimestamp(0, tz=timezone.utc)
++    return created_at + timedelta(days=expiry_days)
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 00f835ccbdb67d3ec23228d8ab05330631ba6363..18f09f788f5bf138ec1d94c6297efde58c9b8750
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -9,7 +9,12 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.source_messages import SourceMessage
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore, build_expires_at, new_draft_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
+ from hospo_os.agent_runs import AgentRunEntry, AgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
+@@ -425,7 +430,7 @@
+ def _truncate(text: str, max_len: int) -> str:
+     if len(text) <= max_len:
+         return text
+-    return text[: max_len - 1] + "…"
++    return text[:max_len]
+ 
+ 
+ def _summarize_responses(
+diff --git a/hospo_os/llm/gemini.py b/hospo_os/llm/gemini.py
+index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8fb66245bc
+--- a/hospo_os/llm/gemini.py
++++ b/hospo_os/llm/gemini.py
+@@ -92,7 +92,12 @@
+             completion_tokens=_coerce_int(usage_meta.get("candidatesTokenCount")),
+             total_tokens=_coerce_int(usage_meta.get("totalTokenCount")),
+         )
+-        return LlmResponse(output_text=text, model=self._settings.model, usage=usage, raw_response=raw)
++        return LlmResponse(
++            output_text=text,
++            model=self._settings.model,
++            usage=usage,
++            raw_response=raw,
++        )
+ 
+ 
+ class InMemoryLlmClient(LlmClient):
+
+
+thinking
+**Capturing latest commit info**
+
+I'm preparing to run a Git command to retrieve the current commit's short hash and subject for use as instructed.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 57ms:
+4e58547 feat(action-hub): add LLM task draft extraction
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cc37f55a3c59acade3584e7c2f59d611fa266d9e..8fbcc949853399245595d9949b223d02f60d8da9
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -25,7 +25,9 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
+     def list_all(self) -> list[TaskDraft]:
+@@ -39,10 +41,14 @@
+ 
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+-        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = draft.draft_id
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
+         return draft
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         key = (tenant_id, source_type, source_record_id)
+         draft_id = self._source_index.get(key)
+         if not draft_id:
+@@ -58,10 +64,6 @@
+ 
+ 
+ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
+-    return created_at + timedelta_days(expiry_days)
+-
+-
+-def timedelta_days(days: int) -> datetime:
+-    if days < 0:
++    if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+-    return datetime.fromtimestamp(days * 86400, tz=timezone.utc) - datetime.fromtimestamp(0, tz=timezone.utc)
++    return created_at + timedelta(days=expiry_days)
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 00f835ccbdb67d3ec23228d8ab05330631ba6363..18f09f788f5bf138ec1d94c6297efde58c9b8750
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -9,7 +9,12 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.source_messages import SourceMessage
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore, build_expires_at, new_draft_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
+ from hospo_os.agent_runs import AgentRunEntry, AgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
+@@ -425,7 +430,7 @@
+ def _truncate(text: str, max_len: int) -> str:
+     if len(text) <= max_len:
+         return text
+-    return text[: max_len - 1] + "…"
++    return text[:max_len]
+ 
+ 
+ def _summarize_responses(
+diff --git a/hospo_os/llm/gemini.py b/hospo_os/llm/gemini.py
+index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8fb66245bc
+--- a/hospo_os/llm/gemini.py
++++ b/hospo_os/llm/gemini.py
+@@ -92,7 +92,12 @@
+             completion_tokens=_coerce_int(usage_meta.get("candidatesTokenCount")),
+             total_tokens=_coerce_int(usage_meta.get("totalTokenCount")),
+         )
+-        return LlmResponse(output_text=text, model=self._settings.model, usage=usage, raw_response=raw)
++        return LlmResponse(
++            output_text=text,
++            model=self._settings.model,
++            usage=usage,
++            raw_response=raw,
++        )
+ 
+ 
+ class InMemoryLlmClient(LlmClient):
+
+
+
+thinking
+**Planning progress log update**
+
+I'm preparing to append a new entry to the progress log with the current date/time, commit hash, verification status, all changed file paths from the commit, and a blank thread ID, noting that the working tree won't be clean until the progress log is committed.
+thinking
+**Clarifying progress log timing and contents**
+
+The progress entry will include the first commit hash, list all changed files from that commit, note verification success, a summary and learnings, and mark post-commit status as clean since the progress log will be committed in a follow-up commit making the working tree clean afterward.
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from datetime import datetime
+from pathlib import Path
+
+progress_path = Path('/Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md')
+
+entry = f\"\"\"## [{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] - AH-007: LLM task extraction: create Task Card drafts from explicit capture signals
+Thread: 
+Run: 20260128-000650-57444 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-000650-57444-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-000650-57444-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 4e58547 feat(action-hub): add LLM task draft extraction
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-000650-57444-1.md
+  - .ralph/.tmp/story-20260128-000650-57444-1.json
+  - .ralph/.tmp/story-20260128-000650-57444-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260127-235014-53198-iter-1.log
+  - .ralph/runs/run-20260127-235014-53198-iter-1.md
+  - .ralph/runs/run-20260128-000650-57444-iter-1.log
+  - hospo_os/action_hub/task_drafts.py
+  - hospo_os/action_hub/task_extraction.py
+  - hospo_os/agent_runs.py
+  - hospo_os/llm/gemini.py
+  - hospo_os/tests/test_action_hub_task_extraction.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Gotchas encountered
+  - Useful context
+---
+\"\"\"
+
+progress_path.write_text(progress_path.read_text() + entry)
+PY" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 114ms:
+
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cc37f55a3c59acade3584e7c2f59d611fa266d9e..8fbcc949853399245595d9949b223d02f60d8da9
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -25,7 +25,9 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
+     def list_all(self) -> list[TaskDraft]:
+@@ -39,10 +41,14 @@
+ 
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+-        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = draft.draft_id
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
+         return draft
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         key = (tenant_id, source_type, source_record_id)
+         draft_id = self._source_index.get(key)
+         if not draft_id:
+@@ -58,10 +64,6 @@
+ 
+ 
+ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
+-    return created_at + timedelta_days(expiry_days)
+-
+-
+-def timedelta_days(days: int) -> datetime:
+-    if days < 0:
++    if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+-    return datetime.fromtimestamp(days * 86400, tz=timezone.utc) - datetime.fromtimestamp(0, tz=timezone.utc)
++    return created_at + timedelta(days=expiry_days)
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 00f835ccbdb67d3ec23228d8ab05330631ba6363..18f09f788f5bf138ec1d94c6297efde58c9b8750
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -9,7 +9,12 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.source_messages import SourceMessage
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore, build_expires_at, new_draft_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
+ from hospo_os.agent_runs import AgentRunEntry, AgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
+@@ -425,7 +430,7 @@
+ def _truncate(text: str, max_len: int) -> str:
+     if len(text) <= max_len:
+         return text
+-    return text[: max_len - 1] + "…"
++    return text[:max_len]
+ 
+ 
+ def _summarize_responses(
+diff --git a/hospo_os/llm/gemini.py b/hospo_os/llm/gemini.py
+index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8fb66245bc
+--- a/hospo_os/llm/gemini.py
++++ b/hospo_os/llm/gemini.py
+@@ -92,7 +92,12 @@
+             completion_tokens=_coerce_int(usage_meta.get("candidatesTokenCount")),
+             total_tokens=_coerce_int(usage_meta.get("totalTokenCount")),
+         )
+-        return LlmResponse(output_text=text, model=self._settings.model, usage=usage, raw_response=raw)
++        return LlmResponse(
++            output_text=text,
++            model=self._settings.model,
++            usage=usage,
++            raw_response=raw,
++        )
+ 
+ 
+ class InMemoryLlmClient(LlmClient):
+
+
+thinking
+**Preparing to update progress entries**
+
+I'm opening the progress file tail to replace placeholder bullets with actual implementation details and learnings for the last entry.
+exec
+/bin/zsh -lc 'tail -n 40 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 56ms:
+  - Added a chat binding store and audit log store to support /bind handling.
+  - Enforced RBAC + identity checks for /bind in group chats with audit logging for denials.
+  - Resolved group chat site_id via bindings so unbound chats remain ingested without drafts.
+  - Added webhook tests for binding success/denial and unbound group chat behavior.
+- **Learnings for future iterations:**
+  - ./scripts/validate.sh enforces ruff format and pytest together.
+  - Group chat site_id resolution now prefers chat bindings over query params.
+---
+## [2026-01-28 00:25:08] - AH-007: LLM task extraction: create Task Card drafts from explicit capture signals
+Thread: 
+Run: 20260128-000650-57444 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-000650-57444-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-000650-57444-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 4e58547 feat(action-hub): add LLM task draft extraction
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cc37f55a3c59acade3584e7c2f59d611fa266d9e..8fbcc949853399245595d9949b223d02f60d8da9
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -25,7 +25,9 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
+     def list_all(self) -> list[TaskDraft]:
+@@ -39,10 +41,14 @@
+ 
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+-        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = draft.draft_id
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
+         return draft
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         key = (tenant_id, source_type, source_record_id)
+         draft_id = self._source_index.get(key)
+         if not draft_id:
+@@ -58,10 +64,6 @@
+ 
+ 
+ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
+-    return created_at + timedelta_days(expiry_days)
+-
+-
+-def timedelta_days(days: int) -> datetime:
+-    if days < 0:
++    if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+-    return datetime.fromtimestamp(days * 86400, tz=timezone.utc) - datetime.fromtimestamp(0, tz=timezone.utc)
++    return created_at + timedelta(days=expiry_days)
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 00f835ccbdb67d3ec23228d8ab05330631ba6363..18f09f788f5bf138ec1d94c6297efde58c9b8750
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -9,7 +9,12 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.source_messages import SourceMessage
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore, build_expires_at, new_draft_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
+ from hospo_os.agent_runs import AgentRunEntry, AgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
+@@ -425,7 +430,7 @@
+ def _truncate(text: str, max_len: int) -> str:
+     if len(text) <= max_len:
+         return text
+-    return text[: max_len - 1] + "…"
++    return text[:max_len]
+ 
+ 
+ def _summarize_responses(
+diff --git a/hospo_os/llm/gemini.py b/hospo_os/llm/gemini.py
+index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8fb66245bc
+--- a/hospo_os/llm/gemini.py
++++ b/hospo_os/llm/gemini.py
+@@ -92,7 +92,12 @@
+             completion_tokens=_coerce_int(usage_meta.get("candidatesTokenCount")),
+             total_tokens=_coerce_int(usage_meta.get("totalTokenCount")),
+         )
+-        return LlmResponse(output_text=text, model=self._settings.model, usage=usage, raw_response=raw)
++        return LlmResponse(
++            output_text=text,
++            model=self._settings.model,
++            usage=usage,
++            raw_response=raw,
++        )
+ 
+ 
+ class InMemoryLlmClient(LlmClient):
+
+
+
+thinking
+**Preparing patch for implementation summary**
+
+I'm drafting a patch to replace placeholder lines with 2-3 detailed bullet points under "What was implemented" and corresponding bullet learnings, while preserving the existing nested bullet format. Next, I'll confirm the style matches previous entries before applying.
+thinking
+**Verifying bullet formatting consistency**
+
+I'm checking prior progress log entries to confirm consistent use of nested bullets under "What was implemented" before finalizing the patch format.
+exec
+/bin/zsh -lc 'rg -n "What was implemented" -n /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md | tail -5' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+73:- What was implemented
+96:- What was implemented
+118:- What was implemented
+155:- What was implemented
+190:- What was implemented
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cc37f55a3c59acade3584e7c2f59d611fa266d9e..8fbcc949853399245595d9949b223d02f60d8da9
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -25,7 +25,9 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
+     def list_all(self) -> list[TaskDraft]:
+@@ -39,10 +41,14 @@
+ 
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+-        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = draft.draft_id
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
+         return draft
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         key = (tenant_id, source_type, source_record_id)
+         draft_id = self._source_index.get(key)
+         if not draft_id:
+@@ -58,10 +64,6 @@
+ 
+ 
+ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
+-    return created_at + timedelta_days(expiry_days)
+-
+-
+-def timedelta_days(days: int) -> datetime:
+-    if days < 0:
++    if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+-    return datetime.fromtimestamp(days * 86400, tz=timezone.utc) - datetime.fromtimestamp(0, tz=timezone.utc)
++    return created_at + timedelta(days=expiry_days)
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 00f835ccbdb67d3ec23228d8ab05330631ba6363..18f09f788f5bf138ec1d94c6297efde58c9b8750
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -9,7 +9,12 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.source_messages import SourceMessage
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore, build_expires_at, new_draft_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
+ from hospo_os.agent_runs import AgentRunEntry, AgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
+@@ -425,7 +430,7 @@
+ def _truncate(text: str, max_len: int) -> str:
+     if len(text) <= max_len:
+         return text
+-    return text[: max_len - 1] + "…"
++    return text[:max_len]
+ 
+ 
+ def _summarize_responses(
+diff --git a/hospo_os/llm/gemini.py b/hospo_os/llm/gemini.py
+index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8fb66245bc
+--- a/hospo_os/llm/gemini.py
++++ b/hospo_os/llm/gemini.py
+@@ -92,7 +92,12 @@
+             completion_tokens=_coerce_int(usage_meta.get("candidatesTokenCount")),
+             total_tokens=_coerce_int(usage_meta.get("totalTokenCount")),
+         )
+-        return LlmResponse(output_text=text, model=self._settings.model, usage=usage, raw_response=raw)
++        return LlmResponse(
++            output_text=text,
++            model=self._settings.model,
++            usage=usage,
++            raw_response=raw,
++        )
+ 
+ 
+ class InMemoryLlmClient(LlmClient):
+
+
+thinking
+**Reviewing previous entry formatting**
+exec
+/bin/zsh -lc "sed -n '180,210p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 48ms:
+  - .ralph/errors.log
+  - .ralph/runs/run-20260127-235014-53198-iter-1.log
+  - .ralph/runs/run-20260127-235014-53198-iter-1.md
+  - .ralph/runs/run-20260128-000650-57444-iter-1.log
+  - hospo_os/action_hub/task_drafts.py
+  - hospo_os/action_hub/task_extraction.py
+  - hospo_os/agent_runs.py
+  - hospo_os/llm/gemini.py
+  - hospo_os/tests/test_action_hub_task_extraction.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Gotchas encountered
+  - Useful context
+---
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cc37f55a3c59acade3584e7c2f59d611fa266d9e..8fbcc949853399245595d9949b223d02f60d8da9
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -25,7 +25,9 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
+     def list_all(self) -> list[TaskDraft]:
+@@ -39,10 +41,14 @@
+ 
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+-        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = draft.draft_id
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
+         return draft
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         key = (tenant_id, source_type, source_record_id)
+         draft_id = self._source_index.get(key)
+         if not draft_id:
+@@ -58,10 +64,6 @@
+ 
+ 
+ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
+-    return created_at + timedelta_days(expiry_days)
+-
+-
+-def timedelta_days(days: int) -> datetime:
+-    if days < 0:
++    if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+-    return datetime.fromtimestamp(days * 86400, tz=timezone.utc) - datetime.fromtimestamp(0, tz=timezone.utc)
++    return created_at + timedelta(days=expiry_days)
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 00f835ccbdb67d3ec23228d8ab05330631ba6363..18f09f788f5bf138ec1d94c6297efde58c9b8750
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -9,7 +9,12 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.source_messages import SourceMessage
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore, build_expires_at, new_draft_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
+ from hospo_os.agent_runs import AgentRunEntry, AgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
+@@ -425,7 +430,7 @@
+ def _truncate(text: str, max_len: int) -> str:
+     if len(text) <= max_len:
+         return text
+-    return text[: max_len - 1] + "…"
++    return text[:max_len]
+ 
+ 
+ def _summarize_responses(
+diff --git a/hospo_os/llm/gemini.py b/hospo_os/llm/gemini.py
+index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8fb66245bc
+--- a/hospo_os/llm/gemini.py
++++ b/hospo_os/llm/gemini.py
+@@ -92,7 +92,12 @@
+             completion_tokens=_coerce_int(usage_meta.get("candidatesTokenCount")),
+             total_tokens=_coerce_int(usage_meta.get("totalTokenCount")),
+         )
+-        return LlmResponse(output_text=text, model=self._settings.model, usage=usage, raw_response=raw)
++        return LlmResponse(
++            output_text=text,
++            model=self._settings.model,
++            usage=usage,
++            raw_response=raw,
++        )
+ 
+ 
+ class InMemoryLlmClient(LlmClient):
+
+
+thinking
+**Checking indentation in previous entry**
+exec
+/bin/zsh -lc "sed -n '140,175p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 42ms:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260127-234230-51808-iter-1.log
+  - .ralph/runs/run-20260127-234230-51808-iter-1.md
+  - .ralph/runs/run-20260127-235014-53198-iter-1.log
+  - hospo_os/action_hub/messaging_bindings.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/audit_log.py
+  - hospo_os/tests/test_action_hub_telegram_inbound.py
+  - ralph/prd_action_hub_v0.2.3.json
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+  - ralph/prd_onboarding_v0.1.2_loop.json
+  - ralph/prd_org_memory_v0.1.1_loop.json
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented
+  - Added a chat binding store and audit log store to support /bind handling.
+  - Enforced RBAC + identity checks for /bind in group chats with audit logging for denials.
+  - Resolved group chat site_id via bindings so unbound chats remain ingested without drafts.
+  - Added webhook tests for binding success/denial and unbound group chat behavior.
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cc37f55a3c59acade3584e7c2f59d611fa266d9e..8fbcc949853399245595d9949b223d02f60d8da9
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -25,7 +25,9 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
+     def list_all(self) -> list[TaskDraft]:
+@@ -39,10 +41,14 @@
+ 
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+-        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = draft.draft_id
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
+         return draft
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         key = (tenant_id, source_type, source_record_id)
+         draft_id = self._source_index.get(key)
+         if not draft_id:
+@@ -58,10 +64,6 @@
+ 
+ 
+ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
+-    return created_at + timedelta_days(expiry_days)
+-
+-
+-def timedelta_days(days: int) -> datetime:
+-    if days < 0:
++    if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+-    return datetime.fromtimestamp(days * 86400, tz=timezone.utc) - datetime.fromtimestamp(0, tz=timezone.utc)
++    return created_at + timedelta(days=expiry_days)
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 00f835ccbdb67d3ec23228d8ab05330631ba6363..18f09f788f5bf138ec1d94c6297efde58c9b8750
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -9,7 +9,12 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.source_messages import SourceMessage
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore, build_expires_at, new_draft_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
+ from hospo_os.agent_runs import AgentRunEntry, AgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
+@@ -425,7 +430,7 @@
+ def _truncate(text: str, max_len: int) -> str:
+     if len(text) <= max_len:
+         return text
+-    return text[: max_len - 1] + "…"
++    return text[:max_len]
+ 
+ 
+ def _summarize_responses(
+diff --git a/hospo_os/llm/gemini.py b/hospo_os/llm/gemini.py
+index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8fb66245bc
+--- a/hospo_os/llm/gemini.py
++++ b/hospo_os/llm/gemini.py
+@@ -92,7 +92,12 @@
+             completion_tokens=_coerce_int(usage_meta.get("candidatesTokenCount")),
+             total_tokens=_coerce_int(usage_meta.get("totalTokenCount")),
+         )
+-        return LlmResponse(output_text=text, model=self._settings.model, usage=usage, raw_response=raw)
++        return LlmResponse(
++            output_text=text,
++            model=self._settings.model,
++            usage=usage,
++            raw_response=raw,
++        )
+ 
+ 
+ class InMemoryLlmClient(LlmClient):
+
+
+thinking
+**Confirming output format for patch**
+
+I'll structure the patch with the "What was implemented" line followed by indented bullet points, matching the agreed format.
+file update
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+@@ -190,6 +190,8 @@
+ - What was implemented
++  - Added Gemini LLM client and task extraction service with schema validation and fallback drafts.
++  - Created task draft + agent run stores and audit logging for token usage/latency.
++  - Added tests covering tagged Telegram and email-forwarded draft creation.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Schema repair attempts default to tenant llm_runtime; keep tests explicit when forcing fallback.
++  - Draft expiry uses telegram dm_confirmation defaults even for email captures.
+ ---
+apply_patch(auto_approved=true) exited 0 in 49ms:
+Success. Updated the following files:
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 45af0484b85f4cdb436b34247b45e9635ce2c1ec..351fa20f0b5dec4d9e777cbcf3394a09aa7b8f98
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -188,8 +188,10 @@
+   - hospo_os/tests/test_action_hub_task_extraction.py
+   - ralph/prd_action_hub_v0.2.3.json
+ - What was implemented
++  - Added Gemini LLM client and task extraction service with schema validation and fallback drafts.
++  - Created task draft + agent run stores and audit logging for token usage/latency.
++  - Added tests covering tagged Telegram and email-forwarded draft creation.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Schema repair attempts default to tenant llm_runtime; keep tests explicit when forcing fallback.
++  - Draft expiry uses telegram dm_confirmation defaults even for email captures.
+ ---
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cc37f55a3c59acade3584e7c2f59d611fa266d9e..8fbcc949853399245595d9949b223d02f60d8da9
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -25,7 +25,9 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
+     def list_all(self) -> list[TaskDraft]:
+@@ -39,10 +41,14 @@
+ 
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+-        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = draft.draft_id
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
+         return draft
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         key = (tenant_id, source_type, source_record_id)
+         draft_id = self._source_index.get(key)
+         if not draft_id:
+@@ -58,10 +64,6 @@
+ 
+ 
+ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
+-    return created_at + timedelta_days(expiry_days)
+-
+-
+-def timedelta_days(days: int) -> datetime:
+-    if days < 0:
++    if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+-    return datetime.fromtimestamp(days * 86400, tz=timezone.utc) - datetime.fromtimestamp(0, tz=timezone.utc)
++    return created_at + timedelta(days=expiry_days)
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 00f835ccbdb67d3ec23228d8ab05330631ba6363..18f09f788f5bf138ec1d94c6297efde58c9b8750
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -9,7 +9,12 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.source_messages import SourceMessage
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore, build_expires_at, new_draft_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
+ from hospo_os.agent_runs import AgentRunEntry, AgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
+@@ -425,7 +430,7 @@
+ def _truncate(text: str, max_len: int) -> str:
+     if len(text) <= max_len:
+         return text
+-    return text[: max_len - 1] + "…"
++    return text[:max_len]
+ 
+ 
+ def _summarize_responses(
+diff --git a/hospo_os/llm/gemini.py b/hospo_os/llm/gemini.py
+index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8fb66245bc
+--- a/hospo_os/llm/gemini.py
++++ b/hospo_os/llm/gemini.py
+@@ -92,7 +92,12 @@
+             completion_tokens=_coerce_int(usage_meta.get("candidatesTokenCount")),
+             total_tokens=_coerce_int(usage_meta.get("totalTokenCount")),
+         )
+-        return LlmResponse(output_text=text, model=self._settings.model, usage=usage, raw_response=raw)
++        return LlmResponse(
++            output_text=text,
++            model=self._settings.model,
++            usage=usage,
++            raw_response=raw,
++        )
+ 
+ 
+ class InMemoryLlmClient(LlmClient):
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 45af0484b85f4cdb436b34247b45e9635ce2c1ec..351fa20f0b5dec4d9e777cbcf3394a09aa7b8f98
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -188,8 +188,10 @@
+   - hospo_os/tests/test_action_hub_task_extraction.py
+   - ralph/prd_action_hub_v0.2.3.json
+ - What was implemented
++  - Added Gemini LLM client and task extraction service with schema validation and fallback drafts.
++  - Created task draft + agent run stores and audit logging for token usage/latency.
++  - Added tests covering tagged Telegram and email-forwarded draft creation.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Schema repair attempts default to tenant llm_runtime; keep tests explicit when forcing fallback.
++  - Draft expiry uses telegram dm_confirmation defaults even for email captures.
+ ---
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cc37f55a3c59acade3584e7c2f59d611fa266d9e..8fbcc949853399245595d9949b223d02f60d8da9
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -25,7 +25,9 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
+     def list_all(self) -> list[TaskDraft]:
+@@ -39,10 +41,14 @@
+ 
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+-        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = draft.draft_id
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
+         return draft
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         key = (tenant_id, source_type, source_record_id)
+         draft_id = self._source_index.get(key)
+         if not draft_id:
+@@ -58,10 +64,6 @@
+ 
+ 
+ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
+-    return created_at + timedelta_days(expiry_days)
+-
+-
+-def timedelta_days(days: int) -> datetime:
+-    if days < 0:
++    if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+-    return datetime.fromtimestamp(days * 86400, tz=timezone.utc) - datetime.fromtimestamp(0, tz=timezone.utc)
++    return created_at + timedelta(days=expiry_days)
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 00f835ccbdb67d3ec23228d8ab05330631ba6363..18f09f788f5bf138ec1d94c6297efde58c9b8750
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -9,7 +9,12 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.source_messages import SourceMessage
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore, build_expires_at, new_draft_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
+ from hospo_os.agent_runs import AgentRunEntry, AgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
+@@ -425,7 +430,7 @@
+ def _truncate(text: str, max_len: int) -> str:
+     if len(text) <= max_len:
+         return text
+-    return text[: max_len - 1] + "…"
++    return text[:max_len]
+ 
+ 
+ def _summarize_responses(
+diff --git a/hospo_os/llm/gemini.py b/hospo_os/llm/gemini.py
+index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8fb66245bc
+--- a/hospo_os/llm/gemini.py
++++ b/hospo_os/llm/gemini.py
+@@ -92,7 +92,12 @@
+             completion_tokens=_coerce_int(usage_meta.get("candidatesTokenCount")),
+             total_tokens=_coerce_int(usage_meta.get("totalTokenCount")),
+         )
+-        return LlmResponse(output_text=text, model=self._settings.model, usage=usage, raw_response=raw)
++        return LlmResponse(
++            output_text=text,
++            model=self._settings.model,
++            usage=usage,
++            raw_response=raw,
++        )
+ 
+ 
+ class InMemoryLlmClient(LlmClient):
+
+
+thinking
+**Planning activity log update**
+
+Next step is appending records to the activity log after updating the progress log.
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from datetime import datetime
+from pathlib import Path
+log_path = Path('/Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/activity.log')
+message = \"Updated .ralph/progress.md for AH-007\"
+entry = f\"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {message}\\n\"
+log_path.write_text(log_path.read_text() + entry)
+PY" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 71ms:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 45af0484b85f4cdb436b34247b45e9635ce2c1ec..351fa20f0b5dec4d9e777cbcf3394a09aa7b8f98
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -188,8 +188,10 @@
+   - hospo_os/tests/test_action_hub_task_extraction.py
+   - ralph/prd_action_hub_v0.2.3.json
+ - What was implemented
++  - Added Gemini LLM client and task extraction service with schema validation and fallback drafts.
++  - Created task draft + agent run stores and audit logging for token usage/latency.
++  - Added tests covering tagged Telegram and email-forwarded draft creation.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Schema repair attempts default to tenant llm_runtime; keep tests explicit when forcing fallback.
++  - Draft expiry uses telegram dm_confirmation defaults even for email captures.
+ ---
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cc37f55a3c59acade3584e7c2f59d611fa266d9e..8fbcc949853399245595d9949b223d02f60d8da9
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -25,7 +25,9 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
+     def list_all(self) -> list[TaskDraft]:
+@@ -39,10 +41,14 @@
+ 
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+-        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = draft.draft_id
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
+         return draft
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         key = (tenant_id, source_type, source_record_id)
+         draft_id = self._source_index.get(key)
+         if not draft_id:
+@@ -58,10 +64,6 @@
+ 
+ 
+ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
+-    return created_at + timedelta_days(expiry_days)
+-
+-
+-def timedelta_days(days: int) -> datetime:
+-    if days < 0:
++    if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+-    return datetime.fromtimestamp(days * 86400, tz=timezone.utc) - datetime.fromtimestamp(0, tz=timezone.utc)
++    return created_at + timedelta(days=expiry_days)
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 00f835ccbdb67d3ec23228d8ab05330631ba6363..18f09f788f5bf138ec1d94c6297efde58c9b8750
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -9,7 +9,12 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.source_messages import SourceMessage
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore, build_expires_at, new_draft_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
+ from hospo_os.agent_runs import AgentRunEntry, AgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
+@@ -425,7 +430,7 @@
+ def _truncate(text: str, max_len: int) -> str:
+     if len(text) <= max_len:
+         return text
+-    return text[: max_len - 1] + "…"
++    return text[:max_len]
+ 
+ 
+ def _summarize_responses(
+diff --git a/hospo_os/llm/gemini.py b/hospo_os/llm/gemini.py
+index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8fb66245bc
+--- a/hospo_os/llm/gemini.py
++++ b/hospo_os/llm/gemini.py
+@@ -92,7 +92,12 @@
+             completion_tokens=_coerce_int(usage_meta.get("candidatesTokenCount")),
+             total_tokens=_coerce_int(usage_meta.get("totalTokenCount")),
+         )
+-        return LlmResponse(output_text=text, model=self._settings.model, usage=usage, raw_response=raw)
++        return LlmResponse(
++            output_text=text,
++            model=self._settings.model,
++            usage=usage,
++            raw_response=raw,
++        )
+ 
+ 
+ class InMemoryLlmClient(LlmClient):
+
+
+thinking
+**Checking changed files before committing**
+exec
+/bin/zsh -lc 'git status --short' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260128-000650-57444-iter-1.log
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 45af0484b85f4cdb436b34247b45e9635ce2c1ec..351fa20f0b5dec4d9e777cbcf3394a09aa7b8f98
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -188,8 +188,10 @@
+   - hospo_os/tests/test_action_hub_task_extraction.py
+   - ralph/prd_action_hub_v0.2.3.json
+ - What was implemented
++  - Added Gemini LLM client and task extraction service with schema validation and fallback drafts.
++  - Created task draft + agent run stores and audit logging for token usage/latency.
++  - Added tests covering tagged Telegram and email-forwarded draft creation.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Schema repair attempts default to tenant llm_runtime; keep tests explicit when forcing fallback.
++  - Draft expiry uses telegram dm_confirmation defaults even for email captures.
+ ---
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cc37f55a3c59acade3584e7c2f59d611fa266d9e..8fbcc949853399245595d9949b223d02f60d8da9
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -25,7 +25,9 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
+     def list_all(self) -> list[TaskDraft]:
+@@ -39,10 +41,14 @@
+ 
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         self._drafts[(draft.tenant_id, draft.draft_id)] = draft
+-        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = draft.draft_id
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
+         return draft
+ 
+-    def find_by_source(self, tenant_id: str, source_type: str, source_record_id: str) -> TaskDraft | None:
++    def find_by_source(
++        self, tenant_id: str, source_type: str, source_record_id: str
++    ) -> TaskDraft | None:
+         key = (tenant_id, source_type, source_record_id)
+         draft_id = self._source_index.get(key)
+         if not draft_id:
+@@ -58,10 +64,6 @@
+ 
+ 
+ def build_expires_at(created_at: datetime, expiry_days: int) -> datetime:
+-    return created_at + timedelta_days(expiry_days)
+-
+-
+-def timedelta_days(days: int) -> datetime:
+-    if days < 0:
++    if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+-    return datetime.fromtimestamp(days * 86400, tz=timezone.utc) - datetime.fromtimestamp(0, tz=timezone.utc)
++    return created_at + timedelta(days=expiry_days)
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 00f835ccbdb67d3ec23228d8ab05330631ba6363..18f09f788f5bf138ec1d94c6297efde58c9b8750
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -9,7 +9,12 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.source_messages import SourceMessage
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore, build_expires_at, new_draft_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
+ from hospo_os.agent_runs import AgentRunEntry, AgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
+@@ -425,7 +430,7 @@
+ def _truncate(text: str, max_len: int) -> str:
+     if len(text) <= max_len:
+         return text
+-    return text[: max_len - 1] + "…"
++    return text[:max_len]
+ 
+ 
+ def _summarize_responses(
+diff --git a/hospo_os/llm/gemini.py b/hospo_os/llm/gemini.py
+index bc2053864e8696189291a123c4a0f68abe991a0b..1cadfba35b44a4c9da2e82158b34af8fb66245bc
+--- a/hospo_os/llm/gemini.py
++++ b/hospo_os/llm/gemini.py
+@@ -92,7 +92,12 @@
+             completion_tokens=_coerce_int(usage_meta.get("candidatesTokenCount")),
+             total_tokens=_coerce_int(usage_meta.get("totalTokenCount")),
+         )
+-        return LlmResponse(output_text=text, model=self._settings.model, usage=usage, raw_response=raw)
++        return LlmResponse(
++            output_text=text,
++            model=self._settings.model,
++            usage=usage,
++            raw_response=raw,
++        )
+ 
+ 
+ class InMemoryLlmClient(LlmClient):
+
+
+thinking
+**Including updated run log in commit**
+
+The run log file was unexpectedly modified after the first commit, likely updated by a process, so I'll stage all changes including this and commit with a new chore message.
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
