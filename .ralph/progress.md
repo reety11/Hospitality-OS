@@ -577,3 +577,36 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Undo windows rely on alerts_inbox defaults; keep tests aligned with config.
   - Run logs can update after commands; plan log-only commits.
 ---
+## [2026-01-28 05:02] - AH-019: P1 unread alert reminder + optional escalation
+Thread: 
+Run: 20260128-044556-22231 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-044556-22231-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-044556-22231-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: d2d43f2 feat(alerts): add unread reminder escalation
+- Post-commit status: clean
+- Verification:
+  - Command: pytest hospo_os/tests/test_action_hub_reminders.py hospo_os/tests/test_action_hub_alert_reminders.py -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-044556-22231-1.md
+  - .ralph/.tmp/story-20260128-044556-22231-1.json
+  - .ralph/.tmp/story-20260128-044556-22231-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-042259-17510-iter-1.log
+  - .ralph/runs/run-20260128-042259-17510-iter-1.md
+  - .ralph/runs/run-20260128-044556-22231-iter-1.log
+  - hospo_os/action_hub/reminders.py
+  - hospo_os/action_hub/telegram_alerts.py
+  - hospo_os/tests/test_action_hub_alert_reminders.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Added alert unread SLA scan to send bounded reminders with Inbox CTA.
+  - Implemented optional escalation reassigning to configured role with audit logging.
+  - Added alert inbox policy parsing for reminder/escalation settings and tests.
+- **Learnings for future iterations:**
+  - Run logs can update after commands; plan log-only commits.
+  - Alert reminders should map alert severities to P-levels for quiet-hours gating.
+---
