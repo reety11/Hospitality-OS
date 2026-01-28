@@ -9,7 +9,11 @@ from hospo_os.action_hub.alerts import (
     InMemoryAlertStore,
 )
 from hospo_os.action_hub.reminders import run_alert_unread_scan
-from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION
+from hospo_os.action_hub.telegram_inbox_constants import (
+    INBOX_FILTER_ALL,
+    INBOX_TAB_ALERTS,
+    build_inbox_open_callback,
+)
 from hospo_os.audit_log import InMemoryAuditLogStore
 from hospo_os.auth.identity import IdentityStore
 from hospo_os.telegram.client import InMemoryTelegramClient
@@ -137,7 +141,9 @@ def test_p1_unread_alert_sends_reminder() -> None:
     message = sent[0]
     assert "Unread alert reminder" in message.text
     assert message.reply_markup is not None
-    assert message.reply_markup[0][0].callback_data == ALERTS_OPEN_ACTION
+    assert message.reply_markup[0][0].callback_data == build_inbox_open_callback(
+        INBOX_TAB_ALERTS, INBOX_FILTER_ALL
+    )
 
     updated = alert_store.get("tenant-1", "alert-1")
     assert updated is not None
@@ -230,7 +236,9 @@ def test_p1_unread_alert_escalates_to_role() -> None:
     message = sent[0]
     assert "Unread alert escalated" in message.text
     assert message.reply_markup is not None
-    assert message.reply_markup[0][0].callback_data == ALERTS_OPEN_ACTION
+    assert message.reply_markup[0][0].callback_data == build_inbox_open_callback(
+        INBOX_TAB_ALERTS, INBOX_FILTER_ALL
+    )
 
     updated = alert_store.get("tenant-1", "alert-3")
     assert updated is not None

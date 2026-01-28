@@ -41,6 +41,7 @@ from hospo_os.action_hub.telegram_confirmation import (
     DraftEditSessionStore,
     GroupAckSettings,
 )
+from hospo_os.action_hub.telegram_inbox import TelegramInboxService
 from hospo_os.action_hub.telegram_tasks import TaskUpdateSessionStore, TelegramTaskService
 from hospo_os.action_hub.telegram_triage import (
     TelegramTriageService,
@@ -381,6 +382,7 @@ class TelegramWebhookHandler:
         self._triage = None
         self._alerts = None
         self._home_panel = None
+        self._inbox = None
         if (
             self._draft_store
             and self._task_store
@@ -441,6 +443,17 @@ class TelegramWebhookHandler:
                 audit_log=self._audit_log,
                 policy_provider=self._policy_provider,
                 state_store=self._home_panel_store,
+            )
+        if self._telegram_client:
+            self._inbox = TelegramInboxService(
+                alert_store=self._alert_store,
+                candidate_store=self._candidate_store,
+                draft_store=self._draft_store,
+                task_store=self._task_store,
+                telegram_client=self._telegram_client,
+                audit_log=self._audit_log,
+                identity_store=self._identity_store,
+                policy_provider=self._policy_provider,
             )
 
     def handle_update(
@@ -613,6 +626,18 @@ class TelegramWebhookHandler:
         if (
             isinstance(data, str)
             and (result is None or result.get("status") == "ignored")
+            and self._inbox
+        ):
+            result = self._inbox.handle_callback(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                chat_id=chat_id,
+                message_id=message_id,
+                callback_data=data,
+            )
+        if (
+            isinstance(data, str)
+            and (result is None or result.get("status") == "ignored")
             and self._triage
         ):
             result = self._triage.handle_callback(
@@ -691,6 +716,16 @@ class TelegramWebhookHandler:
                 )
                 if update_result:
                     return {"task_update": update_result}
+            if self._inbox:
+                inbox_command = self._inbox.handle_command(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    chat_id=chat_id or from_id,
+                    site_id=site_id,
+                    text=text,
+                )
+                if inbox_command:
+                    return {"command": inbox_command}
             if self._triage:
                 triage_command = self._triage.handle_command(
                     tenant_id=tenant_id,

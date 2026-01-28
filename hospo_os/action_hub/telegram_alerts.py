@@ -17,7 +17,16 @@ from hospo_os.action_hub.alerts import (
 )
 from hospo_os.action_hub.history_links import build_alert_history_link, history_settings_from_policy
 from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
-from hospo_os.action_hub.telegram_tasks import build_task_card, build_task_update_buttons
+from hospo_os.action_hub.telegram_inbox_constants import (
+    INBOX_FILTER_ALL,
+    INBOX_TAB_REVIEW,
+    build_inbox_open_callback,
+)
+from hospo_os.action_hub.telegram_tasks import (
+    TASKS_OPEN_ACTION,
+    build_task_card,
+    build_task_update_buttons,
+)
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
 from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
@@ -1049,9 +1058,15 @@ def build_home_panel_text(alert_badge_count: int) -> str:
 
 
 def build_home_panel_buttons(alert_badge_count: int) -> list[list[TelegramInlineButton]]:
-    label = f"Inbox (Alerts) ({alert_badge_count})"
+    label = f"Inbox ({alert_badge_count})"
     return [
-        [TelegramInlineButton(text=label, callback_data=ALERTS_OPEN_ACTION)],
+        [
+            TelegramInlineButton(text="To-Do", callback_data=TASKS_OPEN_ACTION),
+            TelegramInlineButton(
+                text=label,
+                callback_data=build_inbox_open_callback(INBOX_TAB_REVIEW, INBOX_FILTER_ALL),
+            ),
+        ],
     ]
 
 
@@ -1112,6 +1127,9 @@ def render_alert_list(
     page: int,
     settings: AlertListSettings,
     actor_id: str,
+    *,
+    open_callback_builder: Callable[[Alert, int], str] | None = None,
+    page_callback_builder: Callable[[int], str] | None = None,
 ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
     builder = shared_builder()
     total_alerts = len(alerts)
@@ -1136,17 +1154,29 @@ def render_alert_list(
         if view_more:
             lines.append(view_more)
 
+    if open_callback_builder is None:
+
+        def open_callback_builder(alert: Alert, current_page: int) -> str:
+            return f"{ALERT_OPEN_ACTION}:{alert.alert_id}:{current_page}"
+
+    if page_callback_builder is None:
+
+        def page_callback_builder(target_page: int) -> str:
+            return f"{ALERTS_PAGE_ACTION}:{target_page}"
+
     buttons: list[list[TelegramInlineButton]] = []
     for idx, alert in enumerate(page_alerts, start=start + 1):
         buttons.append(
             [
                 TelegramInlineButton(
                     text=f"Open {idx}",
-                    callback_data=f"{ALERT_OPEN_ACTION}:{alert.alert_id}:{page}",
+                    callback_data=open_callback_builder(alert, page),
                 )
             ]
         )
-    pagination = build_alert_pagination_buttons(page, total_pages)
+    pagination = build_alert_pagination_buttons(
+        page, total_pages, callback_builder=page_callback_builder
+    )
     if pagination:
         buttons.append(pagination)
     reply_markup = buttons or None
@@ -1158,6 +1188,8 @@ def render_alert_detail(
     alert: Alert,
     settings: AlertsInboxSettings,
     page: int,
+    *,
+    back_callback_builder: Callable[[str, int], str] | None = None,
 ) -> tuple[str, list[list[TelegramInlineButton]] | None]:
     lines = [
         "Alert Detail",
@@ -1175,6 +1207,11 @@ def render_alert_detail(
         lines.append("Evidence:")
         lines.extend(f"- {ref}" for ref in evidence)
     lines.append(f"Alert ID: {alert.alert_id}")
+
+    if back_callback_builder is None:
+
+        def back_callback_builder(alert_id: str, current_page: int) -> str:
+            return f"{ALERT_BACK_ACTION}:{alert_id}:{current_page}"
 
     buttons: list[list[TelegramInlineButton]] = []
     action_row: list[TelegramInlineButton] = [
@@ -1201,25 +1238,31 @@ def render_alert_detail(
     buttons.append(
         [
             TelegramInlineButton(
-                text="Back", callback_data=f"{ALERT_BACK_ACTION}:{alert.alert_id}:{page}"
+                text="Back", callback_data=back_callback_builder(alert.alert_id, page)
             )
         ]
     )
     return "\n".join(lines), buttons
 
 
-def build_alert_pagination_buttons(page: int, total_pages: int) -> list[TelegramInlineButton]:
+def build_alert_pagination_buttons(
+    page: int,
+    total_pages: int,
+    *,
+    callback_builder: Callable[[int], str] | None = None,
+) -> list[TelegramInlineButton]:
     buttons: list[TelegramInlineButton] = []
     if total_pages <= 1:
         return buttons
+    if callback_builder is None:
+
+        def callback_builder(target_page: int) -> str:
+            return f"{ALERTS_PAGE_ACTION}:{target_page}"
+
     if page > 1:
-        buttons.append(
-            TelegramInlineButton(text="Prev", callback_data=f"{ALERTS_PAGE_ACTION}:{page - 1}")
-        )
+        buttons.append(TelegramInlineButton(text="Prev", callback_data=callback_builder(page - 1)))
     if page < total_pages:
-        buttons.append(
-            TelegramInlineButton(text="Next", callback_data=f"{ALERTS_PAGE_ACTION}:{page + 1}")
-        )
+        buttons.append(TelegramInlineButton(text="Next", callback_data=callback_builder(page + 1)))
     return buttons
 
 

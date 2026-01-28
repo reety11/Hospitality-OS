@@ -13,8 +13,12 @@ from hospo_os.action_hub.alerts import (
 from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
 from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
 from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore
-from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION
 from hospo_os.action_hub.telegram_inbound import TelegramWebhookHandler, TelegramWebhookSettings
+from hospo_os.action_hub.telegram_inbox_constants import (
+    INBOX_FILTER_ALL,
+    INBOX_TAB_ALERTS,
+    build_inbox_open_callback,
+)
 from hospo_os.audit_log import InMemoryAuditLogStore
 from hospo_os.auth.identity import IdentityStore
 from hospo_os.idempotency.store import IdempotencyStore
@@ -183,8 +187,8 @@ def test_home_panel_badge_counts_unhandled_alerts() -> None:
 
     sent = telegram_client.list_sent()
     assert sent
-    inbox_button = sent[0].reply_markup[0][0]
-    assert "Inbox (Alerts)" in inbox_button.text
+    inbox_button = sent[0].reply_markup[0][1]
+    assert "Inbox" in inbox_button.text
     assert "2" in inbox_button.text
 
 
@@ -213,7 +217,7 @@ def test_alerts_list_open_back_marks_read() -> None:
     callback = _callback_update(
         611,
         "cb-alerts",
-        data=ALERTS_OPEN_ACTION,
+        data=build_inbox_open_callback(INBOX_TAB_ALERTS, INBOX_FILTER_ALL),
         chat_id=42,
         message_id=home_message.message_id,
         from_id=42,
@@ -231,10 +235,10 @@ def test_alerts_list_open_back_marks_read() -> None:
     assert "Alerts Inbox" in list_message.text
     titles = ["First alert", "Second alert", "Third alert"]
     present = [title for title in titles if title in list_message.text]
-    assert len(present) == 2
+    assert len(present) == 3
 
-    open_button = list_message.reply_markup[0][0]
-    alert_id = open_button.callback_data.split(":")[1]
+    open_button = list_message.reply_markup[1][0]
+    alert_id = open_button.callback_data.split(":")[3]
     open_callback = _callback_update(
         612,
         "cb-open",
@@ -257,7 +261,9 @@ def test_alerts_list_open_back_marks_read() -> None:
     assert "Evidence:" in detail_message.text
     assert any(btn.text == "Create task" for row in detail_message.reply_markup for btn in row)
 
-    back_button = detail_message.reply_markup[-1][0]
+    back_button = [btn for row in detail_message.reply_markup for btn in row if btn.text == "Back"][
+        0
+    ]
     back_callback = _callback_update(
         613,
         "cb-back",
@@ -308,7 +314,7 @@ def test_assign_routes_alert_to_another_user() -> None:
     callback = _callback_update(
         621,
         "cb-alerts",
-        data=ALERTS_OPEN_ACTION,
+        data=build_inbox_open_callback(INBOX_TAB_ALERTS, INBOX_FILTER_ALL),
         chat_id=42,
         message_id=home_message.message_id,
         from_id=42,
@@ -320,7 +326,7 @@ def test_assign_routes_alert_to_another_user() -> None:
         secret_token="secret",
     )
     list_message = telegram_client.list_sent()[1]
-    open_button = list_message.reply_markup[0][0]
+    open_button = list_message.reply_markup[1][0]
     handler.handle_update(
         tenant_id="tenant-1",
         site_id=None,
@@ -373,7 +379,7 @@ def test_assign_routes_alert_to_another_user() -> None:
         secret_token="secret",
     )
     target_home = telegram_client.list_sent()[-1]
-    target_inbox_button = target_home.reply_markup[0][0]
+    target_inbox_button = target_home.reply_markup[0][1]
     handler.handle_update(
         tenant_id="tenant-1",
         site_id=None,
@@ -387,7 +393,22 @@ def test_assign_routes_alert_to_another_user() -> None:
         ),
         secret_token="secret",
     )
-    target_list = telegram_client.list_sent()[-1]
+    inbox_message = telegram_client.list_sent()[-1]
+    alerts_tab = inbox_message.reply_markup[0][1]
+    handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=_callback_update(
+            627,
+            "cb-target-alerts-tab",
+            data=alerts_tab.callback_data,
+            chat_id=99,
+            message_id=inbox_message.message_id,
+            from_id=99,
+        ),
+        secret_token="secret",
+    )
+    target_list = telegram_client.list_edits()[-1]
     assert "Assign me" in target_list.text
 
 
@@ -417,7 +438,7 @@ def test_create_task_from_alert() -> None:
         update=_callback_update(
             631,
             "cb-alerts",
-            data=ALERTS_OPEN_ACTION,
+            data=build_inbox_open_callback(INBOX_TAB_ALERTS, INBOX_FILTER_ALL),
             chat_id=42,
             message_id=home_message.message_id,
             from_id=42,
@@ -425,7 +446,7 @@ def test_create_task_from_alert() -> None:
         secret_token="secret",
     )
     list_message = telegram_client.list_sent()[1]
-    open_button = list_message.reply_markup[0][0]
+    open_button = list_message.reply_markup[1][0]
     handler.handle_update(
         tenant_id="tenant-1",
         site_id=None,
@@ -488,7 +509,7 @@ def test_alert_dismiss_confirmation_and_undo() -> None:
         update=_callback_update(
             641,
             "cb-alerts",
-            data=ALERTS_OPEN_ACTION,
+            data=build_inbox_open_callback(INBOX_TAB_ALERTS, INBOX_FILTER_ALL),
             chat_id=42,
             message_id=home_message.message_id,
             from_id=42,
@@ -496,7 +517,7 @@ def test_alert_dismiss_confirmation_and_undo() -> None:
         secret_token="secret",
     )
     list_message = telegram_client.list_sent()[1]
-    open_button = list_message.reply_markup[0][0]
+    open_button = list_message.reply_markup[1][0]
     handler.handle_update(
         tenant_id="tenant-1",
         site_id=None,

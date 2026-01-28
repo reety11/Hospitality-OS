@@ -180,13 +180,13 @@ def test_triage_command_sends_paginated_list() -> None:
     sent = telegram_client.list_sent()
     assert len(sent) == 1
     message = sent[0]
-    assert "Candidate Triage" in message.text
+    assert "Inbox Review (Triage)" in message.text
     assert "Fix freezer" in message.text
     assert "Clean storage" in message.text
-    assert "Order filters" not in message.text
+    assert "Order filters" in message.text
     assert message.reply_markup is not None
     callback_data = [btn.callback_data for row in message.reply_markup for btn in row]
-    assert "triage_page:2" in callback_data
+    assert any(data.startswith("inbox_item:review:triage:") for data in callback_data)
 
 
 def test_triage_accept_creates_task() -> None:

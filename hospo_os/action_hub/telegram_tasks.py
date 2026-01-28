@@ -21,6 +21,7 @@ TASK_REASSIGN_ACTION = "task_reassign_request"
 LIST_PAGE_ACTION = "list_page"
 TASK_UNDO_ACTION = "task_undo"
 TASK_HISTORY_ACTION = "task_history"
+TASKS_OPEN_ACTION = "tasks_open"
 
 TASK_LIST_KIND = "mytasks"
 
@@ -128,50 +129,13 @@ class TelegramTaskService:
             return None
         if not _is_mytasks_command(text):
             return None
-        binding = self._resolve_binding(tenant_id, actor_id)
-        if not binding:
-            self._telegram.send_message(
-                chat_id=actor_id,
-                text="Please complete onboarding before using /mytasks.",
-            )
-            self._log_audit(
-                tenant_id=tenant_id,
-                site_id=site_id,
-                actor_id=actor_id,
-                action="task_list",
-                status="denied",
-                message="User not onboarded",
-                payload={"command": "/mytasks"},
-            )
-            return {"command": "mytasks", "status": "denied"}
-
-        resolved_site_id = site_id or _default_site(binding)
-        settings = self._resolve_task_list_settings(tenant_id, resolved_site_id)
-        tasks = self._list_tasks_for_binding(tenant_id, binding)
-        page = 1
-        text, buttons, page_info = render_task_list(tasks, page, settings)
-        message = self._telegram.send_message(
-            chat_id=chat_id,
-            text=text,
-            reply_markup=buttons,
-        )
-        self._log_audit(
+        return self._send_task_list(
             tenant_id=tenant_id,
-            site_id=resolved_site_id,
             actor_id=actor_id,
-            action="task_list",
-            status="success",
-            message=None,
-            payload={
-                "command": "/mytasks",
-                "page": page,
-                "page_size": settings.page_size,
-                "total_tasks": len(tasks),
-                "total_pages": page_info["total_pages"],
-                "message_id": message.message_id,
-            },
+            chat_id=chat_id,
+            site_id=site_id,
+            command="/mytasks",
         )
-        return {"command": "mytasks", "status": "sent", **page_info}
 
     def handle_update_response(
         self,
@@ -295,6 +259,14 @@ class TelegramTaskService:
                 tenant_id=tenant_id,
                 actor_id=actor_id,
                 task_id=task_id,
+            )
+        if action == TASKS_OPEN_ACTION:
+            return self._send_task_list(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                chat_id=chat_id,
+                site_id=None,
+                command=TASKS_OPEN_ACTION,
             )
         if action == LIST_PAGE_ACTION and len(parts) == 3:
             kind = parts[1].strip()
@@ -581,6 +553,60 @@ class TelegramTaskService:
             payload={"page": page_info["page"], "total_pages": page_info["total_pages"]},
         )
         return {"status": "updated", **page_info}
+
+    def _send_task_list(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str,
+        chat_id: str,
+        site_id: str | None,
+        command: str,
+    ) -> dict[str, Any]:
+        binding = self._resolve_binding(tenant_id, actor_id)
+        if not binding:
+            self._telegram.send_message(
+                chat_id=actor_id,
+                text="Please complete onboarding before using /mytasks.",
+            )
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                actor_id=actor_id,
+                action="task_list",
+                status="denied",
+                message="User not onboarded",
+                payload={"command": command},
+            )
+            return {"command": "mytasks", "status": "denied"}
+
+        resolved_site_id = site_id or _default_site(binding)
+        settings = self._resolve_task_list_settings(tenant_id, resolved_site_id)
+        tasks = self._list_tasks_for_binding(tenant_id, binding)
+        page = 1
+        text, buttons, page_info = render_task_list(tasks, page, settings)
+        message = self._telegram.send_message(
+            chat_id=chat_id,
+            text=text,
+            reply_markup=buttons,
+        )
+        self._log_audit(
+            tenant_id=tenant_id,
+            site_id=resolved_site_id,
+            actor_id=actor_id,
+            action="task_list",
+            status="success",
+            message=None,
+            payload={
+                "command": command,
+                "page": page,
+                "page_size": settings.page_size,
+                "total_tasks": len(tasks),
+                "total_pages": page_info["total_pages"],
+                "message_id": message.message_id,
+            },
+        )
+        return {"command": "mytasks", "status": "sent", **page_info}
 
     def _resolve_task_list_settings(self, tenant_id: str, site_id: str | None) -> TaskListSettings:
         policy: Mapping[str, Any] = {}

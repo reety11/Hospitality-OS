@@ -9,9 +9,11 @@ from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, 
 from hospo_os.action_hub.config import get_effective_config
 from hospo_os.action_hub.monitoring import log_sla_scan_run
 from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
-from hospo_os.action_hub.telegram_alerts import (
-    ALERTS_OPEN_ACTION,
-    alerts_inbox_settings_from_policy,
+from hospo_os.action_hub.telegram_alerts import alerts_inbox_settings_from_policy
+from hospo_os.action_hub.telegram_inbox_constants import (
+    INBOX_FILTER_ALL,
+    INBOX_TAB_ALERTS,
+    build_inbox_open_callback,
 )
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.auth.identity import IdentityStore
@@ -1163,7 +1165,14 @@ def _build_alert_escalation_message(alert: Alert, target_role: str) -> str:
 
 
 def _build_alert_reminder_buttons() -> list[list[TelegramInlineButton]]:
-    return [[TelegramInlineButton(text="Open Inbox", callback_data=ALERTS_OPEN_ACTION)]]
+    return [
+        [
+            TelegramInlineButton(
+                text="Open Inbox",
+                callback_data=build_inbox_open_callback(INBOX_TAB_ALERTS, INBOX_FILTER_ALL),
+            )
+        ]
+    ]
 
 
 def _alert_created_at(alert: Alert) -> datetime:
