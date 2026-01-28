@@ -1676,4 +1676,204 @@ thinking
 
 I've settled on `feat(platform): add onboarding README and healthz` with a body noting lint formatting fixes; now staging all changes including formatting to prep for commit after a brief mental audit per guidelines.
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 94ms:
+
+file update:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index c70afe5ccdd3e4ef86e7ad49c84175a900832989..b7327b67261ee7313e590f7e9d6ade11fef5e362
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -87,7 +87,7 @@
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+-        return {"ok": True, "agent": "cadence_engine"}
++        return {"ok": True}
+ 
+     @app.post("/integrations/telegram/webhook")
+     async def telegram_webhook(
+diff --git a/hospo_os/cadence_engine/shift_report_flow.py b/hospo_os/cadence_engine/shift_report_flow.py
+index 5a11b36ac6900927e14dc1d19c22efb76ea37f25..d7bee867609d65fbeaed913ca459f88c04bbbc97
+--- a/hospo_os/cadence_engine/shift_report_flow.py
++++ b/hospo_os/cadence_engine/shift_report_flow.py
+@@ -1844,7 +1844,12 @@
+ 
+         answers = _normalise_module_answers(section.module_answers_json)
+         audio_refs = _normalise_audio_refs(section.audio_refs_json)
+-        review_text = _build_review_text(report=report, section=section, modules=modules, answers=answers)
++        review_text = _build_review_text(
++            report=report,
++            section=section,
++            modules=modules,
++            answers=answers,
++        )
+         voice_settings = self._resolve_voice_settings(report.tenant_id, report.site_id)
+         buttons = _build_review_buttons(
+             report=report,
+
+
+thinking
+**Committing onboarding docs and healthz standardization**
+exec
+/bin/zsh -lc 'git commit -m "$(cat <<'"'EOF'
+feat(platform): add onboarding README and healthz
+
+- Document onboarding scope and Telegram/connector touchpoints
+- Standardize /healthz to return ok-only payload
+- Resolve ruff formatting for shift report flow/tests
+
+Reference: ONB-001
+EOF
+)\"" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 86ms:
+[main d2b5f34] feat(platform): add onboarding README and healthz
+ 14 files changed, 3906 insertions(+), 14 deletions(-)
+ create mode 100644 .ralph/.tmp/prompt-20260128-134927-31474-1.md
+ create mode 100644 .ralph/.tmp/story-20260128-134927-31474-1.json
+ create mode 100644 .ralph/.tmp/story-20260128-134927-31474-1.md
+ create mode 100644 .ralph/runs/run-20260128-132003-26610-iter-1.md
+ create mode 100644 .ralph/runs/run-20260128-134927-31474-iter-1.log
+ create mode 100644 hospo_os/onboarding/README.md
+file update:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index c70afe5ccdd3e4ef86e7ad49c84175a900832989..b7327b67261ee7313e590f7e9d6ade11fef5e362
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -87,7 +87,7 @@
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+-        return {"ok": True, "agent": "cadence_engine"}
++        return {"ok": True}
+ 
+     @app.post("/integrations/telegram/webhook")
+     async def telegram_webhook(
+diff --git a/hospo_os/cadence_engine/shift_report_flow.py b/hospo_os/cadence_engine/shift_report_flow.py
+index 5a11b36ac6900927e14dc1d19c22efb76ea37f25..d7bee867609d65fbeaed913ca459f88c04bbbc97
+--- a/hospo_os/cadence_engine/shift_report_flow.py
++++ b/hospo_os/cadence_engine/shift_report_flow.py
+@@ -1844,7 +1844,12 @@
+ 
+         answers = _normalise_module_answers(section.module_answers_json)
+         audio_refs = _normalise_audio_refs(section.audio_refs_json)
+-        review_text = _build_review_text(report=report, section=section, modules=modules, answers=answers)
++        review_text = _build_review_text(
++            report=report,
++            section=section,
++            modules=modules,
++            answers=answers,
++        )
+         voice_settings = self._resolve_voice_settings(report.tenant_id, report.site_id)
+         buttons = _build_review_buttons(
+             report=report,
+
+
+thinking
+**Verifying clean status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 55ms:
+ M .ralph/runs/run-20260128-134927-31474-iter-1.log
+file update:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index c70afe5ccdd3e4ef86e7ad49c84175a900832989..b7327b67261ee7313e590f7e9d6ade11fef5e362
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -87,7 +87,7 @@
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+-        return {"ok": True, "agent": "cadence_engine"}
++        return {"ok": True}
+ 
+     @app.post("/integrations/telegram/webhook")
+     async def telegram_webhook(
+diff --git a/hospo_os/cadence_engine/shift_report_flow.py b/hospo_os/cadence_engine/shift_report_flow.py
+index 5a11b36ac6900927e14dc1d19c22efb76ea37f25..d7bee867609d65fbeaed913ca459f88c04bbbc97
+--- a/hospo_os/cadence_engine/shift_report_flow.py
++++ b/hospo_os/cadence_engine/shift_report_flow.py
+@@ -1844,7 +1844,12 @@
+ 
+         answers = _normalise_module_answers(section.module_answers_json)
+         audio_refs = _normalise_audio_refs(section.audio_refs_json)
+-        review_text = _build_review_text(report=report, section=section, modules=modules, answers=answers)
++        review_text = _build_review_text(
++            report=report,
++            section=section,
++            modules=modules,
++            answers=answers,
++        )
+         voice_settings = self._resolve_voice_settings(report.tenant_id, report.site_id)
+         buttons = _build_review_buttons(
+             report=report,
+
+
+thinking
+**Resolving post-commit file changes**
+
+The commit command likely triggered an update to the run log file, causing uncommitted changes afterward. To comply with the requirement that all run changes be committed without amending, I'll stage and create a new commit for the updated run log after verifying the diff.
+exec
+/bin/zsh -lc 'git diff -- .ralph/runs/run-20260128-134927-31474-iter-1.log | head -n 40' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 63ms:
+diff --git a/.ralph/runs/run-20260128-134927-31474-iter-1.log b/.ralph/runs/run-20260128-134927-31474-iter-1.log
+index 9f6a4fb..e27a6a6 100644
+--- a/.ralph/runs/run-20260128-134927-31474-iter-1.log
++++ b/.ralph/runs/run-20260128-134927-31474-iter-1.log
+@@ -1676,4 +1676,139 @@ thinking
+ 
+ I've settled on `feat(platform): add onboarding README and healthz` with a body noting lint formatting fixes; now staging all changes including formatting to prep for commit after a brief mental audit per guidelines.
+ exec
+-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+\ No newline at end of file
++/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 94ms:
++
++file update:
++diff --git a/hospo_os/app.py b/hospo_os/app.py
++index c70afe5ccdd3e4ef86e7ad49c84175a900832989..b7327b67261ee7313e590f7e9d6ade11fef5e362
++--- a/hospo_os/app.py
+++++ b/hospo_os/app.py
++@@ -87,7 +87,7 @@
++ 
++     @app.get("/healthz")
+file update:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index c70afe5ccdd3e4ef86e7ad49c84175a900832989..b7327b67261ee7313e590f7e9d6ade11fef5e362
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -87,7 +87,7 @@
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+-        return {"ok": True, "agent": "cadence_engine"}
++        return {"ok": True}
+ 
+     @app.post("/integrations/telegram/webhook")
+     async def telegram_webhook(
+diff --git a/hospo_os/cadence_engine/shift_report_flow.py b/hospo_os/cadence_engine/shift_report_flow.py
+index 5a11b36ac6900927e14dc1d19c22efb76ea37f25..d7bee867609d65fbeaed913ca459f88c04bbbc97
+--- a/hospo_os/cadence_engine/shift_report_flow.py
++++ b/hospo_os/cadence_engine/shift_report_flow.py
+@@ -1844,7 +1844,12 @@
+ 
+         answers = _normalise_module_answers(section.module_answers_json)
+         audio_refs = _normalise_audio_refs(section.audio_refs_json)
+-        review_text = _build_review_text(report=report, section=section, modules=modules, answers=answers)
++        review_text = _build_review_text(
++            report=report,
++            section=section,
++            modules=modules,
++            answers=answers,
++        )
+         voice_settings = self._resolve_voice_settings(report.tenant_id, report.site_id)
+         buttons = _build_review_buttons(
+             report=report,
+
+
+
+thinking
+**Deciding commit timing for run log**
+
+The run log update should be staged and committed now per Step 10, but since the progress log appends after this commit, it will require a separate update later; I'll commit run log changes first and handle progress log updates afterward.
+thinking
+**Planning multiple commits for run and progress logs**
+
+Run log changes must be committed now to ensure a clean working tree after Step 10, then progress updates and related logs appended in Step 11 will dirty the tree and require a separate commit afterward per instructions.
+exec
+/bin/zsh -lc 'git add .ralph/runs/run-20260128-134927-31474-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
