@@ -1098,3 +1098,41 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Useful context
   - Uvicorn is required locally for browser-based UI verification.
 ---
+## [2026-01-28 12:00:09] - CE-012: Weekly review prompt (Telegram) + snapshot metrics + versioned submission + Action Hub follow-ups
+Thread: 
+Run: 20260128-113522-8322 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-113522-8322-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-113522-8322-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 23313ef feat(cadence): add weekly review flow
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-113522-8322-1.md
+  - .ralph/.tmp/story-20260128-113522-8322-1.json
+  - .ralph/.tmp/story-20260128-113522-8322-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-110320-742-iter-1.log
+  - .ralph/runs/run-20260128-110320-742-iter-1.md
+  - .ralph/runs/run-20260128-113522-8322-iter-1.log
+  - .ralph/runs/run-20260128-113522-8322-iter-1.md
+  - hospo_os/cadence_engine/telegram_inbound.py
+  - hospo_os/cadence_engine/weekly_review_flow.py
+  - hospo_os/tests/test_cadence_engine_weekly_review.py
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+- What was implemented
+  - Added weekly review prompt scheduling helper and manual /weeklyreview command flow in Telegram.
+  - Built weekly review snapshot computation (sales, covers, SPH, labour proxy, forecast variance) with versioned submission storage.
+  - Emitted Action Hub follow-up candidates from the actions module only and added contract tests.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Weekly review flow mirrors shift report DM session handling with lighter state.
+  - Gotchas encountered
+  - Run logs update on every tool call; keep commit sequencing tight.
+  - Useful context
+  - Sharing forecast actuals/versions stores keeps weekly review snapshots consistent.
+---
