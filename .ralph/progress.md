@@ -338,3 +338,37 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - **Learnings for future iterations:**
   - /mytasks pagination uses capture.telegram.task_list settings.
 ---
+## [2026-01-28 02:24:23] - AH-011: Candidate triage DM flows: /triage list and Accept/Merge/Dismiss inline actions
+Thread: 
+Run: 20260128-020752-90034 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-020752-90034-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-020752-90034-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 2c811a4 feat(action-hub): add triage dm flows
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-020752-90034-1.md
+  - .ralph/.tmp/story-20260128-020752-90034-1.json
+  - .ralph/.tmp/story-20260128-020752-90034-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-015710-88309-iter-1.log
+  - .ralph/runs/run-20260128-015710-88309-iter-1.md
+  - .ralph/runs/run-20260128-020752-90034-iter-1.log
+  - hospo_os/action_hub/candidates.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/action_hub/telegram_triage.py
+  - hospo_os/tests/test_action_hub_telegram_triage.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Added candidate storage plus Telegram /triage list with pagination and inline Accept/Merge/Dismiss actions.
+  - Implemented candidate accept/merge/dismiss flows with evidence merging, idempotency checks, and audit logging.
+  - Integrated triage handling into webhook routing and covered flows with new tests.
+- **Learnings for future iterations:**
+  - Triage pagination can be configured via capture.telegram.triage_list policy settings.
+  - Merge flow benefits from prompting for a task ID before applying evidence updates.
+---
