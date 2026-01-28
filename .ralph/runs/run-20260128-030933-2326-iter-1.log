@@ -23017,4 +23017,1533 @@ thinking
 
 I'll stage and commit the run log now as the last tool command, then stop running commands to avoid further log changes and preserve a clean working tree for the final state.
 exec
-/bin/zsh -lc 'git add .ralph/runs/run-20260128-030933-2326-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/runs/run-20260128-030933-2326-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 90ms:
+
+file update:
+diff --git a/hospo_os/action_hub/metrics.py b/hospo_os/action_hub/metrics.py
+index b8ec496f1bbb4664cffcb8b02238d07b83c2675d..c980adb49c7a07ba7b6ef209280b99c27efbf609
+--- a/hospo_os/action_hub/metrics.py
++++ b/hospo_os/action_hub/metrics.py
+@@ -9,8 +9,8 @@
+ from hospo_os.action_hub.monitoring import scan_monitoring_alerts
+ from hospo_os.action_hub.task_drafts import TaskDraftStore
+ from hospo_os.action_hub.tasks import TaskStore
++from hospo_os.action_hub.telegram_tasks import OPEN_STATUSES
+ from hospo_os.action_hub.telegram_triage import PENDING_TRIAGE_STATUSES
+-from hospo_os.action_hub.telegram_tasks import OPEN_STATUSES
+ from hospo_os.audit_log import AuditLogStore
+ from hospo_os.auth.rbac import normalize_role
+ 
+@@ -148,7 +148,10 @@
+ 
+         return {
+             "generated_at": now.isoformat(),
+-            "groups": sorted(result_groups, key=lambda item: (item["site_id"] or "", item["role"] or "")),
++            "groups": sorted(
++                result_groups,
++                key=lambda item: (item["site_id"] or "", item["role"] or ""),
++            ),
+             "monitoring_alerts": [alert.as_dict() for alert in alerts],
+         }
+ 
+@@ -161,7 +164,9 @@
+     audit_log: AuditLogStore | None
+ 
+ 
+-def build_action_hub_metrics_service(*, sources: ActionHubMetricsSources) -> ActionHubMetricsService:
++def build_action_hub_metrics_service(
++    *, sources: ActionHubMetricsSources
++) -> ActionHubMetricsService:
+     return ActionHubMetricsService(
+         task_store=sources.task_store,
+         candidate_store=sources.candidate_store,
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 6e9264870b2c53f1c1109cd313f2f608ed894dfe..ddb9da4c7517e4505476674cb3284a3dea708e15
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -6,6 +6,7 @@
+ from zoneinfo import ZoneInfo
+ 
+ from hospo_os.action_hub.config import get_effective_config
++from hospo_os.action_hub.monitoring import log_sla_scan_run
+ from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+@@ -192,159 +193,192 @@
+     now_utc: datetime | None = None,
+ ) -> list[SlaDelivery]:
+     now = now_utc or datetime.now(timezone.utc)
+-    tasks = [task for task in task_store.list_all() if task.tenant_id == tenant_id]
+-    tasks = [task for task in tasks if task.status in OPEN_STATUSES]
+-    if not tasks:
+-        return []
++    try:
++        tasks = [task for task in task_store.list_all() if task.tenant_id == tenant_id]
++        tasks = [task for task in tasks if task.status in OPEN_STATUSES]
++        if not tasks:
++            log_sla_scan_run(
++                audit_log=audit_log,
++                tenant_id=tenant_id,
++                site_id=None,
++                status="success",
++                message="No open tasks",
++                payload={"task_count": 0},
++                now=now,
++            )
++            return []
+ 
+-    builder = TelegramMessageBuilder()
+-    bundles: dict[tuple[str, str, str], NotificationBundle] = {}
+-    deliveries: list[SlaDelivery] = []
++        builder = TelegramMessageBuilder()
++        bundles: dict[tuple[str, str, str], NotificationBundle] = {}
++        deliveries: list[SlaDelivery] = []
+ 
+-    tasks_by_site: dict[str | None, list[Task]] = {}
+-    for task in tasks:
+-        tasks_by_site.setdefault(task.site_id, []).append(task)
++        tasks_by_site: dict[str | None, list[Task]] = {}
++        for task in tasks:
++            tasks_by_site.setdefault(task.site_id, []).append(task)
+ 
+-    for site_id, site_tasks in tasks_by_site.items():
+-        policy = _resolve_action_hub_policy(tenant_id, site_id, policy_provider)
+-        reminders = _policy_section(policy, "reminders")
+-        due_soon = _policy_section(reminders, "due_soon_nudges")
+-        escalation_cfg = _policy_section(policy, "escalation")
+-        ack_cfg = _policy_section(policy, "acknowledgement")
++        for site_id, site_tasks in tasks_by_site.items():
++            policy = _resolve_action_hub_policy(tenant_id, site_id, policy_provider)
++            reminders = _policy_section(policy, "reminders")
++            due_soon = _policy_section(reminders, "due_soon_nudges")
++            escalation_cfg = _policy_section(policy, "escalation")
++            ack_cfg = _policy_section(policy, "acknowledgement")
+ 
+-        if not _bool(escalation_cfg.get("enabled"), True) and not _bool(
+-            due_soon.get("enabled"), True
+-        ):
+-            continue
++            if not _bool(escalation_cfg.get("enabled"), True) and not _bool(
++                due_soon.get("enabled"), True
++            ):
++                continue
+ 
+-        effective = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
+-        if not _notification_channel_enabled(effective):
+-            continue
++            effective = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
++            if not _notification_channel_enabled(effective):
++                continue
+ 
+-        tz = _resolve_timezone(tenant_id, site_id, effective_config_provider)
+-        now_local = now.astimezone(tz)
+-        notification_policy = notification_policy_from_config(effective)
+-        service_windows = service_windows_from_config(effective)
++            tz = _resolve_timezone(tenant_id, site_id, effective_config_provider)
++            now_local = now.astimezone(tz)
++            notification_policy = notification_policy_from_config(effective)
++            service_windows = service_windows_from_config(effective)
+ 
+-        for task in site_tasks:
+-            meta = task_meta_store.get(tenant_id, task.task_id)
+-            if not meta:
+-                meta = _default_task_meta(task, now)
++            for task in site_tasks:
++                meta = task_meta_store.get(tenant_id, task.task_id)
++                if not meta:
++                    meta = _default_task_meta(task, now)
+ 
+-            meta = _update_ack_state(task, meta, ack_cfg, now, tz)
+-            task_meta_store.upsert(meta)
++                meta = _update_ack_state(task, meta, ack_cfg, now, tz)
++                task_meta_store.upsert(meta)
+ 
+-            nudge_target = None
+-            if _bool(due_soon.get("enabled"), True):
+-                if _task_due_within_hours(
+-                    task,
+-                    now,
+-                    tz,
+-                    _int(due_soon.get("send_when_due_within_hours"), 72),
+-                ):
+-                    if meta.ack_status == "pending":
+-                        if _nudge_gap_ok(
+-                            task,
+-                            now,
+-                            _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72),
+-                        ):
+-                            nudge_target = _resolve_recipient(tenant_id, task, identity_store)
++                nudge_target = None
++                if _bool(due_soon.get("enabled"), True):
++                    if _task_due_within_hours(
++                        task,
++                        now,
++                        tz,
++                        _int(due_soon.get("send_when_due_within_hours"), 72),
++                    ):
++                        if meta.ack_status == "pending":
++                            if _nudge_gap_ok(
++                                task,
++                                now,
++                                _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72),
++                            ):
++                                nudge_target = _resolve_recipient(tenant_id, task, identity_store)
++
++                escalation_item = None
++                if _bool(escalation_cfg.get("enabled"), True):
++                    escalation_item = _build_escalation_item(
++                        task=task,
++                        meta=meta,
++                        now=now,
++                        tz=tz,
++                        escalation_cfg=escalation_cfg,
++                    )
++
++                if nudge_target:
++                    bundle = _bundle_for_target(bundles, nudge_target)
++                    bundle.nudges.append(task)
++
++                if escalation_item:
++                    next_role = escalation_item.next_role
++                    escalation_target = _resolve_escalation_target(
++                        tenant_id,
++                        site_id,
++                        next_role,
++                        identity_store,
++                    )
++                    if escalation_target:
++                        bundle = _bundle_for_target(bundles, escalation_target)
++                        bundle.escalations.append(escalation_item)
+ 
+-            escalation_item = None
+-            if _bool(escalation_cfg.get("enabled"), True):
+-                escalation_item = _build_escalation_item(
+-                    task=task,
+-                    meta=meta,
+-                    now=now,
+-                    tz=tz,
+-                    escalation_cfg=escalation_cfg,
++            for bundle in bundles.values():
++                if bundle.target.site_id != site_id:
++                    continue
++                severity = _highest_severity(
++                    [item.task for item in bundle.escalations] + list(bundle.nudges)
+                 )
+-
+-            if nudge_target:
+-                bundle = _bundle_for_target(bundles, nudge_target)
+-                bundle.nudges.append(task)
++                if not _should_send_now(
++                    severity=severity,
++                    now_local=now_local,
++                    notification_policy=notification_policy,
++                    service_windows=service_windows,
++                ):
++                    continue
+ 
+-            if escalation_item:
+-                next_role = escalation_item.next_role
+-                escalation_target = _resolve_escalation_target(
+-                    tenant_id,
+-                    site_id,
+-                    next_role,
+-                    identity_store,
++                text = _build_sla_message(bundle, now_local)
++                message = telegram_client.send_message(
++                    chat_id=bundle.target.chat_id,
++                    text=builder.chunk_text(text)[0],
+                 )
+-                if escalation_target:
+-                    bundle = _bundle_for_target(bundles, escalation_target)
+-                    bundle.escalations.append(escalation_item)
+ 
+-        for bundle in bundles.values():
+-            if bundle.target.site_id != site_id:
+-                continue
+-            severity = _highest_severity(
+-                [item.task for item in bundle.escalations] + list(bundle.nudges)
+-            )
+-            if not _should_send_now(
+-                severity=severity,
+-                now_local=now_local,
+-                notification_policy=notification_policy,
+-                service_windows=service_windows,
+-            ):
+-                continue
++                escalation_count = 0
++                for item in bundle.escalations:
++                    meta = task_meta_store.get(tenant_id, item.task.task_id)
++                    if not meta:
++                        meta = _default_task_meta(item.task, now)
++                    updated = replace(
++                        meta,
++                        escalation_level=meta.escalation_level + 1,
++                        last_escalated_at=now,
++                        updated_at=now,
++                    )
++                    task_meta_store.upsert(updated)
++                    escalation_count += 1
+ 
+-            text = _build_sla_message(bundle, now_local)
+-            message = telegram_client.send_message(
+-                chat_id=bundle.target.chat_id,
+-                text=builder.chunk_text(text)[0],
+-            )
++                nudge_count = 0
++                for task in bundle.nudges:
++                    updated_task = _mark_task_nudged(task, now)
++                    task_store.update(updated_task)
++                    nudge_count += 1
+ 
+-            escalation_count = 0
+-            for item in bundle.escalations:
+-                meta = task_meta_store.get(tenant_id, item.task.task_id)
+-                if not meta:
+-                    meta = _default_task_meta(item.task, now)
+-                updated = replace(
+-                    meta,
+-                    escalation_level=meta.escalation_level + 1,
+-                    last_escalated_at=now,
+-                    updated_at=now,
++                deliveries.append(
++                    SlaDelivery(
++                        tenant_id=tenant_id,
++                        site_id=bundle.target.site_id,
++                        role=bundle.target.role,
++                        chat_id=bundle.target.chat_id,
++                        message_id=message.message_id,
++                        escalation_count=escalation_count,
++                        nudge_count=nudge_count,
++                    )
+                 )
+-                task_meta_store.upsert(updated)
+-                escalation_count += 1
+-
+-            nudge_count = 0
+-            for task in bundle.nudges:
+-                updated_task = _mark_task_nudged(task, now)
+-                task_store.update(updated_task)
+-                nudge_count += 1
+-
+-            deliveries.append(
+-                SlaDelivery(
++                _log_audit(
++                    audit_log,
+                     tenant_id=tenant_id,
+                     site_id=bundle.target.site_id,
+-                    role=bundle.target.role,
+-                    chat_id=bundle.target.chat_id,
+-                    message_id=message.message_id,
+-                    escalation_count=escalation_count,
+-                    nudge_count=nudge_count,
++                    actor_id=None,
++                    action="sla_scan_sent",
++                    status="success",
++                    message=None,
++                    payload={
++                        "chat_id": bundle.target.chat_id,
++                        "role": bundle.target.role,
++                        "escalation_count": escalation_count,
++                        "nudge_count": nudge_count,
++                        "message_id": message.message_id,
++                    },
+                 )
+-            )
+-            _log_audit(
+-                audit_log,
+-                tenant_id=tenant_id,
+-                site_id=bundle.target.site_id,
+-                actor_id=None,
+-                action="sla_scan_sent",
+-                status="success",
+-                message=None,
+-                payload={
+-                    "chat_id": bundle.target.chat_id,
+-                    "role": bundle.target.role,
+-                    "escalation_count": escalation_count,
+-                    "nudge_count": nudge_count,
+-                    "message_id": message.message_id,
+-                },
+-            )
+ 
+-    return deliveries
++        log_sla_scan_run(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=None,
++            status="success",
++            message=None,
++            payload={
++                "task_count": len(tasks),
++                "delivery_count": len(deliveries),
++            },
++            now=now,
++        )
++        return deliveries
++    except Exception as exc:
++        log_sla_scan_run(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=None,
++            status="failed",
++            message=str(exc),
++            payload={},
++            now=now,
++        )
++        raise
+ 
+ 
+ def notification_policy_from_config(config: Mapping[str, Any]) -> NotificationPolicy:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index b9017137fffeec557077fd765eab7ba1a579d543..06a1f8a550d0d8b13f7860efb37c6ca5ffe06294
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -1,5 +1,7 @@
+ from fastapi import FastAPI, HTTPException, Request
+ 
++from hospo_os.action_hub.metrics import ActionHubMetricsSources, build_action_hub_metrics_service
++from hospo_os.action_hub.monitoring import log_webhook_ingest_failure
+ from hospo_os.action_hub.telegram_inbound import (
+     TELEGRAM_SECRET_HEADER,
+     TelegramWebhookAuthError,
+@@ -16,6 +18,14 @@
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+     app.state.telegram_handler = handler
++    app.state.metrics_service = build_action_hub_metrics_service(
++        sources=ActionHubMetricsSources(
++            task_store=getattr(handler, "_task_store", None),
++            candidate_store=getattr(handler, "_candidate_store", None),
++            draft_store=getattr(handler, "_draft_store", None),
++            audit_log=getattr(handler, "_audit_log", None),
++        )
++    )
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -37,9 +47,43 @@
+                 secret_token=secret,
+             )
+         except TelegramWebhookAuthError as exc:
++            if getattr(handler, "_audit_log", None):
++                log_webhook_ingest_failure(
++                    audit_log=handler._audit_log,
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    error_type="auth_error",
++                    message=str(exc),
++                    payload={"reason": "invalid_secret"},
++                )
+             raise HTTPException(status_code=401, detail=str(exc)) from exc
+         except TelegramWebhookPayloadError as exc:
++            if getattr(handler, "_audit_log", None):
++                log_webhook_ingest_failure(
++                    audit_log=handler._audit_log,
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    error_type="payload_error",
++                    message=str(exc),
++                    payload={"reason": "invalid_payload"},
++                )
+             raise HTTPException(status_code=400, detail=str(exc)) from exc
++        except Exception as exc:
++            if getattr(handler, "_audit_log", None):
++                log_webhook_ingest_failure(
++                    audit_log=handler._audit_log,
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    error_type="handler_error",
++                    message=str(exc),
++                    payload={"reason": "unhandled_exception"},
++                )
++            raise
++
++    @app.get("/action_hub/metrics")
++    def action_hub_metrics(tenant_id: str, site_id: str | None = None) -> dict:
++        metrics_service = app.state.metrics_service
++        return metrics_service.collect(tenant_id=tenant_id, site_id=site_id)
+ 
+     return app
+ 
+diff --git a/hospo_os/tests/test_action_hub_metrics.py b/hospo_os/tests/test_action_hub_metrics.py
+index 020c1f084cbeeb66da81f362cc9d5266605650e0..8f5e1d26c141d9854291d13ddc06987bbe1ee197
+--- a/hospo_os/tests/test_action_hub_metrics.py
++++ b/hospo_os/tests/test_action_hub_metrics.py
+@@ -5,6 +5,8 @@
+ from fastapi.testclient import TestClient
+ 
+ from hospo_os.action_hub.candidates import Candidate, InMemoryCandidateStore
++from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
++from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+ from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
+ from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore, Task
+ from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
+@@ -17,11 +19,17 @@
+ from hospo_os.idempotency.store import IdempotencyStore
+ from hospo_os.storage.gcs import InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient
+-from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+-from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ 
+ 
+-def _build_app() -> tuple[TestClient, InMemoryTaskStore, InMemoryCandidateStore, InMemoryTaskDraftStore, InMemoryAuditLogStore]:
++def _build_app() -> (
++    tuple[
++        TestClient,
++        InMemoryTaskStore,
++        InMemoryCandidateStore,
++        InMemoryTaskDraftStore,
++        InMemoryAuditLogStore,
++    ]
++):
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     source_messages = InMemorySourceMessageStore()
+@@ -86,9 +94,7 @@
+     client, task_store, candidate_store, draft_store, audit_log = _build_app()
+     now = datetime(2026, 1, 28, 12, 0, tzinfo=timezone.utc)
+ 
+-    completed_metadata = {
+-        "status_updated_at": (now - timedelta(hours=1)).isoformat()
+-    }
++    completed_metadata = {"status_updated_at": (now - timedelta(hours=1)).isoformat()}
+     task_store.create(
+         _make_task(
+             task_id="1",
+
+
+thinking
+**Committing sync run log update**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): sync run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 73ms:
+[main f58e9f5] chore(ralph): sync run log
+ 1 file changed, 2029 insertions(+), 1 deletion(-)
+file update:
+diff --git a/hospo_os/action_hub/metrics.py b/hospo_os/action_hub/metrics.py
+index b8ec496f1bbb4664cffcb8b02238d07b83c2675d..c980adb49c7a07ba7b6ef209280b99c27efbf609
+--- a/hospo_os/action_hub/metrics.py
++++ b/hospo_os/action_hub/metrics.py
+@@ -9,8 +9,8 @@
+ from hospo_os.action_hub.monitoring import scan_monitoring_alerts
+ from hospo_os.action_hub.task_drafts import TaskDraftStore
+ from hospo_os.action_hub.tasks import TaskStore
++from hospo_os.action_hub.telegram_tasks import OPEN_STATUSES
+ from hospo_os.action_hub.telegram_triage import PENDING_TRIAGE_STATUSES
+-from hospo_os.action_hub.telegram_tasks import OPEN_STATUSES
+ from hospo_os.audit_log import AuditLogStore
+ from hospo_os.auth.rbac import normalize_role
+ 
+@@ -148,7 +148,10 @@
+ 
+         return {
+             "generated_at": now.isoformat(),
+-            "groups": sorted(result_groups, key=lambda item: (item["site_id"] or "", item["role"] or "")),
++            "groups": sorted(
++                result_groups,
++                key=lambda item: (item["site_id"] or "", item["role"] or ""),
++            ),
+             "monitoring_alerts": [alert.as_dict() for alert in alerts],
+         }
+ 
+@@ -161,7 +164,9 @@
+     audit_log: AuditLogStore | None
+ 
+ 
+-def build_action_hub_metrics_service(*, sources: ActionHubMetricsSources) -> ActionHubMetricsService:
++def build_action_hub_metrics_service(
++    *, sources: ActionHubMetricsSources
++) -> ActionHubMetricsService:
+     return ActionHubMetricsService(
+         task_store=sources.task_store,
+         candidate_store=sources.candidate_store,
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 6e9264870b2c53f1c1109cd313f2f608ed894dfe..ddb9da4c7517e4505476674cb3284a3dea708e15
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -6,6 +6,7 @@
+ from zoneinfo import ZoneInfo
+ 
+ from hospo_os.action_hub.config import get_effective_config
++from hospo_os.action_hub.monitoring import log_sla_scan_run
+ from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+@@ -192,159 +193,192 @@
+     now_utc: datetime | None = None,
+ ) -> list[SlaDelivery]:
+     now = now_utc or datetime.now(timezone.utc)
+-    tasks = [task for task in task_store.list_all() if task.tenant_id == tenant_id]
+-    tasks = [task for task in tasks if task.status in OPEN_STATUSES]
+-    if not tasks:
+-        return []
++    try:
++        tasks = [task for task in task_store.list_all() if task.tenant_id == tenant_id]
++        tasks = [task for task in tasks if task.status in OPEN_STATUSES]
++        if not tasks:
++            log_sla_scan_run(
++                audit_log=audit_log,
++                tenant_id=tenant_id,
++                site_id=None,
++                status="success",
++                message="No open tasks",
++                payload={"task_count": 0},
++                now=now,
++            )
++            return []
+ 
+-    builder = TelegramMessageBuilder()
+-    bundles: dict[tuple[str, str, str], NotificationBundle] = {}
+-    deliveries: list[SlaDelivery] = []
++        builder = TelegramMessageBuilder()
++        bundles: dict[tuple[str, str, str], NotificationBundle] = {}
++        deliveries: list[SlaDelivery] = []
+ 
+-    tasks_by_site: dict[str | None, list[Task]] = {}
+-    for task in tasks:
+-        tasks_by_site.setdefault(task.site_id, []).append(task)
++        tasks_by_site: dict[str | None, list[Task]] = {}
++        for task in tasks:
++            tasks_by_site.setdefault(task.site_id, []).append(task)
+ 
+-    for site_id, site_tasks in tasks_by_site.items():
+-        policy = _resolve_action_hub_policy(tenant_id, site_id, policy_provider)
+-        reminders = _policy_section(policy, "reminders")
+-        due_soon = _policy_section(reminders, "due_soon_nudges")
+-        escalation_cfg = _policy_section(policy, "escalation")
+-        ack_cfg = _policy_section(policy, "acknowledgement")
++        for site_id, site_tasks in tasks_by_site.items():
++            policy = _resolve_action_hub_policy(tenant_id, site_id, policy_provider)
++            reminders = _policy_section(policy, "reminders")
++            due_soon = _policy_section(reminders, "due_soon_nudges")
++            escalation_cfg = _policy_section(policy, "escalation")
++            ack_cfg = _policy_section(policy, "acknowledgement")
+ 
+-        if not _bool(escalation_cfg.get("enabled"), True) and not _bool(
+-            due_soon.get("enabled"), True
+-        ):
+-            continue
++            if not _bool(escalation_cfg.get("enabled"), True) and not _bool(
++                due_soon.get("enabled"), True
++            ):
++                continue
+ 
+-        effective = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
+-        if not _notification_channel_enabled(effective):
+-            continue
++            effective = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
++            if not _notification_channel_enabled(effective):
++                continue
+ 
+-        tz = _resolve_timezone(tenant_id, site_id, effective_config_provider)
+-        now_local = now.astimezone(tz)
+-        notification_policy = notification_policy_from_config(effective)
+-        service_windows = service_windows_from_config(effective)
++            tz = _resolve_timezone(tenant_id, site_id, effective_config_provider)
++            now_local = now.astimezone(tz)
++            notification_policy = notification_policy_from_config(effective)
++            service_windows = service_windows_from_config(effective)
+ 
+-        for task in site_tasks:
+-            meta = task_meta_store.get(tenant_id, task.task_id)
+-            if not meta:
+-                meta = _default_task_meta(task, now)
++            for task in site_tasks:
++                meta = task_meta_store.get(tenant_id, task.task_id)
++                if not meta:
++                    meta = _default_task_meta(task, now)
+ 
+-            meta = _update_ack_state(task, meta, ack_cfg, now, tz)
+-            task_meta_store.upsert(meta)
++                meta = _update_ack_state(task, meta, ack_cfg, now, tz)
++                task_meta_store.upsert(meta)
+ 
+-            nudge_target = None
+-            if _bool(due_soon.get("enabled"), True):
+-                if _task_due_within_hours(
+-                    task,
+-                    now,
+-                    tz,
+-                    _int(due_soon.get("send_when_due_within_hours"), 72),
+-                ):
+-                    if meta.ack_status == "pending":
+-                        if _nudge_gap_ok(
+-                            task,
+-                            now,
+-                            _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72),
+-                        ):
+-                            nudge_target = _resolve_recipient(tenant_id, task, identity_store)
++                nudge_target = None
++                if _bool(due_soon.get("enabled"), True):
++                    if _task_due_within_hours(
++                        task,
++                        now,
++                        tz,
++                        _int(due_soon.get("send_when_due_within_hours"), 72),
++                    ):
++                        if meta.ack_status == "pending":
++                            if _nudge_gap_ok(
++                                task,
++                                now,
++                                _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72),
++                            ):
++                                nudge_target = _resolve_recipient(tenant_id, task, identity_store)
++
++                escalation_item = None
++                if _bool(escalation_cfg.get("enabled"), True):
++                    escalation_item = _build_escalation_item(
++                        task=task,
++                        meta=meta,
++                        now=now,
++                        tz=tz,
++                        escalation_cfg=escalation_cfg,
++                    )
++
++                if nudge_target:
++                    bundle = _bundle_for_target(bundles, nudge_target)
++                    bundle.nudges.append(task)
++
++                if escalation_item:
++                    next_role = escalation_item.next_role
++                    escalation_target = _resolve_escalation_target(
++                        tenant_id,
++                        site_id,
++                        next_role,
++                        identity_store,
++                    )
++                    if escalation_target:
++                        bundle = _bundle_for_target(bundles, escalation_target)
++                        bundle.escalations.append(escalation_item)
+ 
+-            escalation_item = None
+-            if _bool(escalation_cfg.get("enabled"), True):
+-                escalation_item = _build_escalation_item(
+-                    task=task,
+-                    meta=meta,
+-                    now=now,
+-                    tz=tz,
+-                    escalation_cfg=escalation_cfg,
++            for bundle in bundles.values():
++                if bundle.target.site_id != site_id:
++                    continue
++                severity = _highest_severity(
++                    [item.task for item in bundle.escalations] + list(bundle.nudges)
+                 )
+-
+-            if nudge_target:
+-                bundle = _bundle_for_target(bundles, nudge_target)
+-                bundle.nudges.append(task)
++                if not _should_send_now(
++                    severity=severity,
++                    now_local=now_local,
++                    notification_policy=notification_policy,
++                    service_windows=service_windows,
++                ):
++                    continue
+ 
+-            if escalation_item:
+-                next_role = escalation_item.next_role
+-                escalation_target = _resolve_escalation_target(
+-                    tenant_id,
+-                    site_id,
+-                    next_role,
+-                    identity_store,
++                text = _build_sla_message(bundle, now_local)
++                message = telegram_client.send_message(
++                    chat_id=bundle.target.chat_id,
++                    text=builder.chunk_text(text)[0],
+                 )
+-                if escalation_target:
+-                    bundle = _bundle_for_target(bundles, escalation_target)
+-                    bundle.escalations.append(escalation_item)
+ 
+-        for bundle in bundles.values():
+-            if bundle.target.site_id != site_id:
+-                continue
+-            severity = _highest_severity(
+-                [item.task for item in bundle.escalations] + list(bundle.nudges)
+-            )
+-            if not _should_send_now(
+-                severity=severity,
+-                now_local=now_local,
+-                notification_policy=notification_policy,
+-                service_windows=service_windows,
+-            ):
+-                continue
++                escalation_count = 0
++                for item in bundle.escalations:
++                    meta = task_meta_store.get(tenant_id, item.task.task_id)
++                    if not meta:
++                        meta = _default_task_meta(item.task, now)
++                    updated = replace(
++                        meta,
++                        escalation_level=meta.escalation_level + 1,
++                        last_escalated_at=now,
++                        updated_at=now,
++                    )
++                    task_meta_store.upsert(updated)
++                    escalation_count += 1
+ 
+-            text = _build_sla_message(bundle, now_local)
+-            message = telegram_client.send_message(
+-                chat_id=bundle.target.chat_id,
+-                text=builder.chunk_text(text)[0],
+-            )
++                nudge_count = 0
++                for task in bundle.nudges:
++                    updated_task = _mark_task_nudged(task, now)
++                    task_store.update(updated_task)
++                    nudge_count += 1
+ 
+-            escalation_count = 0
+-            for item in bundle.escalations:
+-                meta = task_meta_store.get(tenant_id, item.task.task_id)
+-                if not meta:
+-                    meta = _default_task_meta(item.task, now)
+-                updated = replace(
+-                    meta,
+-                    escalation_level=meta.escalation_level + 1,
+-                    last_escalated_at=now,
+-                    updated_at=now,
++                deliveries.append(
++                    SlaDelivery(
++                        tenant_id=tenant_id,
++                        site_id=bundle.target.site_id,
++                        role=bundle.target.role,
++                        chat_id=bundle.target.chat_id,
++                        message_id=message.message_id,
++                        escalation_count=escalation_count,
++                        nudge_count=nudge_count,
++                    )
+                 )
+-                task_meta_store.upsert(updated)
+-                escalation_count += 1
+-
+-            nudge_count = 0
+-            for task in bundle.nudges:
+-                updated_task = _mark_task_nudged(task, now)
+-                task_store.update(updated_task)
+-                nudge_count += 1
+-
+-            deliveries.append(
+-                SlaDelivery(
++                _log_audit(
++                    audit_log,
+                     tenant_id=tenant_id,
+                     site_id=bundle.target.site_id,
+-                    role=bundle.target.role,
+-                    chat_id=bundle.target.chat_id,
+-                    message_id=message.message_id,
+-                    escalation_count=escalation_count,
+-                    nudge_count=nudge_count,
++                    actor_id=None,
++                    action="sla_scan_sent",
++                    status="success",
++                    message=None,
++                    payload={
++                        "chat_id": bundle.target.chat_id,
++                        "role": bundle.target.role,
++                        "escalation_count": escalation_count,
++                        "nudge_count": nudge_count,
++                        "message_id": message.message_id,
++                    },
+                 )
+-            )
+-            _log_audit(
+-                audit_log,
+-                tenant_id=tenant_id,
+-                site_id=bundle.target.site_id,
+-                actor_id=None,
+-                action="sla_scan_sent",
+-                status="success",
+-                message=None,
+-                payload={
+-                    "chat_id": bundle.target.chat_id,
+-                    "role": bundle.target.role,
+-                    "escalation_count": escalation_count,
+-                    "nudge_count": nudge_count,
+-                    "message_id": message.message_id,
+-                },
+-            )
+ 
+-    return deliveries
++        log_sla_scan_run(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=None,
++            status="success",
++            message=None,
++            payload={
++                "task_count": len(tasks),
++                "delivery_count": len(deliveries),
++            },
++            now=now,
++        )
++        return deliveries
++    except Exception as exc:
++        log_sla_scan_run(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=None,
++            status="failed",
++            message=str(exc),
++            payload={},
++            now=now,
++        )
++        raise
+ 
+ 
+ def notification_policy_from_config(config: Mapping[str, Any]) -> NotificationPolicy:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index b9017137fffeec557077fd765eab7ba1a579d543..06a1f8a550d0d8b13f7860efb37c6ca5ffe06294
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -1,5 +1,7 @@
+ from fastapi import FastAPI, HTTPException, Request
+ 
++from hospo_os.action_hub.metrics import ActionHubMetricsSources, build_action_hub_metrics_service
++from hospo_os.action_hub.monitoring import log_webhook_ingest_failure
+ from hospo_os.action_hub.telegram_inbound import (
+     TELEGRAM_SECRET_HEADER,
+     TelegramWebhookAuthError,
+@@ -16,6 +18,14 @@
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+     app.state.telegram_handler = handler
++    app.state.metrics_service = build_action_hub_metrics_service(
++        sources=ActionHubMetricsSources(
++            task_store=getattr(handler, "_task_store", None),
++            candidate_store=getattr(handler, "_candidate_store", None),
++            draft_store=getattr(handler, "_draft_store", None),
++            audit_log=getattr(handler, "_audit_log", None),
++        )
++    )
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -37,9 +47,43 @@
+                 secret_token=secret,
+             )
+         except TelegramWebhookAuthError as exc:
++            if getattr(handler, "_audit_log", None):
++                log_webhook_ingest_failure(
++                    audit_log=handler._audit_log,
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    error_type="auth_error",
++                    message=str(exc),
++                    payload={"reason": "invalid_secret"},
++                )
+             raise HTTPException(status_code=401, detail=str(exc)) from exc
+         except TelegramWebhookPayloadError as exc:
++            if getattr(handler, "_audit_log", None):
++                log_webhook_ingest_failure(
++                    audit_log=handler._audit_log,
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    error_type="payload_error",
++                    message=str(exc),
++                    payload={"reason": "invalid_payload"},
++                )
+             raise HTTPException(status_code=400, detail=str(exc)) from exc
++        except Exception as exc:
++            if getattr(handler, "_audit_log", None):
++                log_webhook_ingest_failure(
++                    audit_log=handler._audit_log,
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    error_type="handler_error",
++                    message=str(exc),
++                    payload={"reason": "unhandled_exception"},
++                )
++            raise
++
++    @app.get("/action_hub/metrics")
++    def action_hub_metrics(tenant_id: str, site_id: str | None = None) -> dict:
++        metrics_service = app.state.metrics_service
++        return metrics_service.collect(tenant_id=tenant_id, site_id=site_id)
+ 
+     return app
+ 
+diff --git a/hospo_os/tests/test_action_hub_metrics.py b/hospo_os/tests/test_action_hub_metrics.py
+index 020c1f084cbeeb66da81f362cc9d5266605650e0..8f5e1d26c141d9854291d13ddc06987bbe1ee197
+--- a/hospo_os/tests/test_action_hub_metrics.py
++++ b/hospo_os/tests/test_action_hub_metrics.py
+@@ -5,6 +5,8 @@
+ from fastapi.testclient import TestClient
+ 
+ from hospo_os.action_hub.candidates import Candidate, InMemoryCandidateStore
++from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
++from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+ from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
+ from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore, Task
+ from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
+@@ -17,11 +19,17 @@
+ from hospo_os.idempotency.store import IdempotencyStore
+ from hospo_os.storage.gcs import InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient
+-from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+-from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ 
+ 
+-def _build_app() -> tuple[TestClient, InMemoryTaskStore, InMemoryCandidateStore, InMemoryTaskDraftStore, InMemoryAuditLogStore]:
++def _build_app() -> (
++    tuple[
++        TestClient,
++        InMemoryTaskStore,
++        InMemoryCandidateStore,
++        InMemoryTaskDraftStore,
++        InMemoryAuditLogStore,
++    ]
++):
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     source_messages = InMemorySourceMessageStore()
+@@ -86,9 +94,7 @@
+     client, task_store, candidate_store, draft_store, audit_log = _build_app()
+     now = datetime(2026, 1, 28, 12, 0, tzinfo=timezone.utc)
+ 
+-    completed_metadata = {
+-        "status_updated_at": (now - timedelta(hours=1)).isoformat()
+-    }
++    completed_metadata = {"status_updated_at": (now - timedelta(hours=1)).isoformat()}
+     task_store.create(
+         _make_task(
+             task_id="1",
+
+
+
+thinking
+**Summarizing final changes and tests**
+
+I'm preparing a final summary highlighting the new metrics endpoint, logging enhancements, and tests that passed (`./scripts/validate.sh`). I'll include a security, performance, and regression review plus relevant commit hashes, noting the use of `ralph log` during key steps. I'll also suggest optional next steps like deployment and monitoring.
+thinking
+**Crafting final summary and completion signal**
+
+I'm preparing a concise final message highlighting the implemented Action Hub observability with the new metrics endpoint, monitoring alert logging, test coverage, and review notes on security, performance, and regression. The message will include inline file references, note the successful test run, and end with the required completion signal.
+codex
+Implemented Action Hub observability: a `/action_hub/metrics` endpoint with per‑site/role rollups and monitoring alert detection, plus audit logging hooks and tests to prove it works.
+
+**Details**
+- Added metrics/monitoring services and wired them into the app endpoint in `hospo_os/action_hub/metrics.py`, `hospo_os/action_hub/monitoring.py`, and `hospo_os/app.py`.
+- Logged SLA scan runs and webhook ingest failures to drive alert detection in `hospo_os/action_hub/reminders.py` and `hospo_os/app.py`.
+- Added endpoint coverage + alert assertions in `hospo_os/tests/test_action_hub_metrics.py`.
+
+**Tests**
+- `./scripts/validate.sh`
+
+**Review**
+- Security: no secrets introduced; webhook failure logging avoids raw payload exposure beyond error metadata.
+- Performance: metrics uses in‑memory iteration over stores; no added hot‑path queries.
+- Regression: existing webhook and SLA scan behavior preserved; added audit logging only.
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/hospo_os/action_hub/metrics.py b/hospo_os/action_hub/metrics.py
+index b8ec496f1bbb4664cffcb8b02238d07b83c2675d..c980adb49c7a07ba7b6ef209280b99c27efbf609
+--- a/hospo_os/action_hub/metrics.py
++++ b/hospo_os/action_hub/metrics.py
+@@ -9,8 +9,8 @@
+ from hospo_os.action_hub.monitoring import scan_monitoring_alerts
+ from hospo_os.action_hub.task_drafts import TaskDraftStore
+ from hospo_os.action_hub.tasks import TaskStore
++from hospo_os.action_hub.telegram_tasks import OPEN_STATUSES
+ from hospo_os.action_hub.telegram_triage import PENDING_TRIAGE_STATUSES
+-from hospo_os.action_hub.telegram_tasks import OPEN_STATUSES
+ from hospo_os.audit_log import AuditLogStore
+ from hospo_os.auth.rbac import normalize_role
+ 
+@@ -148,7 +148,10 @@
+ 
+         return {
+             "generated_at": now.isoformat(),
+-            "groups": sorted(result_groups, key=lambda item: (item["site_id"] or "", item["role"] or "")),
++            "groups": sorted(
++                result_groups,
++                key=lambda item: (item["site_id"] or "", item["role"] or ""),
++            ),
+             "monitoring_alerts": [alert.as_dict() for alert in alerts],
+         }
+ 
+@@ -161,7 +164,9 @@
+     audit_log: AuditLogStore | None
+ 
+ 
+-def build_action_hub_metrics_service(*, sources: ActionHubMetricsSources) -> ActionHubMetricsService:
++def build_action_hub_metrics_service(
++    *, sources: ActionHubMetricsSources
++) -> ActionHubMetricsService:
+     return ActionHubMetricsService(
+         task_store=sources.task_store,
+         candidate_store=sources.candidate_store,
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 6e9264870b2c53f1c1109cd313f2f608ed894dfe..ddb9da4c7517e4505476674cb3284a3dea708e15
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -6,6 +6,7 @@
+ from zoneinfo import ZoneInfo
+ 
+ from hospo_os.action_hub.config import get_effective_config
++from hospo_os.action_hub.monitoring import log_sla_scan_run
+ from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+@@ -192,159 +193,192 @@
+     now_utc: datetime | None = None,
+ ) -> list[SlaDelivery]:
+     now = now_utc or datetime.now(timezone.utc)
+-    tasks = [task for task in task_store.list_all() if task.tenant_id == tenant_id]
+-    tasks = [task for task in tasks if task.status in OPEN_STATUSES]
+-    if not tasks:
+-        return []
++    try:
++        tasks = [task for task in task_store.list_all() if task.tenant_id == tenant_id]
++        tasks = [task for task in tasks if task.status in OPEN_STATUSES]
++        if not tasks:
++            log_sla_scan_run(
++                audit_log=audit_log,
++                tenant_id=tenant_id,
++                site_id=None,
++                status="success",
++                message="No open tasks",
++                payload={"task_count": 0},
++                now=now,
++            )
++            return []
+ 
+-    builder = TelegramMessageBuilder()
+-    bundles: dict[tuple[str, str, str], NotificationBundle] = {}
+-    deliveries: list[SlaDelivery] = []
++        builder = TelegramMessageBuilder()
++        bundles: dict[tuple[str, str, str], NotificationBundle] = {}
++        deliveries: list[SlaDelivery] = []
+ 
+-    tasks_by_site: dict[str | None, list[Task]] = {}
+-    for task in tasks:
+-        tasks_by_site.setdefault(task.site_id, []).append(task)
++        tasks_by_site: dict[str | None, list[Task]] = {}
++        for task in tasks:
++            tasks_by_site.setdefault(task.site_id, []).append(task)
+ 
+-    for site_id, site_tasks in tasks_by_site.items():
+-        policy = _resolve_action_hub_policy(tenant_id, site_id, policy_provider)
+-        reminders = _policy_section(policy, "reminders")
+-        due_soon = _policy_section(reminders, "due_soon_nudges")
+-        escalation_cfg = _policy_section(policy, "escalation")
+-        ack_cfg = _policy_section(policy, "acknowledgement")
++        for site_id, site_tasks in tasks_by_site.items():
++            policy = _resolve_action_hub_policy(tenant_id, site_id, policy_provider)
++            reminders = _policy_section(policy, "reminders")
++            due_soon = _policy_section(reminders, "due_soon_nudges")
++            escalation_cfg = _policy_section(policy, "escalation")
++            ack_cfg = _policy_section(policy, "acknowledgement")
+ 
+-        if not _bool(escalation_cfg.get("enabled"), True) and not _bool(
+-            due_soon.get("enabled"), True
+-        ):
+-            continue
++            if not _bool(escalation_cfg.get("enabled"), True) and not _bool(
++                due_soon.get("enabled"), True
++            ):
++                continue
+ 
+-        effective = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
+-        if not _notification_channel_enabled(effective):
+-            continue
++            effective = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
++            if not _notification_channel_enabled(effective):
++                continue
+ 
+-        tz = _resolve_timezone(tenant_id, site_id, effective_config_provider)
+-        now_local = now.astimezone(tz)
+-        notification_policy = notification_policy_from_config(effective)
+-        service_windows = service_windows_from_config(effective)
++            tz = _resolve_timezone(tenant_id, site_id, effective_config_provider)
++            now_local = now.astimezone(tz)
++            notification_policy = notification_policy_from_config(effective)
++            service_windows = service_windows_from_config(effective)
+ 
+-        for task in site_tasks:
+-            meta = task_meta_store.get(tenant_id, task.task_id)
+-            if not meta:
+-                meta = _default_task_meta(task, now)
++            for task in site_tasks:
++                meta = task_meta_store.get(tenant_id, task.task_id)
++                if not meta:
++                    meta = _default_task_meta(task, now)
+ 
+-            meta = _update_ack_state(task, meta, ack_cfg, now, tz)
+-            task_meta_store.upsert(meta)
++                meta = _update_ack_state(task, meta, ack_cfg, now, tz)
++                task_meta_store.upsert(meta)
+ 
+-            nudge_target = None
+-            if _bool(due_soon.get("enabled"), True):
+-                if _task_due_within_hours(
+-                    task,
+-                    now,
+-                    tz,
+-                    _int(due_soon.get("send_when_due_within_hours"), 72),
+-                ):
+-                    if meta.ack_status == "pending":
+-                        if _nudge_gap_ok(
+-                            task,
+-                            now,
+-                            _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72),
+-                        ):
+-                            nudge_target = _resolve_recipient(tenant_id, task, identity_store)
++                nudge_target = None
++                if _bool(due_soon.get("enabled"), True):
++                    if _task_due_within_hours(
++                        task,
++                        now,
++                        tz,
++                        _int(due_soon.get("send_when_due_within_hours"), 72),
++                    ):
++                        if meta.ack_status == "pending":
++                            if _nudge_gap_ok(
++                                task,
++                                now,
++                                _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72),
++                            ):
++                                nudge_target = _resolve_recipient(tenant_id, task, identity_store)
++
++                escalation_item = None
++                if _bool(escalation_cfg.get("enabled"), True):
++                    escalation_item = _build_escalation_item(
++                        task=task,
++                        meta=meta,
++                        now=now,
++                        tz=tz,
++                        escalation_cfg=escalation_cfg,
++                    )
++
++                if nudge_target:
++                    bundle = _bundle_for_target(bundles, nudge_target)
++                    bundle.nudges.append(task)
++
++                if escalation_item:
++                    next_role = escalation_item.next_role
++                    escalation_target = _resolve_escalation_target(
++                        tenant_id,
++                        site_id,
++                        next_role,
++                        identity_store,
++                    )
++                    if escalation_target:
++                        bundle = _bundle_for_target(bundles, escalation_target)
++                        bundle.escalations.append(escalation_item)
+ 
+-            escalation_item = None
+-            if _bool(escalation_cfg.get("enabled"), True):
+-                escalation_item = _build_escalation_item(
+-                    task=task,
+-                    meta=meta,
+-                    now=now,
+-                    tz=tz,
+-                    escalation_cfg=escalation_cfg,
++            for bundle in bundles.values():
++                if bundle.target.site_id != site_id:
++                    continue
++                severity = _highest_severity(
++                    [item.task for item in bundle.escalations] + list(bundle.nudges)
+                 )
+-
+-            if nudge_target:
+-                bundle = _bundle_for_target(bundles, nudge_target)
+-                bundle.nudges.append(task)
++                if not _should_send_now(
++                    severity=severity,
++                    now_local=now_local,
++                    notification_policy=notification_policy,
++                    service_windows=service_windows,
++                ):
++                    continue
+ 
+-            if escalation_item:
+-                next_role = escalation_item.next_role
+-                escalation_target = _resolve_escalation_target(
+-                    tenant_id,
+-                    site_id,
+-                    next_role,
+-                    identity_store,
++                text = _build_sla_message(bundle, now_local)
++                message = telegram_client.send_message(
++                    chat_id=bundle.target.chat_id,
++                    text=builder.chunk_text(text)[0],
+                 )
+-                if escalation_target:
+-                    bundle = _bundle_for_target(bundles, escalation_target)
+-                    bundle.escalations.append(escalation_item)
+ 
+-        for bundle in bundles.values():
+-            if bundle.target.site_id != site_id:
+-                continue
+-            severity = _highest_severity(
+-                [item.task for item in bundle.escalations] + list(bundle.nudges)
+-            )
+-            if not _should_send_now(
+-                severity=severity,
+-                now_local=now_local,
+-                notification_policy=notification_policy,
+-                service_windows=service_windows,
+-            ):
+-                continue
++                escalation_count = 0
++                for item in bundle.escalations:
++                    meta = task_meta_store.get(tenant_id, item.task.task_id)
++                    if not meta:
++                        meta = _default_task_meta(item.task, now)
++                    updated = replace(
++                        meta,
++                        escalation_level=meta.escalation_level + 1,
++                        last_escalated_at=now,
++                        updated_at=now,
++                    )
++                    task_meta_store.upsert(updated)
++                    escalation_count += 1
+ 
+-            text = _build_sla_message(bundle, now_local)
+-            message = telegram_client.send_message(
+-                chat_id=bundle.target.chat_id,
+-                text=builder.chunk_text(text)[0],
+-            )
++                nudge_count = 0
++                for task in bundle.nudges:
++                    updated_task = _mark_task_nudged(task, now)
++                    task_store.update(updated_task)
++                    nudge_count += 1
+ 
+-            escalation_count = 0
+-            for item in bundle.escalations:
+-                meta = task_meta_store.get(tenant_id, item.task.task_id)
+-                if not meta:
+-                    meta = _default_task_meta(item.task, now)
+-                updated = replace(
+-                    meta,
+-                    escalation_level=meta.escalation_level + 1,
+-                    last_escalated_at=now,
+-                    updated_at=now,
++                deliveries.append(
++                    SlaDelivery(
++                        tenant_id=tenant_id,
++                        site_id=bundle.target.site_id,
++                        role=bundle.target.role,
++                        chat_id=bundle.target.chat_id,
++                        message_id=message.message_id,
++                        escalation_count=escalation_count,
++                        nudge_count=nudge_count,
++                    )
+                 )
+-                task_meta_store.upsert(updated)
+-                escalation_count += 1
+-
+-            nudge_count = 0
+-            for task in bundle.nudges:
+-                updated_task = _mark_task_nudged(task, now)
+-                task_store.update(updated_task)
+-                nudge_count += 1
+-
+-            deliveries.append(
+-                SlaDelivery(
++                _log_audit(
++                    audit_log,
+                     tenant_id=tenant_id,
+                     site_id=bundle.target.site_id,
+-                    role=bundle.target.role,
+-                    chat_id=bundle.target.chat_id,
+-                    message_id=message.message_id,
+-                    escalation_count=escalation_count,
+-                    nudge_count=nudge_count,
++                    actor_id=None,
++                    action="sla_scan_sent",
++                    status="success",
++                    message=None,
++                    payload={
++                        "chat_id": bundle.target.chat_id,
++                        "role": bundle.target.role,
++                        "escalation_count": escalation_count,
++                        "nudge_count": nudge_count,
++                        "message_id": message.message_id,
++                    },
+                 )
+-            )
+-            _log_audit(
+-                audit_log,
+-                tenant_id=tenant_id,
+-                site_id=bundle.target.site_id,
+-                actor_id=None,
+-                action="sla_scan_sent",
+-                status="success",
+-                message=None,
+-                payload={
+-                    "chat_id": bundle.target.chat_id,
+-                    "role": bundle.target.role,
+-                    "escalation_count": escalation_count,
+-                    "nudge_count": nudge_count,
+-                    "message_id": message.message_id,
+-                },
+-            )
+ 
+-    return deliveries
++        log_sla_scan_run(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=None,
++            status="success",
++            message=None,
++            payload={
++                "task_count": len(tasks),
++                "delivery_count": len(deliveries),
++            },
++            now=now,
++        )
++        return deliveries
++    except Exception as exc:
++        log_sla_scan_run(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=None,
++            status="failed",
++            message=str(exc),
++            payload={},
++            now=now,
++        )
++        raise
+ 
+ 
+ def notification_policy_from_config(config: Mapping[str, Any]) -> NotificationPolicy:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index b9017137fffeec557077fd765eab7ba1a579d543..06a1f8a550d0d8b13f7860efb37c6ca5ffe06294
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -1,5 +1,7 @@
+ from fastapi import FastAPI, HTTPException, Request
+ 
++from hospo_os.action_hub.metrics import ActionHubMetricsSources, build_action_hub_metrics_service
++from hospo_os.action_hub.monitoring import log_webhook_ingest_failure
+ from hospo_os.action_hub.telegram_inbound import (
+     TELEGRAM_SECRET_HEADER,
+     TelegramWebhookAuthError,
+@@ -16,6 +18,14 @@
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+     app.state.telegram_handler = handler
++    app.state.metrics_service = build_action_hub_metrics_service(
++        sources=ActionHubMetricsSources(
++            task_store=getattr(handler, "_task_store", None),
++            candidate_store=getattr(handler, "_candidate_store", None),
++            draft_store=getattr(handler, "_draft_store", None),
++            audit_log=getattr(handler, "_audit_log", None),
++        )
++    )
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -37,9 +47,43 @@
+                 secret_token=secret,
+             )
+         except TelegramWebhookAuthError as exc:
++            if getattr(handler, "_audit_log", None):
++                log_webhook_ingest_failure(
++                    audit_log=handler._audit_log,
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    error_type="auth_error",
++                    message=str(exc),
++                    payload={"reason": "invalid_secret"},
++                )
+             raise HTTPException(status_code=401, detail=str(exc)) from exc
+         except TelegramWebhookPayloadError as exc:
++            if getattr(handler, "_audit_log", None):
++                log_webhook_ingest_failure(
++                    audit_log=handler._audit_log,
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    error_type="payload_error",
++                    message=str(exc),
++                    payload={"reason": "invalid_payload"},
++                )
+             raise HTTPException(status_code=400, detail=str(exc)) from exc
++        except Exception as exc:
++            if getattr(handler, "_audit_log", None):
++                log_webhook_ingest_failure(
++                    audit_log=handler._audit_log,
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    error_type="handler_error",
++                    message=str(exc),
++                    payload={"reason": "unhandled_exception"},
++                )
++            raise
++
++    @app.get("/action_hub/metrics")
++    def action_hub_metrics(tenant_id: str, site_id: str | None = None) -> dict:
++        metrics_service = app.state.metrics_service
++        return metrics_service.collect(tenant_id=tenant_id, site_id=site_id)
+ 
+     return app
+ 
+diff --git a/hospo_os/tests/test_action_hub_metrics.py b/hospo_os/tests/test_action_hub_metrics.py
+index 020c1f084cbeeb66da81f362cc9d5266605650e0..8f5e1d26c141d9854291d13ddc06987bbe1ee197
+--- a/hospo_os/tests/test_action_hub_metrics.py
++++ b/hospo_os/tests/test_action_hub_metrics.py
+@@ -5,6 +5,8 @@
+ from fastapi.testclient import TestClient
+ 
+ from hospo_os.action_hub.candidates import Candidate, InMemoryCandidateStore
++from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
++from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+ from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
+ from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore, Task
+ from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
+@@ -17,11 +19,17 @@
+ from hospo_os.idempotency.store import IdempotencyStore
+ from hospo_os.storage.gcs import InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient
+-from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+-from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ 
+ 
+-def _build_app() -> tuple[TestClient, InMemoryTaskStore, InMemoryCandidateStore, InMemoryTaskDraftStore, InMemoryAuditLogStore]:
++def _build_app() -> (
++    tuple[
++        TestClient,
++        InMemoryTaskStore,
++        InMemoryCandidateStore,
++        InMemoryTaskDraftStore,
++        InMemoryAuditLogStore,
++    ]
++):
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     source_messages = InMemorySourceMessageStore()
+@@ -86,9 +94,7 @@
+     client, task_store, candidate_store, draft_store, audit_log = _build_app()
+     now = datetime(2026, 1, 28, 12, 0, tzinfo=timezone.utc)
+ 
+-    completed_metadata = {
+-        "status_updated_at": (now - timedelta(hours=1)).isoformat()
+-    }
++    completed_metadata = {"status_updated_at": (now - timedelta(hours=1)).isoformat()}
+     task_store.create(
+         _make_task(
+             task_id="1",
+
+tokens used
+320,778
+Implemented Action Hub observability: a `/action_hub/metrics` endpoint with per‑site/role rollups and monitoring alert detection, plus audit logging hooks and tests to prove it works.
+
+**Details**
+- Added metrics/monitoring services and wired them into the app endpoint in `hospo_os/action_hub/metrics.py`, `hospo_os/action_hub/monitoring.py`, and `hospo_os/app.py`.
+- Logged SLA scan runs and webhook ingest failures to drive alert detection in `hospo_os/action_hub/reminders.py` and `hospo_os/app.py`.
+- Added endpoint coverage + alert assertions in `hospo_os/tests/test_action_hub_metrics.py`.
+
+**Tests**
+- `./scripts/validate.sh`
+
+**Review**
+- Security: no secrets introduced; webhook failure logging avoids raw payload exposure beyond error metadata.
+- Performance: metrics uses in‑memory iteration over stores; no added hot‑path queries.
+- Regression: existing webhook and SLA scan behavior preserved; added audit logging only.
+
+<promise>COMPLETE</promise>
