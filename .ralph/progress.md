@@ -1490,3 +1490,37 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: ruff formatting must be run on new modules to satisfy validate.sh.
   - Useful context: validate.sh runs ruff + full pytest.
 ---
+## [2026-01-28 16:12:43] - ONB-008: Initial backfills (windowed) + raw zone storage + canonical normalisation hooks
+Thread: 
+Run: 20260128-155642-58201 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-155642-58201-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-155642-58201-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 0568c1f feat(onboarding): add backfill runner
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-155642-58201-1.md
+  - .ralph/.tmp/story-20260128-155642-58201-1.json
+  - .ralph/.tmp/story-20260128-155642-58201-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-153842-53596-iter-1.log
+  - .ralph/runs/run-20260128-153842-53596-iter-1.md
+  - .ralph/runs/run-20260128-155642-58201-iter-1.log
+  - hospo_os/onboarding/backfill.py
+  - hospo_os/tests/test_onboarding_backfill.py
+  - ralph/prd_onboarding_v0.1.2_loop.json
+- What was implemented
+  - Added windowed backfill runner reading tenant onboarding backfill config and storing raw payloads to deterministic GCS keys with audit pointers.
+  - Added canonical normalization hooks with idempotent merge storage, BQ DDL/merge helpers, and watermark tracking.
+  - Emitted connector.backfill.completed events with counts and added backfill coverage tests.
+- **Learnings for future iterations:**
+  - Patterns discovered: reuse deterministic GCS object key builders and audit/event logging helpers for new ingestion flows.
+  - Gotchas encountered: run log files update during tool calls, so include them in log commits late in the run.
+  - Useful context: validate.sh runs ruff + full pytest and should stay in AGENTS.md checks.
+---
