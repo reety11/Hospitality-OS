@@ -2362,4 +2362,174 @@ index 5a11b36ac6900927e14dc1d19c22efb76ea37f25..d7bee867609d65fbeaed913ca459f88c
 thinking
 **Staging all changes**
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 53ms:
+
+file update:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index c70afe5ccdd3e4ef86e7ad49c84175a900832989..b7327b67261ee7313e590f7e9d6ade11fef5e362
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -87,7 +87,7 @@
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+-        return {"ok": True, "agent": "cadence_engine"}
++        return {"ok": True}
+ 
+     @app.post("/integrations/telegram/webhook")
+     async def telegram_webhook(
+diff --git a/hospo_os/cadence_engine/shift_report_flow.py b/hospo_os/cadence_engine/shift_report_flow.py
+index 5a11b36ac6900927e14dc1d19c22efb76ea37f25..d7bee867609d65fbeaed913ca459f88c04bbbc97
+--- a/hospo_os/cadence_engine/shift_report_flow.py
++++ b/hospo_os/cadence_engine/shift_report_flow.py
+@@ -1844,7 +1844,12 @@
+ 
+         answers = _normalise_module_answers(section.module_answers_json)
+         audio_refs = _normalise_audio_refs(section.audio_refs_json)
+-        review_text = _build_review_text(report=report, section=section, modules=modules, answers=answers)
++        review_text = _build_review_text(
++            report=report,
++            section=section,
++            modules=modules,
++            answers=answers,
++        )
+         voice_settings = self._resolve_voice_settings(report.tenant_id, report.site_id)
+         buttons = _build_review_buttons(
+             report=report,
+
+
+thinking
+**Committing final log updates**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update progress log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 74ms:
+[main 30dd9b0] chore(ralph): update progress log
+ 3 files changed, 524 insertions(+), 1 deletion(-)
+file update:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index c70afe5ccdd3e4ef86e7ad49c84175a900832989..b7327b67261ee7313e590f7e9d6ade11fef5e362
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -87,7 +87,7 @@
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+-        return {"ok": True, "agent": "cadence_engine"}
++        return {"ok": True}
+ 
+     @app.post("/integrations/telegram/webhook")
+     async def telegram_webhook(
+diff --git a/hospo_os/cadence_engine/shift_report_flow.py b/hospo_os/cadence_engine/shift_report_flow.py
+index 5a11b36ac6900927e14dc1d19c22efb76ea37f25..d7bee867609d65fbeaed913ca459f88c04bbbc97
+--- a/hospo_os/cadence_engine/shift_report_flow.py
++++ b/hospo_os/cadence_engine/shift_report_flow.py
+@@ -1844,7 +1844,12 @@
+ 
+         answers = _normalise_module_answers(section.module_answers_json)
+         audio_refs = _normalise_audio_refs(section.audio_refs_json)
+-        review_text = _build_review_text(report=report, section=section, modules=modules, answers=answers)
++        review_text = _build_review_text(
++            report=report,
++            section=section,
++            modules=modules,
++            answers=answers,
++        )
+         voice_settings = self._resolve_voice_settings(report.tenant_id, report.site_id)
+         buttons = _build_review_buttons(
+             report=report,
+
+
+
+thinking
+**Assuming clean post-commit without rechecking**
+thinking
+**Summarizing final changes and validations**
+
+Updated health check in `hospo_os/app.py` to return an OK-only payload and added onboarding documentation in `hospo_os/onboarding/README.md`. Fixed formatting issues in `hospo_os/cadence_engine/shift_report_flow.py` and its test to pass ruff validation. Confirmed that onboarding agent registration was already present in `docs/agent_registry.yaml`, so no change was needed there.
+
+Tests run successfully:
+- `./scripts/validate.sh`
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+
+Security, performance, and regression reviews found no issues. No build or development steps were needed or run. Commits include main feature and log updates.
+
+Next steps: none.
+
+<prompt>COMPLETE</prompt>
+codex
+Adjusted the healthcheck payload to match the `{ok:true}` contract, documented the onboarding package scope/limits, and cleaned up ruff formatting so validation passes.
+
+Details
+- `/healthz` now returns only `{ok: True}` in `hospo_os/app.py`.
+- Added onboarding README with purpose, non-goals, and Telegram/connector interactions in `hospo_os/onboarding/README.md`.
+- Wrapped long lines per ruff in `hospo_os/cadence_engine/shift_report_flow.py` and `hospo_os/tests/test_cadence_engine_shift_report_flow.py`.
+- Confirmed onboarding was already registered in the agent registry (`docs/agent_registry.yaml`), so no changes needed.
+
+Tests
+- `./scripts/validate.sh`
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+
+Review
+- Security: no new sensitive data handling or auth changes.
+- Performance: no new loops/queries; only formatting and response shape change.
+- Regression: healthcheck payload shape updated intentionally; no other behavior changes.
+
+Next steps
+1) None required.
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index c70afe5ccdd3e4ef86e7ad49c84175a900832989..b7327b67261ee7313e590f7e9d6ade11fef5e362
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -87,7 +87,7 @@
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+-        return {"ok": True, "agent": "cadence_engine"}
++        return {"ok": True}
+ 
+     @app.post("/integrations/telegram/webhook")
+     async def telegram_webhook(
+diff --git a/hospo_os/cadence_engine/shift_report_flow.py b/hospo_os/cadence_engine/shift_report_flow.py
+index 5a11b36ac6900927e14dc1d19c22efb76ea37f25..d7bee867609d65fbeaed913ca459f88c04bbbc97
+--- a/hospo_os/cadence_engine/shift_report_flow.py
++++ b/hospo_os/cadence_engine/shift_report_flow.py
+@@ -1844,7 +1844,12 @@
+ 
+         answers = _normalise_module_answers(section.module_answers_json)
+         audio_refs = _normalise_audio_refs(section.audio_refs_json)
+-        review_text = _build_review_text(report=report, section=section, modules=modules, answers=answers)
++        review_text = _build_review_text(
++            report=report,
++            section=section,
++            modules=modules,
++            answers=answers,
++        )
+         voice_settings = self._resolve_voice_settings(report.tenant_id, report.site_id)
+         buttons = _build_review_buttons(
+             report=report,
+
+tokens used
+112,192
+Adjusted the healthcheck payload to match the `{ok:true}` contract, documented the onboarding package scope/limits, and cleaned up ruff formatting so validation passes.
+
+Details
+- `/healthz` now returns only `{ok: True}` in `hospo_os/app.py`.
+- Added onboarding README with purpose, non-goals, and Telegram/connector interactions in `hospo_os/onboarding/README.md`.
+- Wrapped long lines per ruff in `hospo_os/cadence_engine/shift_report_flow.py` and `hospo_os/tests/test_cadence_engine_shift_report_flow.py`.
+- Confirmed onboarding was already registered in the agent registry (`docs/agent_registry.yaml`), so no changes needed.
+
+Tests
+- `./scripts/validate.sh`
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+
+Review
+- Security: no new sensitive data handling or auth changes.
+- Performance: no new loops/queries; only formatting and response shape change.
+- Regression: healthcheck payload shape updated intentionally; no other behavior changes.
+
+Next steps
+1) None required.
+
+<promise>COMPLETE</promise>
