@@ -5,14 +5,16 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Callable, Iterable, Mapping
 from zoneinfo import ZoneInfo
 
+from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, AlertStore
 from hospo_os.action_hub.config import get_effective_config
 from hospo_os.action_hub.monitoring import log_sla_scan_run
+from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION, alerts_inbox_settings_from_policy
 from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.auth.identity import IdentityStore
 from hospo_os.auth.rbac import normalize_role
 from hospo_os.notifications.gate import NotificationPolicy, NotifierGate, QueuePolicy, QuietHours
-from hospo_os.telegram.client import TelegramClient
+from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
 from hospo_os.telegram.message_builder import shared_builder
 
 OPEN_STATUSES = {"open", "in_progress", "blocked"}
@@ -73,6 +75,17 @@ class SlaDelivery:
     message_id: str
     escalation_count: int
     nudge_count: int
+
+
+@dataclass(frozen=True)
+class AlertReminderDelivery:
+    tenant_id: str
+    site_id: str | None
+    alert_id: str
+    chat_id: str
+    message_id: str
+    kind: str
+    target_role: str | None
 
 
 def run_weekly_digest(
@@ -377,6 +390,144 @@ def run_daily_sla_scan(
             now=now,
         )
         raise
+
+
+def run_alert_unread_scan(
+    *,
+    tenant_id: str,
+    alert_store: AlertStore,
+    telegram_client: TelegramClient,
+    identity_store: IdentityStore,
+    audit_log: AuditLogStore,
+    policy_provider: Callable[[str, str | None], Mapping[str, Any]] | None = None,
+    effective_config_provider: Callable[[str, str | None], Mapping[str, Any]] | None = None,
+    now_utc: datetime | None = None,
+) -> list[AlertReminderDelivery]:
+    now = now_utc or datetime.now(timezone.utc)
+    alerts = [alert for alert in alert_store.list_all() if alert.tenant_id == tenant_id]
+    if not alerts:
+        return []
+
+    deliveries: list[AlertReminderDelivery] = []
+    alerts_by_site: dict[str | None, list[Alert]] = {}
+    for alert in alerts:
+        alerts_by_site.setdefault(alert.site_id, []).append(alert)
+
+    for site_id, site_alerts in alerts_by_site.items():
+        policy = _resolve_action_hub_policy(tenant_id, site_id, policy_provider)
+        inbox_settings = alerts_inbox_settings_from_policy(policy)
+        if not inbox_settings.enabled:
+            continue
+
+        reminder_after = inbox_settings.p1_unread_reminder_after_hours
+        reminder_repeat_max = inbox_settings.p1_unread_reminder_repeat_max
+        escalate_after = inbox_settings.p1_unread_escalate_after_hours
+        if reminder_after <= 0 and escalate_after <= 0:
+            continue
+
+        effective = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
+        if not _notification_channel_enabled(effective):
+            continue
+
+        tz = _resolve_timezone(tenant_id, site_id, effective_config_provider)
+        now_local = now.astimezone(tz)
+        notification_policy = notification_policy_from_config(effective)
+        service_windows = service_windows_from_config(effective)
+
+        for alert in site_alerts:
+            if alert.status != ALERT_STATUS_NEW:
+                continue
+
+            severity = _map_alert_severity(alert.severity)
+            if severity not in {"P0", "P1"}:
+                continue
+
+            if _alert_escalation_due(alert, now, escalate_after):
+                if not _should_send_now(
+                    severity=severity,
+                    now_local=now_local,
+                    notification_policy=notification_policy,
+                    service_windows=service_windows,
+                ):
+                    continue
+                delivery = _send_alert_escalation(
+                    tenant_id=tenant_id,
+                    site_id=site_id,
+                    alert=alert,
+                    target_role=inbox_settings.p1_unread_escalate_to_role,
+                    identity_store=identity_store,
+                    telegram_client=telegram_client,
+                    alert_store=alert_store,
+                    audit_log=audit_log,
+                    now=now,
+                )
+                if delivery:
+                    deliveries.append(delivery)
+                    continue
+
+            if not _alert_reminder_due(
+                alert,
+                now,
+                reminder_after_hours=reminder_after,
+                reminder_repeat_max=reminder_repeat_max,
+            ):
+                continue
+            if not alert.assigned_to_user_id:
+                _log_audit(
+                    audit_log,
+                    tenant_id=tenant_id,
+                    site_id=site_id,
+                    actor_id=None,
+                    action="alert_unread_reminder",
+                    status="failed",
+                    message="Missing assignee",
+                    payload={"alert_id": alert.alert_id},
+                )
+                continue
+            if not _should_send_now(
+                severity=severity,
+                now_local=now_local,
+                notification_policy=notification_policy,
+                service_windows=service_windows,
+            ):
+                continue
+
+            text = _build_alert_reminder_message(alert)
+            buttons = _build_alert_reminder_buttons()
+            message = telegram_client.send_message(
+                chat_id=alert.assigned_to_user_id,
+                text=text,
+                reply_markup=buttons,
+            )
+            updated = _mark_alert_reminded(alert, now)
+            alert_store.update(updated)
+            deliveries.append(
+                AlertReminderDelivery(
+                    tenant_id=tenant_id,
+                    site_id=site_id,
+                    alert_id=alert.alert_id,
+                    chat_id=alert.assigned_to_user_id,
+                    message_id=message.message_id,
+                    kind="reminder",
+                    target_role=None,
+                )
+            )
+            _log_audit(
+                audit_log,
+                tenant_id=tenant_id,
+                site_id=site_id,
+                actor_id=None,
+                action="alert_unread_reminder",
+                status="success",
+                message=None,
+                payload={
+                    "alert_id": alert.alert_id,
+                    "chat_id": alert.assigned_to_user_id,
+                    "message_id": message.message_id,
+                },
+            )
+
+    return deliveries
 
 
 def notification_policy_from_config(config: Mapping[str, Any]) -> NotificationPolicy:
@@ -853,6 +1004,182 @@ def _within_service_windows(now_local: datetime, windows: Iterable[ServiceWindow
     if not windows:
         return True
     return any(window.contains(now_local) for window in windows)
+
+
+def _map_alert_severity(severity: str) -> str:
+    mapping = {
+        "info": "P3",
+        "warning": "P2",
+        "urgent": "P1",
+        "safety": "P0",
+    }
+    cleaned = severity.strip() if isinstance(severity, str) else ""
+    key = cleaned.lower()
+    if key in mapping:
+        return mapping[key]
+    upper = cleaned.upper()
+    if upper in {"P0", "P1", "P2", "P3"}:
+        return upper
+    return "P2"
+
+
+def _alert_escalation_due(alert: Alert, now: datetime, escalate_after_hours: int) -> bool:
+    if escalate_after_hours <= 0:
+        return False
+    if _parse_datetime(alert.metadata.get("p1_unread_escalated_at")):
+        return False
+    created_at = _alert_created_at(alert)
+    return created_at + timedelta(hours=escalate_after_hours) <= now
+
+
+def _alert_reminder_due(
+    alert: Alert,
+    now: datetime,
+    *,
+    reminder_after_hours: int,
+    reminder_repeat_max: int,
+) -> bool:
+    if reminder_after_hours <= 0 or reminder_repeat_max <= 0:
+        return False
+    metadata = alert.metadata or {}
+    count = _int(metadata.get("p1_unread_reminder_count"), 0)
+    if count >= reminder_repeat_max:
+        return False
+    last_reminder_at = _parse_datetime(metadata.get("p1_unread_reminder_last_at"))
+    created_at = _alert_created_at(alert)
+    base = last_reminder_at if count > 0 and last_reminder_at else created_at
+    return base + timedelta(hours=reminder_after_hours) <= now
+
+
+def _mark_alert_reminded(alert: Alert, now: datetime) -> Alert:
+    metadata = dict(alert.metadata or {})
+    count = _int(metadata.get("p1_unread_reminder_count"), 0)
+    metadata["p1_unread_reminder_count"] = count + 1
+    metadata["p1_unread_reminder_last_at"] = now.isoformat()
+    return replace(alert, metadata=metadata)
+
+
+def _send_alert_escalation(
+    *,
+    tenant_id: str,
+    site_id: str | None,
+    alert: Alert,
+    target_role: str,
+    identity_store: IdentityStore,
+    telegram_client: TelegramClient,
+    alert_store: AlertStore,
+    audit_log: AuditLogStore,
+    now: datetime,
+) -> AlertReminderDelivery | None:
+    if not target_role:
+        return None
+    binding = identity_store.find_first_by_role(
+        tenant_id=tenant_id,
+        role=target_role,
+        site_id=site_id,
+    )
+    if not binding:
+        _log_audit(
+            audit_log,
+            tenant_id=tenant_id,
+            site_id=site_id,
+            actor_id=None,
+            action="alert_unread_escalated",
+            status="failed",
+            message="Escalation role not bound",
+            payload={"alert_id": alert.alert_id, "target_role": target_role},
+        )
+        return None
+    if binding.telegram_user_id == alert.assigned_to_user_id:
+        return None
+    metadata = dict(alert.metadata or {})
+    metadata["p1_unread_escalated_at"] = now.isoformat()
+    metadata["p1_unread_escalated_to_role"] = target_role
+    metadata["p1_unread_escalated_from_user_id"] = alert.assigned_to_user_id
+    updated = replace(
+        alert,
+        status=ALERT_STATUS_ASSIGNED,
+        assigned_to_user_id=binding.telegram_user_id,
+        handled_at=now,
+        last_viewed_at=None,
+        metadata=metadata,
+    )
+    alert_store.update(updated)
+    text = _build_alert_escalation_message(alert, target_role)
+    buttons = _build_alert_reminder_buttons()
+    message = telegram_client.send_message(
+        chat_id=binding.telegram_user_id,
+        text=text,
+        reply_markup=buttons,
+    )
+    _log_audit(
+        audit_log,
+        tenant_id=tenant_id,
+        site_id=site_id,
+        actor_id=None,
+        action="alert_unread_escalated",
+        status="success",
+        message=None,
+        payload={
+            "alert_id": alert.alert_id,
+            "target_role": target_role,
+            "assigned_to": binding.telegram_user_id,
+            "message_id": message.message_id,
+        },
+    )
+    return AlertReminderDelivery(
+        tenant_id=tenant_id,
+        site_id=site_id,
+        alert_id=alert.alert_id,
+        chat_id=binding.telegram_user_id,
+        message_id=message.message_id,
+        kind="escalation",
+        target_role=target_role,
+    )
+
+
+def _build_alert_reminder_message(alert: Alert) -> str:
+    lines = [
+        "⚠️ Unread alert reminder",
+        f"Alert: {alert.title}",
+        f"Severity: {alert.severity}",
+        "Open Inbox to review.",
+    ]
+    return "\n".join(lines)
+
+
+def _build_alert_escalation_message(alert: Alert, target_role: str) -> str:
+    lines = [
+        "🚨 Unread alert escalated",
+        f"Alert: {alert.title}",
+        f"Severity: {alert.severity}",
+        f"Escalated role: {target_role}",
+        "Open Inbox to review.",
+    ]
+    return "\n".join(lines)
+
+
+def _build_alert_reminder_buttons() -> list[list[TelegramInlineButton]]:
+    return [[TelegramInlineButton(text="Open Inbox", callback_data=ALERTS_OPEN_ACTION)]]
+
+
+def _alert_created_at(alert: Alert) -> datetime:
+    created_at = alert.created_at
+    if created_at.tzinfo is None:
+        return created_at.replace(tzinfo=timezone.utc)
+    return created_at.astimezone(timezone.utc)
+
+
+def _parse_datetime(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
 
 
 def _time_in_window(now_local: time, start: time, end: time) -> bool:

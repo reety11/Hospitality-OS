@@ -55,6 +55,10 @@ class AlertsInboxSettings:
     allow_dismiss_by_severity: Mapping[str, bool]
     require_open_before_create_task: bool
     default_snooze_hours: int
+    p1_unread_reminder_after_hours: int
+    p1_unread_reminder_repeat_max: int
+    p1_unread_escalate_after_hours: int
+    p1_unread_escalate_to_role: str
     include_web_history_links: bool
     undo_window_minutes: int
 
@@ -1078,6 +1082,13 @@ def alerts_inbox_settings_from_policy(policy: Mapping[str, Any]) -> AlertsInboxS
     }
     allow_dismiss_by_severity = {**defaults, **allow_dismiss}
     history_settings = history_settings_from_policy(policy)
+    reminder_after = _safe_int(inbox.get("p1_unread_reminder_after_hours"), 2)
+    reminder_after = max(0, reminder_after)
+    reminder_repeat = _safe_int(inbox.get("p1_unread_reminder_repeat_max"), 1)
+    reminder_repeat = max(0, reminder_repeat)
+    escalate_after = _safe_int(inbox.get("p1_unread_escalate_after_hours"), 0)
+    escalate_after = max(0, escalate_after)
+    escalate_to_role = str(inbox.get("p1_unread_escalate_to_role") or "OWNER")
     return AlertsInboxSettings(
         enabled=bool(inbox.get("enabled", True)),
         badge_counts_include_read_unhandled=bool(
@@ -1087,6 +1098,10 @@ def alerts_inbox_settings_from_policy(policy: Mapping[str, Any]) -> AlertsInboxS
         allow_dismiss_by_severity=allow_dismiss_by_severity,
         require_open_before_create_task=bool(inbox.get("require_open_before_create_task", True)),
         default_snooze_hours=_safe_int(inbox.get("default_snooze_hours"), DEFAULT_SNOOZE_HOURS),
+        p1_unread_reminder_after_hours=reminder_after,
+        p1_unread_reminder_repeat_max=reminder_repeat,
+        p1_unread_escalate_after_hours=escalate_after,
+        p1_unread_escalate_to_role=escalate_to_role,
         include_web_history_links=history_settings.include_web_history_links,
         undo_window_minutes=history_settings.undo_window_minutes,
     )
