@@ -130,7 +130,7 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - Guardrails reviewed: yes
 - No-commit run: false
 - Commit: 5e23ae9 feat(action-hub): add /bind chat binding flow
-- Post-commit status: clean
+- Post-commit status: .ralph/runs/run-20260128-082054-71748-iter-1.log (updated after commands)
 - Verification:
   - Command: ./scripts/validate.sh -> PASS
 - Files changed:
