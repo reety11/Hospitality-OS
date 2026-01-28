@@ -674,6 +674,22 @@ class CadenceTelegramWebhookHandler:
                 )
                 if rerecord_result and rerecord_result.get("status") != "ignored":
                     shift_report_result = rerecord_result
+            if shift_report_result and shift_report_result.get("status") == "ignored":
+                edit_result = self._shift_report_flow.handle_edit_callback(
+                    tenant_id=tenant_id,
+                    actor_id=actor_id,
+                    callback_data=data,
+                )
+                if edit_result and edit_result.get("status") != "ignored":
+                    shift_report_result = edit_result
+            if shift_report_result and shift_report_result.get("status") == "ignored":
+                submit_result = self._shift_report_flow.handle_submit_callback(
+                    tenant_id=tenant_id,
+                    actor_id=actor_id,
+                    callback_data=data,
+                )
+                if submit_result and submit_result.get("status") != "ignored":
+                    shift_report_result = submit_result
         if isinstance(data, str) and self._forecast_service is not None and actor_id:
             approval_result = self._forecast_service.handle_approval_callback(
                 tenant_id=tenant_id,

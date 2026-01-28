@@ -30,6 +30,8 @@ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
 
 CLAIM_CALLBACK_PREFIX = "shift_report_claim"
 RERECORD_CALLBACK_PREFIX = "shift_report_rerecord"
+EDIT_CALLBACK_PREFIX = "shift_report_edit"
+SUBMIT_CALLBACK_PREFIX = "shift_report_submit"
 SECTION_TYPES = ("single", "foh", "boh")
 
 REPORT_STATUS_CLAIMED = "claimed"
@@ -72,6 +74,19 @@ class ShiftReportRerecordRequest:
     shift_report_id: str
     section_id: str
     module_id: str
+
+
+@dataclass(frozen=True)
+class ShiftReportEditRequest:
+    shift_report_id: str
+    section_id: str
+    module_id: str
+
+
+@dataclass(frozen=True)
+class ShiftReportSubmitRequest:
+    shift_report_id: str
+    section_id: str
 
 
 @dataclass(frozen=True)
@@ -770,6 +785,96 @@ class ShiftReportFlowService:
             "module_id": request.module_id,
         }
 
+    def handle_edit_callback(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str | None,
+        callback_data: str,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        request = parse_shift_report_edit_callback(callback_data)
+        if not request:
+            return {"status": "ignored", "reason": "not_shift_report_edit"}
+        if not actor_id:
+            return {"status": "ignored", "reason": "missing_actor"}
+
+        try:
+            binding = self._identity_store.require_binding(tenant_id, actor_id)
+        except UnboundUserError:
+            self._send_dm(actor_id, "Please complete onboarding before submitting shift reports.")
+            return {"status": "denied", "reason": "unbound_user"}
+
+        section = self._section_store.get(tenant_id, request.shift_report_id, request.section_id)
+        report = self._report_store.get(tenant_id, request.shift_report_id)
+        if not section or not report:
+            self._send_dm(actor_id, "Shift report not found.")
+            return {"status": "not_found", "shift_report_id": request.shift_report_id}
+        if report.submitted_at or section.status == SECTION_STATUS_SUBMITTED:
+            self._send_dm(actor_id, "Shift report already submitted.")
+            return {"status": "already_submitted", "shift_report_id": request.shift_report_id}
+        if section.claimed_by_user_id != binding.hospo_user_id:
+            self._send_dm(actor_id, "You're not assigned to this report section.")
+            return {"status": "denied", "reason": "not_owner"}
+
+        modules = self._resolve_module_templates(report.tenant_id, report.site_id)
+        template = next((m for m in modules if m.module_id == request.module_id), None)
+        if not template:
+            return {"status": "not_found", "module_id": request.module_id}
+
+        now_utc = _ensure_utc(now)
+        self._set_session_override(
+            actor_chat_id=actor_id,
+            report=report,
+            section=section,
+            override_module_id=request.module_id,
+            now=now_utc,
+        )
+        self._send_dm(actor_id, f"Please update your response for {template.title}.")
+        return {
+            "status": "edit_prompted",
+            "shift_report_id": request.shift_report_id,
+            "section_id": request.section_id,
+            "module_id": request.module_id,
+        }
+
+    def handle_submit_callback(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str | None,
+        callback_data: str,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        request = parse_shift_report_submit_callback(callback_data)
+        if not request:
+            return {"status": "ignored", "reason": "not_shift_report_submit"}
+        if not actor_id:
+            return {"status": "ignored", "reason": "missing_actor"}
+
+        try:
+            binding = self._identity_store.require_binding(tenant_id, actor_id)
+        except UnboundUserError:
+            self._send_dm(actor_id, "Please complete onboarding before submitting shift reports.")
+            return {"status": "denied", "reason": "unbound_user"}
+
+        section = self._section_store.get(tenant_id, request.shift_report_id, request.section_id)
+        report = self._report_store.get(tenant_id, request.shift_report_id)
+        if not section or not report:
+            self._send_dm(actor_id, "Shift report not found.")
+            return {"status": "not_found", "shift_report_id": request.shift_report_id}
+        if section.claimed_by_user_id != binding.hospo_user_id:
+            self._send_dm(actor_id, "You're not assigned to this report section.")
+            return {"status": "denied", "reason": "not_owner"}
+
+        now_utc = _ensure_utc(now)
+        return self._submit_section(
+            report=report,
+            section=section,
+            actor_id=binding.hospo_user_id,
+            now=now_utc,
+        )
+
     def finalize_partial_submission(
         self,
         *,
@@ -1011,7 +1116,11 @@ class ShiftReportFlowService:
             if module_index is None:
                 module_index = len(modules)
         if module_index >= len(modules):
-            self._send_dm(actor_chat_id, "All modules captured. Reply SUBMIT when ready.")
+            self._send_final_review(
+                report=report,
+                section=section,
+                actor_chat_id=actor_chat_id,
+            )
             return modules, module_index, None, False
         return modules, module_index, modules[module_index], False
 
@@ -1300,8 +1409,11 @@ class ShiftReportFlowService:
             resolved_index = len(modules)
 
         if resolved_index >= len(modules):
-            self._send_dm(actor_chat_id, "All modules captured. Reply SUBMIT when ready.")
-            return {"status": "modules_complete", "shift_report_id": report.shift_report_id}
+            return self._send_final_review(
+                report=report,
+                section=section,
+                actor_chat_id=actor_chat_id,
+            )
 
         template = modules[resolved_index]
         metrics_snapshot = self._resolve_metrics_snapshot(report, template)
@@ -1718,6 +1830,32 @@ class ShiftReportFlowService:
         )
         self._session_store.start(session)
 
+    def _send_final_review(
+        self,
+        *,
+        report: ShiftReportInstance,
+        section: ShiftReportSection,
+        actor_chat_id: str,
+    ) -> dict[str, Any]:
+        modules = self._resolve_module_templates(report.tenant_id, report.site_id)
+        if not modules:
+            self._send_dm(actor_chat_id, "No shift report modules are configured.")
+            return {"status": "no_modules", "shift_report_id": report.shift_report_id}
+
+        answers = _normalise_module_answers(section.module_answers_json)
+        audio_refs = _normalise_audio_refs(section.audio_refs_json)
+        review_text = _build_review_text(report=report, section=section, modules=modules, answers=answers)
+        voice_settings = self._resolve_voice_settings(report.tenant_id, report.site_id)
+        buttons = _build_review_buttons(
+            report=report,
+            section=section,
+            modules=modules,
+            audio_refs=audio_refs,
+            voice_settings=voice_settings,
+        )
+        self._send_dm_with_buttons(actor_chat_id, review_text, buttons)
+        return {"status": "review_sent", "shift_report_id": report.shift_report_id}
+
     def _send_dm(self, actor_id: str, text: str) -> None:
         if not self._telegram:
             return
@@ -2022,6 +2160,77 @@ def parse_shift_report_rerecord_callback(data: str) -> ShiftReportRerecordReques
     )
 
 
+def build_shift_report_edit_callback(
+    *,
+    shift_report_id: str,
+    section_id: str,
+    module_id: str,
+) -> str:
+    encoded_report = quote(shift_report_id, safe="")
+    encoded_section = quote(section_id, safe="")
+    encoded_module = quote(module_id, safe="")
+    return "|".join(
+        [
+            EDIT_CALLBACK_PREFIX,
+            encoded_report,
+            encoded_section,
+            encoded_module,
+        ]
+    )
+
+
+def parse_shift_report_edit_callback(data: str) -> ShiftReportEditRequest | None:
+    if not data or not data.startswith(EDIT_CALLBACK_PREFIX + "|"):
+        return None
+    parts = data.split("|", 3)
+    if len(parts) != 4:
+        return None
+    _prefix, report_id, section_id, module_id = parts
+    report_id = unquote(report_id).strip()
+    section_id = unquote(section_id).strip()
+    module_id = unquote(module_id).strip()
+    if not report_id or not section_id or not module_id:
+        return None
+    return ShiftReportEditRequest(
+        shift_report_id=report_id,
+        section_id=section_id,
+        module_id=module_id,
+    )
+
+
+def build_shift_report_submit_callback(
+    *,
+    shift_report_id: str,
+    section_id: str,
+) -> str:
+    encoded_report = quote(shift_report_id, safe="")
+    encoded_section = quote(section_id, safe="")
+    return "|".join(
+        [
+            SUBMIT_CALLBACK_PREFIX,
+            encoded_report,
+            encoded_section,
+        ]
+    )
+
+
+def parse_shift_report_submit_callback(data: str) -> ShiftReportSubmitRequest | None:
+    if not data or not data.startswith(SUBMIT_CALLBACK_PREFIX + "|"):
+        return None
+    parts = data.split("|", 2)
+    if len(parts) != 3:
+        return None
+    _prefix, report_id, section_id = parts
+    report_id = unquote(report_id).strip()
+    section_id = unquote(section_id).strip()
+    if not report_id or not section_id:
+        return None
+    return ShiftReportSubmitRequest(
+        shift_report_id=report_id,
+        section_id=section_id,
+    )
+
+
 def build_shift_report_claim_buttons(
     *,
     site_id: str,
@@ -2112,6 +2321,142 @@ def _claim_dm_text(report: ShiftReportInstance, section_type: str) -> str:
         f"You've claimed the {label} for {report.service_name} on {date_label}. "
         "Reply START when ready."
     )
+
+
+def _build_review_text(
+    *,
+    report: ShiftReportInstance,
+    section: ShiftReportSection,
+    modules: list[ShiftReportModuleTemplate],
+    answers: Mapping[str, Any],
+) -> str:
+    header_label = {
+        "single": "shift report",
+        "foh": "FOH section",
+        "boh": "BOH section",
+    }.get(section.section_type, "shift report")
+    lines = [
+        (
+            "Draft ready - review your "
+            f"{header_label} for {report.service_name} {report.service_date.isoformat()}."
+        ),
+        "Tap Edit to update a module. Tap Submit when you're ready.",
+        "",
+    ]
+    for index, template in enumerate(modules, start=1):
+        answer = answers.get(template.module_id)
+        response_text = _review_response_text(answer)
+        response_text = _truncate_review_text(response_text)
+        lines.append(f"{index}) {template.title}")
+        lines.append(response_text)
+        lines.append("")
+    return "\n".join(line.rstrip() for line in lines).strip()
+
+
+def _review_response_text(answer: Mapping[str, Any] | None) -> str:
+    if not isinstance(answer, Mapping):
+        return "No response captured yet."
+    response_text = str(answer.get("response_text") or "").strip()
+    if response_text:
+        return response_text
+    transcription_text = str(answer.get("transcription_text") or "").strip()
+    if transcription_text:
+        return transcription_text
+    status = answer.get("transcription_status")
+    if status == TRANSCRIPTION_STATUS_PENDING:
+        return "Transcription pending..."
+    if status in {TRANSCRIPTION_STATUS_FAILED, TRANSCRIPTION_STATUS_UNAVAILABLE}:
+        return "Transcription failed. Tap Edit to add your response."
+    return "No response captured yet."
+
+
+def _truncate_review_text(text: str, limit: int = 500) -> str:
+    if len(text) <= limit:
+        return text
+    suffix = "... (truncated)"
+    if len(suffix) >= limit:
+        return suffix[:limit]
+    return f"{text[: limit - len(suffix)].rstrip()}{suffix}"
+
+
+def _build_review_buttons(
+    *,
+    report: ShiftReportInstance,
+    section: ShiftReportSection,
+    modules: list[ShiftReportModuleTemplate],
+    audio_refs: Mapping[str, Any],
+    voice_settings: Mapping[str, Any],
+) -> list[list[TelegramInlineButton]]:
+    buttons: list[list[TelegramInlineButton]] = []
+    for template in modules:
+        row = [
+            TelegramInlineButton(
+                text=f"Edit {_shorten_button_label(template.title)}",
+                callback_data=build_shift_report_edit_callback(
+                    shift_report_id=report.shift_report_id,
+                    section_id=section.section_id,
+                    module_id=template.module_id,
+                ),
+            )
+        ]
+        if _review_rerecord_allowed(template, audio_refs.get(template.module_id), voice_settings):
+            row.append(
+                TelegramInlineButton(
+                    text="Re-record",
+                    callback_data=build_shift_report_rerecord_callback(
+                        shift_report_id=report.shift_report_id,
+                        section_id=section.section_id,
+                        module_id=template.module_id,
+                    ),
+                )
+            )
+        buttons.append(row)
+
+    submit_label = "Submit report"
+    if section.section_type in {"foh", "boh"}:
+        submit_label = f"Submit {section.section_type.upper()}"
+    buttons.append(
+        [
+            TelegramInlineButton(
+                text=submit_label,
+                callback_data=build_shift_report_submit_callback(
+                    shift_report_id=report.shift_report_id,
+                    section_id=section.section_id,
+                ),
+            )
+        ]
+    )
+    return buttons
+
+
+def _shorten_button_label(text: str, max_len: int = 20) -> str:
+    cleaned = text.strip()
+    if len(cleaned) <= max_len:
+        return cleaned
+    return f"{cleaned[: max_len - 3].rstrip()}..."
+
+
+def _review_rerecord_allowed(
+    template: ShiftReportModuleTemplate,
+    audio_ref: Any,
+    voice_settings: Mapping[str, Any],
+) -> bool:
+    if not isinstance(voice_settings, Mapping):
+        return False
+    if not voice_settings.get("enabled", False):
+        return False
+    if not voice_settings.get("allow_rerecord", False):
+        return False
+    if not _voice_allowed_for_template(template):
+        return False
+    if not isinstance(audio_ref, Mapping):
+        return False
+    audio_uri = audio_ref.get("gcs_uri")
+    if not isinstance(audio_uri, str) or not audio_uri.strip():
+        return False
+    rerecords_used = _safe_int(audio_ref.get("rerecords_used"), 0)
+    max_rerecords = _safe_int(voice_settings.get("max_rerecords_per_module"), 0)
+    return rerecords_used < max_rerecords
 
 
 def _build_module_answer(

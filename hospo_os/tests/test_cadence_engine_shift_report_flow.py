@@ -14,6 +14,7 @@ from hospo_os.cadence_engine.shift_report_flow import (
     ShiftReportFlowService,
     VoiceAttachmentInfo,
     build_shift_report_claim_callback,
+    build_shift_report_edit_callback,
     build_shift_report_id,
     build_shift_report_rerecord_callback,
 )
@@ -950,6 +951,188 @@ def test_shift_report_voice_rerecord_limited_to_one() -> None:
     )
     assert denied["status"] == "denied"
     assert denied["reason"] == "rerecord_limit"
+
+
+def test_shift_report_final_review_includes_edit_buttons() -> None:
+    identity = IdentityStore()
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-42",
+        roles=("gm",),
+        site_ids=("site-1",),
+    )
+    telegram = InMemoryTelegramClient()
+    report_store = InMemoryShiftReportStore()
+    section_store = InMemoryShiftReportSectionStore()
+    session_store = InMemoryShiftReportSessionStore()
+
+    flow = _build_flow(
+        identity=identity,
+        telegram=telegram,
+        report_store=report_store,
+        section_store=section_store,
+        session_store=session_store,
+        cadence_config_provider=lambda _t, _s: _cadence_module_config(
+            ["service_overview", "followups_actions"]
+        ),
+    )
+
+    callback_data = build_shift_report_claim_callback(
+        site_id="site-1",
+        service_date=date(2026, 1, 26),
+        service_name="dinner",
+        section_type="single",
+    )
+    flow.handle_claim_callback(
+        tenant_id="tenant-1",
+        site_id=None,
+        actor_id="42",
+        chat_id="-100",
+        callback_data=callback_data,
+        now=datetime(2026, 1, 26, 22, 30, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="start",
+        now=datetime(2026, 1, 26, 22, 31, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="All good",
+        now=datetime(2026, 1, 26, 22, 32, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="Fix fridge\nOrder wine",
+        now=datetime(2026, 1, 26, 22, 33, tzinfo=timezone.utc),
+    )
+
+    review_message = telegram.list_sent()[-1]
+    assert "Draft ready" in review_message.text
+    assert "Service overview" in review_message.text
+    assert "Follow Ups / Actions" in review_message.text
+    buttons = review_message.reply_markup or []
+    edit_callbacks = [
+        button.callback_data
+        for row in buttons
+        for button in row
+        if button.text.startswith("Edit")
+    ]
+    assert edit_callbacks
+
+
+def test_shift_report_review_allows_edit_and_keeps_audio_evidence() -> None:
+    identity = IdentityStore()
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-42",
+        roles=("gm",),
+        site_ids=("site-1",),
+    )
+    telegram = InMemoryTelegramClient()
+    report_store = InMemoryShiftReportStore()
+    section_store = InMemoryShiftReportSectionStore()
+    session_store = InMemoryShiftReportSessionStore()
+    transcriber = InMemoryTranscriptionService()
+
+    flow = _build_flow(
+        identity=identity,
+        telegram=telegram,
+        report_store=report_store,
+        section_store=section_store,
+        session_store=session_store,
+        cadence_config_provider=lambda _t, _s: _cadence_module_config(["followups_actions"]),
+        transcription_service=transcriber,
+    )
+
+    callback_data = build_shift_report_claim_callback(
+        site_id="site-1",
+        service_date=date(2026, 1, 26),
+        service_name="dinner",
+        section_type="single",
+    )
+    flow.handle_claim_callback(
+        tenant_id="tenant-1",
+        site_id=None,
+        actor_id="42",
+        chat_id="-100",
+        callback_data=callback_data,
+        now=datetime(2026, 1, 26, 22, 30, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="start",
+        now=datetime(2026, 1, 26, 22, 31, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text=None,
+        voice_attachment_gcs_uris=["gs://raw-bucket/voice-1"],
+        voice_attachment_metadata=[
+            VoiceAttachmentInfo(gs_uri="gs://raw-bucket/voice-1", duration_seconds=12)
+        ],
+        now=datetime(2026, 1, 26, 22, 32, tzinfo=timezone.utc),
+    )
+
+    review_message = telegram.list_sent()[-1]
+    buttons = review_message.reply_markup or []
+    assert any(
+        button.text == "Re-record" for row in buttons for button in row
+    )
+
+    report = report_store.list_all()[0]
+    section = section_store.list_all()[0]
+    edit_callback = build_shift_report_edit_callback(
+        shift_report_id=report.shift_report_id,
+        section_id=section.section_id,
+        module_id="followups_actions",
+    )
+    edit_result = flow.handle_edit_callback(
+        tenant_id="tenant-1",
+        actor_id="42",
+        callback_data=edit_callback,
+        now=datetime(2026, 1, 26, 22, 33, tzinfo=timezone.utc),
+    )
+    assert edit_result["status"] == "edit_prompted"
+
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="Updated issue description",
+        now=datetime(2026, 1, 26, 22, 34, tzinfo=timezone.utc),
+    )
+    submit = flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="submit",
+        now=datetime(2026, 1, 26, 22, 35, tzinfo=timezone.utc),
+    )
+    assert submit
+    assert submit["status"] == "submitted"
+
+    updated_report = report_store.list_all()[0]
+    answer = updated_report.module_answers_json["followups_actions"]
+    assert answer["response_text"] == "Updated issue description"
+    assert answer["audio_gcs_uri"] == "gs://raw-bucket/voice-1"
+    bundle = updated_report.evidence_bundle_json
+    assert bundle is not None
+    assert "gs://raw-bucket/voice-1" in bundle["attachment_gcs_uris"]
 
 
 def test_shift_report_submission_circulates_summary_and_emits_event() -> None:
