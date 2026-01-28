@@ -1057,3 +1057,44 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Ruff format is enforced by ./scripts/validate.sh; run it after edits.
   - Pace curves require final-day snapshots (snapshot_date == service_date) to compute ratios.
 ---
+## [2026-01-28 11:31:21] - CE-011: Weekly forecast UI (mobile-first web) + suggestion engine + versioning + optional approval
+Thread: 
+Run: 20260128-110320-742 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-110320-742-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-110320-742-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: b6f73b1 feat(cadence-forecast): add weekly forecast flow
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-110320-742-1.md
+  - .ralph/.tmp/story-20260128-110320-742-1.json
+  - .ralph/.tmp/story-20260128-110320-742-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-104550-97024-iter-1.log
+  - .ralph/runs/run-20260128-104550-97024-iter-1.md
+  - .ralph/runs/run-20260128-110320-742-iter-1.log
+  - .ralph/runs/run-20260128-110320-742-iter-1.md
+  - hospo_os/app.py
+  - hospo_os/cadence_engine/forecast_ui.py
+  - hospo_os/cadence_engine/forecasting.py
+  - hospo_os/cadence_engine/telegram_inbound.py
+  - hospo_os/tests/test_cadence_engine_forecast.py
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+- What was implemented
+  - Added forecast suggestion engine, context assembly, versioning, and approval workflow (including rejection comment flow).
+  - Built mobile-first weekly forecast UI with context panels and derived sales.
+  - Added API endpoints for forecast context + submission and wired Telegram approval callbacks.
+  - Added contract tests covering versioning, approvals, and idempotent submissions.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Approval callbacks need a follow-up DM to capture rejection comments.
+  - Gotchas encountered
+  - Dev-browser server needs stdout redirection to avoid EPIPE when backgrounded.
+  - Useful context
+  - Uvicorn is required locally for browser-based UI verification.
+---
