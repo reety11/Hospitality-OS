@@ -267,3 +267,46 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Task list settings live under capture.telegram.task_list in policy.
   - Use task update sessions to capture follow-up text after inline actions.
 ---
+## [2026-01-28 01:51:27] - AH-010: Attachments handling: Telegram media + email attachments stored in GCS and referenced in evidence bundles
+Thread: 
+Run: 20260128-012943-74524 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-012943-74524-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-012943-74524-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 7e408a3 feat(action-hub): store attachment evidence in GCS
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-012943-74524-1.md
+  - .ralph/.tmp/story-20260128-012943-74524-1.json
+  - .ralph/.tmp/story-20260128-012943-74524-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-010527-67754-iter-1.log
+  - .ralph/runs/run-20260128-010527-67754-iter-1.md
+  - .ralph/runs/run-20260128-012943-74524-iter-1.log
+  - .ralph/runs/run-20260128-012943-74524-iter-1.md
+  - hospo_os/action_hub/attachments.py
+  - hospo_os/action_hub/source_messages.py
+  - hospo_os/action_hub/task_extraction.py
+  - hospo_os/action_hub/tasks.py
+  - hospo_os/action_hub/telegram_confirmation.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/action_hub/telegram_tasks.py
+  - hospo_os/storage/gcs.py
+  - hospo_os/telegram/files.py
+  - hospo_os/telegram/media.py
+  - hospo_os/tests/test_action_hub_task_extraction.py
+  - hospo_os/tests/test_action_hub_telegram_inbound.py
+  - hospo_os/tests/test_action_hub_telegram_tasks.py
+- What was implemented
+  - Added Telegram attachment download + GCS storage with private ACLs and evidence bundle links.
+  - Stored email forward attachments in GCS and propagated attachment metadata into drafts/tasks.
+  - Surfaced attachment counts in Telegram task cards and expanded evidence link extraction tests.
+- **Learnings for future iterations:**
+  - Telegram photo payloads include multiple sizes; store only the largest file_id.
+  - Attachment counts are easiest to surface via attachment_gcs_uris metadata.
+---
