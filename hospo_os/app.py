@@ -1,5 +1,7 @@
 from fastapi import FastAPI, HTTPException, Request
 
+from hospo_os.action_hub.metrics import ActionHubMetricsSources, build_action_hub_metrics_service
+from hospo_os.action_hub.monitoring import log_webhook_ingest_failure
 from hospo_os.action_hub.telegram_inbound import (
     TELEGRAM_SECRET_HEADER,
     TelegramWebhookAuthError,
@@ -16,6 +18,14 @@ def create_app(
     app = FastAPI(title="Hospo-OS", version="0.1.0")
     handler = telegram_handler or build_default_telegram_handler()
     app.state.telegram_handler = handler
+    app.state.metrics_service = build_action_hub_metrics_service(
+        sources=ActionHubMetricsSources(
+            task_store=getattr(handler, "_task_store", None),
+            candidate_store=getattr(handler, "_candidate_store", None),
+            draft_store=getattr(handler, "_draft_store", None),
+            audit_log=getattr(handler, "_audit_log", None),
+        )
+    )
 
     @app.get("/healthz")
     def healthz() -> dict:
@@ -37,9 +47,43 @@ def create_app(
                 secret_token=secret,
             )
         except TelegramWebhookAuthError as exc:
+            if getattr(handler, "_audit_log", None):
+                log_webhook_ingest_failure(
+                    audit_log=handler._audit_log,
+                    tenant_id=tenant_id,
+                    site_id=site_id,
+                    error_type="auth_error",
+                    message=str(exc),
+                    payload={"reason": "invalid_secret"},
+                )
             raise HTTPException(status_code=401, detail=str(exc)) from exc
         except TelegramWebhookPayloadError as exc:
+            if getattr(handler, "_audit_log", None):
+                log_webhook_ingest_failure(
+                    audit_log=handler._audit_log,
+                    tenant_id=tenant_id,
+                    site_id=site_id,
+                    error_type="payload_error",
+                    message=str(exc),
+                    payload={"reason": "invalid_payload"},
+                )
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            if getattr(handler, "_audit_log", None):
+                log_webhook_ingest_failure(
+                    audit_log=handler._audit_log,
+                    tenant_id=tenant_id,
+                    site_id=site_id,
+                    error_type="handler_error",
+                    message=str(exc),
+                    payload={"reason": "unhandled_exception"},
+                )
+            raise
+
+    @app.get("/action_hub/metrics")
+    def action_hub_metrics(tenant_id: str, site_id: str | None = None) -> dict:
+        metrics_service = app.state.metrics_service
+        return metrics_service.collect(tenant_id=tenant_id, site_id=site_id)
 
     return app
 

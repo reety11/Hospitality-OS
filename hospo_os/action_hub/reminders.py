@@ -6,6 +6,7 @@ from typing import Any, Callable, Iterable, Mapping
 from zoneinfo import ZoneInfo
 
 from hospo_os.action_hub.config import get_effective_config
+from hospo_os.action_hub.monitoring import log_sla_scan_run
 from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.auth.identity import IdentityStore
@@ -192,159 +193,192 @@ def run_daily_sla_scan(
     now_utc: datetime | None = None,
 ) -> list[SlaDelivery]:
     now = now_utc or datetime.now(timezone.utc)
-    tasks = [task for task in task_store.list_all() if task.tenant_id == tenant_id]
-    tasks = [task for task in tasks if task.status in OPEN_STATUSES]
-    if not tasks:
-        return []
-
-    builder = TelegramMessageBuilder()
-    bundles: dict[tuple[str, str, str], NotificationBundle] = {}
-    deliveries: list[SlaDelivery] = []
-
-    tasks_by_site: dict[str | None, list[Task]] = {}
-    for task in tasks:
-        tasks_by_site.setdefault(task.site_id, []).append(task)
-
-    for site_id, site_tasks in tasks_by_site.items():
-        policy = _resolve_action_hub_policy(tenant_id, site_id, policy_provider)
-        reminders = _policy_section(policy, "reminders")
-        due_soon = _policy_section(reminders, "due_soon_nudges")
-        escalation_cfg = _policy_section(policy, "escalation")
-        ack_cfg = _policy_section(policy, "acknowledgement")
-
-        if not _bool(escalation_cfg.get("enabled"), True) and not _bool(
-            due_soon.get("enabled"), True
-        ):
-            continue
-
-        effective = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
-        if not _notification_channel_enabled(effective):
-            continue
-
-        tz = _resolve_timezone(tenant_id, site_id, effective_config_provider)
-        now_local = now.astimezone(tz)
-        notification_policy = notification_policy_from_config(effective)
-        service_windows = service_windows_from_config(effective)
-
-        for task in site_tasks:
-            meta = task_meta_store.get(tenant_id, task.task_id)
-            if not meta:
-                meta = _default_task_meta(task, now)
-
-            meta = _update_ack_state(task, meta, ack_cfg, now, tz)
-            task_meta_store.upsert(meta)
-
-            nudge_target = None
-            if _bool(due_soon.get("enabled"), True):
-                if _task_due_within_hours(
-                    task,
-                    now,
-                    tz,
-                    _int(due_soon.get("send_when_due_within_hours"), 72),
-                ):
-                    if meta.ack_status == "pending":
-                        if _nudge_gap_ok(
-                            task,
-                            now,
-                            _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72),
-                        ):
-                            nudge_target = _resolve_recipient(tenant_id, task, identity_store)
-
-            escalation_item = None
-            if _bool(escalation_cfg.get("enabled"), True):
-                escalation_item = _build_escalation_item(
-                    task=task,
-                    meta=meta,
-                    now=now,
-                    tz=tz,
-                    escalation_cfg=escalation_cfg,
-                )
-
-            if nudge_target:
-                bundle = _bundle_for_target(bundles, nudge_target)
-                bundle.nudges.append(task)
-
-            if escalation_item:
-                next_role = escalation_item.next_role
-                escalation_target = _resolve_escalation_target(
-                    tenant_id,
-                    site_id,
-                    next_role,
-                    identity_store,
-                )
-                if escalation_target:
-                    bundle = _bundle_for_target(bundles, escalation_target)
-                    bundle.escalations.append(escalation_item)
-
-        for bundle in bundles.values():
-            if bundle.target.site_id != site_id:
-                continue
-            severity = _highest_severity(
-                [item.task for item in bundle.escalations] + list(bundle.nudges)
+    try:
+        tasks = [task for task in task_store.list_all() if task.tenant_id == tenant_id]
+        tasks = [task for task in tasks if task.status in OPEN_STATUSES]
+        if not tasks:
+            log_sla_scan_run(
+                audit_log=audit_log,
+                tenant_id=tenant_id,
+                site_id=None,
+                status="success",
+                message="No open tasks",
+                payload={"task_count": 0},
+                now=now,
             )
-            if not _should_send_now(
-                severity=severity,
-                now_local=now_local,
-                notification_policy=notification_policy,
-                service_windows=service_windows,
+            return []
+
+        builder = TelegramMessageBuilder()
+        bundles: dict[tuple[str, str, str], NotificationBundle] = {}
+        deliveries: list[SlaDelivery] = []
+
+        tasks_by_site: dict[str | None, list[Task]] = {}
+        for task in tasks:
+            tasks_by_site.setdefault(task.site_id, []).append(task)
+
+        for site_id, site_tasks in tasks_by_site.items():
+            policy = _resolve_action_hub_policy(tenant_id, site_id, policy_provider)
+            reminders = _policy_section(policy, "reminders")
+            due_soon = _policy_section(reminders, "due_soon_nudges")
+            escalation_cfg = _policy_section(policy, "escalation")
+            ack_cfg = _policy_section(policy, "acknowledgement")
+
+            if not _bool(escalation_cfg.get("enabled"), True) and not _bool(
+                due_soon.get("enabled"), True
             ):
                 continue
 
-            text = _build_sla_message(bundle, now_local)
-            message = telegram_client.send_message(
-                chat_id=bundle.target.chat_id,
-                text=builder.chunk_text(text)[0],
-            )
+            effective = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
+            if not _notification_channel_enabled(effective):
+                continue
 
-            escalation_count = 0
-            for item in bundle.escalations:
-                meta = task_meta_store.get(tenant_id, item.task.task_id)
+            tz = _resolve_timezone(tenant_id, site_id, effective_config_provider)
+            now_local = now.astimezone(tz)
+            notification_policy = notification_policy_from_config(effective)
+            service_windows = service_windows_from_config(effective)
+
+            for task in site_tasks:
+                meta = task_meta_store.get(tenant_id, task.task_id)
                 if not meta:
-                    meta = _default_task_meta(item.task, now)
-                updated = replace(
-                    meta,
-                    escalation_level=meta.escalation_level + 1,
-                    last_escalated_at=now,
-                    updated_at=now,
+                    meta = _default_task_meta(task, now)
+
+                meta = _update_ack_state(task, meta, ack_cfg, now, tz)
+                task_meta_store.upsert(meta)
+
+                nudge_target = None
+                if _bool(due_soon.get("enabled"), True):
+                    if _task_due_within_hours(
+                        task,
+                        now,
+                        tz,
+                        _int(due_soon.get("send_when_due_within_hours"), 72),
+                    ):
+                        if meta.ack_status == "pending":
+                            if _nudge_gap_ok(
+                                task,
+                                now,
+                                _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72),
+                            ):
+                                nudge_target = _resolve_recipient(tenant_id, task, identity_store)
+
+                escalation_item = None
+                if _bool(escalation_cfg.get("enabled"), True):
+                    escalation_item = _build_escalation_item(
+                        task=task,
+                        meta=meta,
+                        now=now,
+                        tz=tz,
+                        escalation_cfg=escalation_cfg,
+                    )
+
+                if nudge_target:
+                    bundle = _bundle_for_target(bundles, nudge_target)
+                    bundle.nudges.append(task)
+
+                if escalation_item:
+                    next_role = escalation_item.next_role
+                    escalation_target = _resolve_escalation_target(
+                        tenant_id,
+                        site_id,
+                        next_role,
+                        identity_store,
+                    )
+                    if escalation_target:
+                        bundle = _bundle_for_target(bundles, escalation_target)
+                        bundle.escalations.append(escalation_item)
+
+            for bundle in bundles.values():
+                if bundle.target.site_id != site_id:
+                    continue
+                severity = _highest_severity(
+                    [item.task for item in bundle.escalations] + list(bundle.nudges)
                 )
-                task_meta_store.upsert(updated)
-                escalation_count += 1
+                if not _should_send_now(
+                    severity=severity,
+                    now_local=now_local,
+                    notification_policy=notification_policy,
+                    service_windows=service_windows,
+                ):
+                    continue
 
-            nudge_count = 0
-            for task in bundle.nudges:
-                updated_task = _mark_task_nudged(task, now)
-                task_store.update(updated_task)
-                nudge_count += 1
+                text = _build_sla_message(bundle, now_local)
+                message = telegram_client.send_message(
+                    chat_id=bundle.target.chat_id,
+                    text=builder.chunk_text(text)[0],
+                )
 
-            deliveries.append(
-                SlaDelivery(
+                escalation_count = 0
+                for item in bundle.escalations:
+                    meta = task_meta_store.get(tenant_id, item.task.task_id)
+                    if not meta:
+                        meta = _default_task_meta(item.task, now)
+                    updated = replace(
+                        meta,
+                        escalation_level=meta.escalation_level + 1,
+                        last_escalated_at=now,
+                        updated_at=now,
+                    )
+                    task_meta_store.upsert(updated)
+                    escalation_count += 1
+
+                nudge_count = 0
+                for task in bundle.nudges:
+                    updated_task = _mark_task_nudged(task, now)
+                    task_store.update(updated_task)
+                    nudge_count += 1
+
+                deliveries.append(
+                    SlaDelivery(
+                        tenant_id=tenant_id,
+                        site_id=bundle.target.site_id,
+                        role=bundle.target.role,
+                        chat_id=bundle.target.chat_id,
+                        message_id=message.message_id,
+                        escalation_count=escalation_count,
+                        nudge_count=nudge_count,
+                    )
+                )
+                _log_audit(
+                    audit_log,
                     tenant_id=tenant_id,
                     site_id=bundle.target.site_id,
-                    role=bundle.target.role,
-                    chat_id=bundle.target.chat_id,
-                    message_id=message.message_id,
-                    escalation_count=escalation_count,
-                    nudge_count=nudge_count,
+                    actor_id=None,
+                    action="sla_scan_sent",
+                    status="success",
+                    message=None,
+                    payload={
+                        "chat_id": bundle.target.chat_id,
+                        "role": bundle.target.role,
+                        "escalation_count": escalation_count,
+                        "nudge_count": nudge_count,
+                        "message_id": message.message_id,
+                    },
                 )
-            )
-            _log_audit(
-                audit_log,
-                tenant_id=tenant_id,
-                site_id=bundle.target.site_id,
-                actor_id=None,
-                action="sla_scan_sent",
-                status="success",
-                message=None,
-                payload={
-                    "chat_id": bundle.target.chat_id,
-                    "role": bundle.target.role,
-                    "escalation_count": escalation_count,
-                    "nudge_count": nudge_count,
-                    "message_id": message.message_id,
-                },
-            )
 
-    return deliveries
+        log_sla_scan_run(
+            audit_log=audit_log,
+            tenant_id=tenant_id,
+            site_id=None,
+            status="success",
+            message=None,
+            payload={
+                "task_count": len(tasks),
+                "delivery_count": len(deliveries),
+            },
+            now=now,
+        )
+        return deliveries
+    except Exception as exc:
+        log_sla_scan_run(
+            audit_log=audit_log,
+            tenant_id=tenant_id,
+            site_id=None,
+            status="failed",
+            message=str(exc),
+            payload={},
+            now=now,
+        )
+        raise
 
 
 def notification_policy_from_config(config: Mapping[str, Any]) -> NotificationPolicy:
