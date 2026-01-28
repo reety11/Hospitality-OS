@@ -10776,4 +10776,868 @@ index 641fa4a8d1cb0bf2c7f9abbf31a5fb17011fb419..695b7a787a8616edf117bfcabdd01bee
 thinking
 **Preparing second commit for logs updates**
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 68ms:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 4e0bb40e5813a14cd50953ba68d15199e17f1a23..ce6785091820e55bd28ccb49c034cd66ca934e23
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -427,8 +427,10 @@
+   - hospo_os/tests/test_action_hub_reminders.py
+   - ralph/prd_action_hub_v0.2.3.json
+ - What was implemented
++  - Added Action Hub reminders engine for weekly digest + daily SLA scan with DM bundling, quiet-hour/service-window gating, and ack/escalation handling.
++  - Added effective config helper to reuse merged tenant/site policy.
++  - Added reminder tests for digest bundling, service-window gating, implicit ack, and escalation chain behavior.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Service-window gating can suppress digests in tests; override windows in fixtures when validating digest sends.
++  - Run log files continue updating after commands; check status before final commit.
+ ---
+diff --git a/hospo_os/action_hub/config.py b/hospo_os/action_hub/config.py
+index e13c0a561e003952d178284bb0e694de4afd5853..c32896bc86b203a1be229e65abd60b3b53be5038
+--- a/hospo_os/action_hub/config.py
++++ b/hospo_os/action_hub/config.py
+@@ -64,3 +64,16 @@
+     if not isinstance(policy, dict):
+         raise ConfigValidationError("Missing agents.action_hub policy in effective config")
+     return policy
++
++
++def get_effective_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs, validate schemas, and return merged config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++    return loaded.effective
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 0c2afa18182beb353382ce781c22116a3811e4b5..6e9264870b2c53f1c1109cd313f2f608ed894dfe
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -10,7 +10,7 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.auth.rbac import normalize_role
+-from hospo_os.notifications.gate import NotifierGate, NotificationPolicy, QueuePolicy, QuietHours
++from hospo_os.notifications.gate import NotificationPolicy, NotifierGate, QueuePolicy, QuietHours
+ from hospo_os.telegram.client import TelegramClient
+ from hospo_os.telegram.message_builder import TelegramMessageBuilder
+ 
+@@ -104,7 +104,11 @@
+         weekly_digest = _policy_section(reminders, "weekly_digest")
+         if not _bool(weekly_digest.get("enabled"), True):
+             continue
+-        if not _digest_schedule_matches(now, weekly_digest, _resolve_timezone(tenant_id, site_id, effective_config_provider)):
++        if not _digest_schedule_matches(
++            now,
++            weekly_digest,
++            _resolve_timezone(tenant_id, site_id, effective_config_provider),
++        ):
+             continue
+ 
+         effective = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
+@@ -142,7 +146,10 @@
+                 service_windows=service_windows,
+             ):
+                 continue
+-            message = telegram_client.send_message(chat_id=chat_id, text=builder.chunk_text(text)[0])
++            message = telegram_client.send_message(
++                chat_id=chat_id,
++                text=builder.chunk_text(text)[0],
++            )
+             deliveries.append(
+                 DigestDelivery(
+                     tenant_id=tenant_id,
+@@ -191,7 +198,7 @@
+         return []
+ 
+     builder = TelegramMessageBuilder()
+-    bundles: dict[tuple[str, str], NotificationBundle] = {}
++    bundles: dict[tuple[str, str, str], NotificationBundle] = {}
+     deliveries: list[SlaDelivery] = []
+ 
+     tasks_by_site: dict[str | None, list[Task]] = {}
+@@ -229,9 +236,18 @@
+ 
+             nudge_target = None
+             if _bool(due_soon.get("enabled"), True):
+-                if _task_due_within_hours(task, now, tz, _int(due_soon.get("send_when_due_within_hours"), 72)):
++                if _task_due_within_hours(
++                    task,
++                    now,
++                    tz,
++                    _int(due_soon.get("send_when_due_within_hours"), 72),
++                ):
+                     if meta.ack_status == "pending":
+-                        if _nudge_gap_ok(task, now, _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72)):
++                        if _nudge_gap_ok(
++                            task,
++                            now,
++                            _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72),
++                        ):
+                             nudge_target = _resolve_recipient(tenant_id, task, identity_store)
+ 
+             escalation_item = None
+@@ -382,6 +398,8 @@
+             return provider(tenant_id, site_id) or {}
+         except Exception:
+             return {}
++    if site_id is None:
++        return {}
+     return get_effective_config(tenant_id, site_id).get("agents", {}).get("action_hub", {})
+ 
+ 
+@@ -395,6 +413,8 @@
+             return provider(tenant_id, site_id) or {}
+         except Exception:
+             return {}
++    if site_id is None:
++        return {}
+     return get_effective_config(tenant_id, site_id)
+ 
+ 
+@@ -479,10 +499,10 @@
+ 
+ 
+ def _bundle_for_target(
+-    bundles: dict[tuple[str, str], NotificationBundle],
++    bundles: dict[tuple[str, str, str], NotificationBundle],
+     target: NotificationTarget,
+ ) -> NotificationBundle:
+-    key = (target.chat_id, target.role or target.kind)
++    key = (target.site_id or "<none>", target.chat_id, target.role or target.kind)
+     if key not in bundles:
+         bundles[key] = NotificationBundle(target=target, nudges=[], escalations=[])
+     return bundles[key]
+@@ -587,11 +607,15 @@
+     tz: ZoneInfo,
+ ) -> TaskMeta:
+     if not _bool(ack_cfg.get("enabled"), True):
+-        return replace(meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc)
++        return replace(
++            meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc
++        )
+ 
+     due_at_local = _task_due_at_local(task, tz)
+     if not due_at_local:
+-        return replace(meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc)
++        return replace(
++            meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc
++        )
+ 
+     due_soon_days = _int(ack_cfg.get("due_soon_window_days"), 7)
+     ack_window_hours = _int(ack_cfg.get("ack_window_hours"), 48)
+@@ -599,7 +623,9 @@
+     now_local = now_utc.astimezone(tz)
+ 
+     if now_local < due_soon_start_local:
+-        return replace(meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc)
++        return replace(
++            meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc
++        )
+ 
+     ack_required = True
+     ack_due_at = due_soon_start_local.astimezone(timezone.utc) + timedelta(hours=ack_window_hours)
+@@ -762,6 +788,8 @@
+ 
+ 
+ def _role_label(role_key: str) -> str:
++    if role_key == "user":
++        return "Assignee"
+     if role_key.startswith("role:"):
+         return role_key[5:]
+     return role_key
+@@ -779,8 +807,9 @@
+     notification_policy: NotificationPolicy,
+     service_windows: tuple[ServiceWindow, ...],
+ ) -> bool:
+-    if service_windows and not _within_service_windows(now_local, service_windows):
+-        return False
++    if service_windows and _within_service_windows(now_local, service_windows):
++        if severity != "P0":
++            return False
+     gate = NotifierGate(notification_policy)
+     return gate.should_send(severity, now_local.time())
+ 
+diff --git a/hospo_os/tests/test_action_hub_reminders.py b/hospo_os/tests/test_action_hub_reminders.py
+index 641fa4a8d1cb0bf2c7f9abbf31a5fb17011fb419..695b7a787a8616edf117bfcabdd01bee209f013f
+--- a/hospo_os/tests/test_action_hub_reminders.py
++++ b/hospo_os/tests/test_action_hub_reminders.py
+@@ -158,7 +158,10 @@
+         identity_store=identity,
+         audit_log=audit_log,
+         policy_provider=_policy_provider,
+-        effective_config_provider=_effective_config_provider,
++        effective_config_provider=lambda tenant_id, site_id: {
++            **_effective_config_provider(tenant_id, site_id),
++            "service_windows": [],
++        },
+         now_utc=now,
+     )
+ 
+
+
+thinking
+**Committing changes**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update progress log
+
+Record AH-013 run metadata and activity log updates."' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 68ms:
+[main cdf375d] chore(ralph): update progress log
+ 3 files changed, 2539 insertions(+)
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 4e0bb40e5813a14cd50953ba68d15199e17f1a23..ce6785091820e55bd28ccb49c034cd66ca934e23
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -427,8 +427,10 @@
+   - hospo_os/tests/test_action_hub_reminders.py
+   - ralph/prd_action_hub_v0.2.3.json
+ - What was implemented
++  - Added Action Hub reminders engine for weekly digest + daily SLA scan with DM bundling, quiet-hour/service-window gating, and ack/escalation handling.
++  - Added effective config helper to reuse merged tenant/site policy.
++  - Added reminder tests for digest bundling, service-window gating, implicit ack, and escalation chain behavior.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Service-window gating can suppress digests in tests; override windows in fixtures when validating digest sends.
++  - Run log files continue updating after commands; check status before final commit.
+ ---
+diff --git a/hospo_os/action_hub/config.py b/hospo_os/action_hub/config.py
+index e13c0a561e003952d178284bb0e694de4afd5853..c32896bc86b203a1be229e65abd60b3b53be5038
+--- a/hospo_os/action_hub/config.py
++++ b/hospo_os/action_hub/config.py
+@@ -64,3 +64,16 @@
+     if not isinstance(policy, dict):
+         raise ConfigValidationError("Missing agents.action_hub policy in effective config")
+     return policy
++
++
++def get_effective_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs, validate schemas, and return merged config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++    return loaded.effective
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 0c2afa18182beb353382ce781c22116a3811e4b5..6e9264870b2c53f1c1109cd313f2f608ed894dfe
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -10,7 +10,7 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.auth.rbac import normalize_role
+-from hospo_os.notifications.gate import NotifierGate, NotificationPolicy, QueuePolicy, QuietHours
++from hospo_os.notifications.gate import NotificationPolicy, NotifierGate, QueuePolicy, QuietHours
+ from hospo_os.telegram.client import TelegramClient
+ from hospo_os.telegram.message_builder import TelegramMessageBuilder
+ 
+@@ -104,7 +104,11 @@
+         weekly_digest = _policy_section(reminders, "weekly_digest")
+         if not _bool(weekly_digest.get("enabled"), True):
+             continue
+-        if not _digest_schedule_matches(now, weekly_digest, _resolve_timezone(tenant_id, site_id, effective_config_provider)):
++        if not _digest_schedule_matches(
++            now,
++            weekly_digest,
++            _resolve_timezone(tenant_id, site_id, effective_config_provider),
++        ):
+             continue
+ 
+         effective = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
+@@ -142,7 +146,10 @@
+                 service_windows=service_windows,
+             ):
+                 continue
+-            message = telegram_client.send_message(chat_id=chat_id, text=builder.chunk_text(text)[0])
++            message = telegram_client.send_message(
++                chat_id=chat_id,
++                text=builder.chunk_text(text)[0],
++            )
+             deliveries.append(
+                 DigestDelivery(
+                     tenant_id=tenant_id,
+@@ -191,7 +198,7 @@
+         return []
+ 
+     builder = TelegramMessageBuilder()
+-    bundles: dict[tuple[str, str], NotificationBundle] = {}
++    bundles: dict[tuple[str, str, str], NotificationBundle] = {}
+     deliveries: list[SlaDelivery] = []
+ 
+     tasks_by_site: dict[str | None, list[Task]] = {}
+@@ -229,9 +236,18 @@
+ 
+             nudge_target = None
+             if _bool(due_soon.get("enabled"), True):
+-                if _task_due_within_hours(task, now, tz, _int(due_soon.get("send_when_due_within_hours"), 72)):
++                if _task_due_within_hours(
++                    task,
++                    now,
++                    tz,
++                    _int(due_soon.get("send_when_due_within_hours"), 72),
++                ):
+                     if meta.ack_status == "pending":
+-                        if _nudge_gap_ok(task, now, _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72)):
++                        if _nudge_gap_ok(
++                            task,
++                            now,
++                            _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72),
++                        ):
+                             nudge_target = _resolve_recipient(tenant_id, task, identity_store)
+ 
+             escalation_item = None
+@@ -382,6 +398,8 @@
+             return provider(tenant_id, site_id) or {}
+         except Exception:
+             return {}
++    if site_id is None:
++        return {}
+     return get_effective_config(tenant_id, site_id).get("agents", {}).get("action_hub", {})
+ 
+ 
+@@ -395,6 +413,8 @@
+             return provider(tenant_id, site_id) or {}
+         except Exception:
+             return {}
++    if site_id is None:
++        return {}
+     return get_effective_config(tenant_id, site_id)
+ 
+ 
+@@ -479,10 +499,10 @@
+ 
+ 
+ def _bundle_for_target(
+-    bundles: dict[tuple[str, str], NotificationBundle],
++    bundles: dict[tuple[str, str, str], NotificationBundle],
+     target: NotificationTarget,
+ ) -> NotificationBundle:
+-    key = (target.chat_id, target.role or target.kind)
++    key = (target.site_id or "<none>", target.chat_id, target.role or target.kind)
+     if key not in bundles:
+         bundles[key] = NotificationBundle(target=target, nudges=[], escalations=[])
+     return bundles[key]
+@@ -587,11 +607,15 @@
+     tz: ZoneInfo,
+ ) -> TaskMeta:
+     if not _bool(ack_cfg.get("enabled"), True):
+-        return replace(meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc)
++        return replace(
++            meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc
++        )
+ 
+     due_at_local = _task_due_at_local(task, tz)
+     if not due_at_local:
+-        return replace(meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc)
++        return replace(
++            meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc
++        )
+ 
+     due_soon_days = _int(ack_cfg.get("due_soon_window_days"), 7)
+     ack_window_hours = _int(ack_cfg.get("ack_window_hours"), 48)
+@@ -599,7 +623,9 @@
+     now_local = now_utc.astimezone(tz)
+ 
+     if now_local < due_soon_start_local:
+-        return replace(meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc)
++        return replace(
++            meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc
++        )
+ 
+     ack_required = True
+     ack_due_at = due_soon_start_local.astimezone(timezone.utc) + timedelta(hours=ack_window_hours)
+@@ -762,6 +788,8 @@
+ 
+ 
+ def _role_label(role_key: str) -> str:
++    if role_key == "user":
++        return "Assignee"
+     if role_key.startswith("role:"):
+         return role_key[5:]
+     return role_key
+@@ -779,8 +807,9 @@
+     notification_policy: NotificationPolicy,
+     service_windows: tuple[ServiceWindow, ...],
+ ) -> bool:
+-    if service_windows and not _within_service_windows(now_local, service_windows):
+-        return False
++    if service_windows and _within_service_windows(now_local, service_windows):
++        if severity != "P0":
++            return False
+     gate = NotifierGate(notification_policy)
+     return gate.should_send(severity, now_local.time())
+ 
+diff --git a/hospo_os/tests/test_action_hub_reminders.py b/hospo_os/tests/test_action_hub_reminders.py
+index 641fa4a8d1cb0bf2c7f9abbf31a5fb17011fb419..695b7a787a8616edf117bfcabdd01bee209f013f
+--- a/hospo_os/tests/test_action_hub_reminders.py
++++ b/hospo_os/tests/test_action_hub_reminders.py
+@@ -158,7 +158,10 @@
+         identity_store=identity,
+         audit_log=audit_log,
+         policy_provider=_policy_provider,
+-        effective_config_provider=_effective_config_provider,
++        effective_config_provider=lambda tenant_id, site_id: {
++            **_effective_config_provider(tenant_id, site_id),
++            "service_windows": [],
++        },
+         now_utc=now,
+     )
+ 
+
+
+thinking
+**Checking clean status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 60ms:
+ M .ralph/runs/run-20260128-024434-97468-iter-1.log
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 4e0bb40e5813a14cd50953ba68d15199e17f1a23..ce6785091820e55bd28ccb49c034cd66ca934e23
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -427,8 +427,10 @@
+   - hospo_os/tests/test_action_hub_reminders.py
+   - ralph/prd_action_hub_v0.2.3.json
+ - What was implemented
++  - Added Action Hub reminders engine for weekly digest + daily SLA scan with DM bundling, quiet-hour/service-window gating, and ack/escalation handling.
++  - Added effective config helper to reuse merged tenant/site policy.
++  - Added reminder tests for digest bundling, service-window gating, implicit ack, and escalation chain behavior.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Service-window gating can suppress digests in tests; override windows in fixtures when validating digest sends.
++  - Run log files continue updating after commands; check status before final commit.
+ ---
+diff --git a/hospo_os/action_hub/config.py b/hospo_os/action_hub/config.py
+index e13c0a561e003952d178284bb0e694de4afd5853..c32896bc86b203a1be229e65abd60b3b53be5038
+--- a/hospo_os/action_hub/config.py
++++ b/hospo_os/action_hub/config.py
+@@ -64,3 +64,16 @@
+     if not isinstance(policy, dict):
+         raise ConfigValidationError("Missing agents.action_hub policy in effective config")
+     return policy
++
++
++def get_effective_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs, validate schemas, and return merged config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++    return loaded.effective
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 0c2afa18182beb353382ce781c22116a3811e4b5..6e9264870b2c53f1c1109cd313f2f608ed894dfe
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -10,7 +10,7 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.auth.rbac import normalize_role
+-from hospo_os.notifications.gate import NotifierGate, NotificationPolicy, QueuePolicy, QuietHours
++from hospo_os.notifications.gate import NotificationPolicy, NotifierGate, QueuePolicy, QuietHours
+ from hospo_os.telegram.client import TelegramClient
+ from hospo_os.telegram.message_builder import TelegramMessageBuilder
+ 
+@@ -104,7 +104,11 @@
+         weekly_digest = _policy_section(reminders, "weekly_digest")
+         if not _bool(weekly_digest.get("enabled"), True):
+             continue
+-        if not _digest_schedule_matches(now, weekly_digest, _resolve_timezone(tenant_id, site_id, effective_config_provider)):
++        if not _digest_schedule_matches(
++            now,
++            weekly_digest,
++            _resolve_timezone(tenant_id, site_id, effective_config_provider),
++        ):
+             continue
+ 
+         effective = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
+@@ -142,7 +146,10 @@
+                 service_windows=service_windows,
+             ):
+                 continue
+-            message = telegram_client.send_message(chat_id=chat_id, text=builder.chunk_text(text)[0])
++            message = telegram_client.send_message(
++                chat_id=chat_id,
++                text=builder.chunk_text(text)[0],
++            )
+             deliveries.append(
+                 DigestDelivery(
+                     tenant_id=tenant_id,
+@@ -191,7 +198,7 @@
+         return []
+ 
+     builder = TelegramMessageBuilder()
+-    bundles: dict[tuple[str, str], NotificationBundle] = {}
++    bundles: dict[tuple[str, str, str], NotificationBundle] = {}
+     deliveries: list[SlaDelivery] = []
+ 
+     tasks_by_site: dict[str | None, list[Task]] = {}
+@@ -229,9 +236,18 @@
+ 
+             nudge_target = None
+             if _bool(due_soon.get("enabled"), True):
+-                if _task_due_within_hours(task, now, tz, _int(due_soon.get("send_when_due_within_hours"), 72)):
++                if _task_due_within_hours(
++                    task,
++                    now,
++                    tz,
++                    _int(due_soon.get("send_when_due_within_hours"), 72),
++                ):
+                     if meta.ack_status == "pending":
+-                        if _nudge_gap_ok(task, now, _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72)):
++                        if _nudge_gap_ok(
++                            task,
++                            now,
++                            _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72),
++                        ):
+                             nudge_target = _resolve_recipient(tenant_id, task, identity_store)
+ 
+             escalation_item = None
+@@ -382,6 +398,8 @@
+             return provider(tenant_id, site_id) or {}
+         except Exception:
+             return {}
++    if site_id is None:
++        return {}
+     return get_effective_config(tenant_id, site_id).get("agents", {}).get("action_hub", {})
+ 
+ 
+@@ -395,6 +413,8 @@
+             return provider(tenant_id, site_id) or {}
+         except Exception:
+             return {}
++    if site_id is None:
++        return {}
+     return get_effective_config(tenant_id, site_id)
+ 
+ 
+@@ -479,10 +499,10 @@
+ 
+ 
+ def _bundle_for_target(
+-    bundles: dict[tuple[str, str], NotificationBundle],
++    bundles: dict[tuple[str, str, str], NotificationBundle],
+     target: NotificationTarget,
+ ) -> NotificationBundle:
+-    key = (target.chat_id, target.role or target.kind)
++    key = (target.site_id or "<none>", target.chat_id, target.role or target.kind)
+     if key not in bundles:
+         bundles[key] = NotificationBundle(target=target, nudges=[], escalations=[])
+     return bundles[key]
+@@ -587,11 +607,15 @@
+     tz: ZoneInfo,
+ ) -> TaskMeta:
+     if not _bool(ack_cfg.get("enabled"), True):
+-        return replace(meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc)
++        return replace(
++            meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc
++        )
+ 
+     due_at_local = _task_due_at_local(task, tz)
+     if not due_at_local:
+-        return replace(meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc)
++        return replace(
++            meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc
++        )
+ 
+     due_soon_days = _int(ack_cfg.get("due_soon_window_days"), 7)
+     ack_window_hours = _int(ack_cfg.get("ack_window_hours"), 48)
+@@ -599,7 +623,9 @@
+     now_local = now_utc.astimezone(tz)
+ 
+     if now_local < due_soon_start_local:
+-        return replace(meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc)
++        return replace(
++            meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc
++        )
+ 
+     ack_required = True
+     ack_due_at = due_soon_start_local.astimezone(timezone.utc) + timedelta(hours=ack_window_hours)
+@@ -762,6 +788,8 @@
+ 
+ 
+ def _role_label(role_key: str) -> str:
++    if role_key == "user":
++        return "Assignee"
+     if role_key.startswith("role:"):
+         return role_key[5:]
+     return role_key
+@@ -779,8 +807,9 @@
+     notification_policy: NotificationPolicy,
+     service_windows: tuple[ServiceWindow, ...],
+ ) -> bool:
+-    if service_windows and not _within_service_windows(now_local, service_windows):
+-        return False
++    if service_windows and _within_service_windows(now_local, service_windows):
++        if severity != "P0":
++            return False
+     gate = NotifierGate(notification_policy)
+     return gate.should_send(severity, now_local.time())
+ 
+diff --git a/hospo_os/tests/test_action_hub_reminders.py b/hospo_os/tests/test_action_hub_reminders.py
+index 641fa4a8d1cb0bf2c7f9abbf31a5fb17011fb419..695b7a787a8616edf117bfcabdd01bee209f013f
+--- a/hospo_os/tests/test_action_hub_reminders.py
++++ b/hospo_os/tests/test_action_hub_reminders.py
+@@ -158,7 +158,10 @@
+         identity_store=identity,
+         audit_log=audit_log,
+         policy_provider=_policy_provider,
+-        effective_config_provider=_effective_config_provider,
++        effective_config_provider=lambda tenant_id, site_id: {
++            **_effective_config_provider(tenant_id, site_id),
++            "service_windows": [],
++        },
+         now_utc=now,
+     )
+ 
+
+
+thinking
+**Investigating unexpected run log modifications**
+
+I'm checking whether the run log is being auto-updated or appended by git commit or an external process like the ralph tool, as the run log keeps changing unexpectedly after commits.
+exec
+/bin/zsh -lc 'tail -n 5 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-024434-97468-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 46ms:
+**Investigating unexpected run log modifications**
+
+I'm checking whether the run log is being auto-updated or appended by git commit or an external process like the ralph tool, as the run log keeps changing unexpectedly after commits.
+exec
+/bin/zsh -lc 'tail -n 5 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-024434-97468-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 4e0bb40e5813a14cd50953ba68d15199e17f1a23..ce6785091820e55bd28ccb49c034cd66ca934e23
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -427,8 +427,10 @@
+   - hospo_os/tests/test_action_hub_reminders.py
+   - ralph/prd_action_hub_v0.2.3.json
+ - What was implemented
++  - Added Action Hub reminders engine for weekly digest + daily SLA scan with DM bundling, quiet-hour/service-window gating, and ack/escalation handling.
++  - Added effective config helper to reuse merged tenant/site policy.
++  - Added reminder tests for digest bundling, service-window gating, implicit ack, and escalation chain behavior.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Service-window gating can suppress digests in tests; override windows in fixtures when validating digest sends.
++  - Run log files continue updating after commands; check status before final commit.
+ ---
+diff --git a/hospo_os/action_hub/config.py b/hospo_os/action_hub/config.py
+index e13c0a561e003952d178284bb0e694de4afd5853..c32896bc86b203a1be229e65abd60b3b53be5038
+--- a/hospo_os/action_hub/config.py
++++ b/hospo_os/action_hub/config.py
+@@ -64,3 +64,16 @@
+     if not isinstance(policy, dict):
+         raise ConfigValidationError("Missing agents.action_hub policy in effective config")
+     return policy
++
++
++def get_effective_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs, validate schemas, and return merged config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++    return loaded.effective
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 0c2afa18182beb353382ce781c22116a3811e4b5..6e9264870b2c53f1c1109cd313f2f608ed894dfe
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -10,7 +10,7 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.auth.rbac import normalize_role
+-from hospo_os.notifications.gate import NotifierGate, NotificationPolicy, QueuePolicy, QuietHours
++from hospo_os.notifications.gate import NotificationPolicy, NotifierGate, QueuePolicy, QuietHours
+ from hospo_os.telegram.client import TelegramClient
+ from hospo_os.telegram.message_builder import TelegramMessageBuilder
+ 
+@@ -104,7 +104,11 @@
+         weekly_digest = _policy_section(reminders, "weekly_digest")
+         if not _bool(weekly_digest.get("enabled"), True):
+             continue
+-        if not _digest_schedule_matches(now, weekly_digest, _resolve_timezone(tenant_id, site_id, effective_config_provider)):
++        if not _digest_schedule_matches(
++            now,
++            weekly_digest,
++            _resolve_timezone(tenant_id, site_id, effective_config_provider),
++        ):
+             continue
+ 
+         effective = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
+@@ -142,7 +146,10 @@
+                 service_windows=service_windows,
+             ):
+                 continue
+-            message = telegram_client.send_message(chat_id=chat_id, text=builder.chunk_text(text)[0])
++            message = telegram_client.send_message(
++                chat_id=chat_id,
++                text=builder.chunk_text(text)[0],
++            )
+             deliveries.append(
+                 DigestDelivery(
+                     tenant_id=tenant_id,
+@@ -191,7 +198,7 @@
+         return []
+ 
+     builder = TelegramMessageBuilder()
+-    bundles: dict[tuple[str, str], NotificationBundle] = {}
++    bundles: dict[tuple[str, str, str], NotificationBundle] = {}
+     deliveries: list[SlaDelivery] = []
+ 
+     tasks_by_site: dict[str | None, list[Task]] = {}
+@@ -229,9 +236,18 @@
+ 
+             nudge_target = None
+             if _bool(due_soon.get("enabled"), True):
+-                if _task_due_within_hours(task, now, tz, _int(due_soon.get("send_when_due_within_hours"), 72)):
++                if _task_due_within_hours(
++                    task,
++                    now,
++                    tz,
++                    _int(due_soon.get("send_when_due_within_hours"), 72),
++                ):
+                     if meta.ack_status == "pending":
+-                        if _nudge_gap_ok(task, now, _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72)):
++                        if _nudge_gap_ok(
++                            task,
++                            now,
++                            _int(due_soon.get("min_gap_hours_between_nudges_per_task"), 72),
++                        ):
+                             nudge_target = _resolve_recipient(tenant_id, task, identity_store)
+ 
+             escalation_item = None
+@@ -382,6 +398,8 @@
+             return provider(tenant_id, site_id) or {}
+         except Exception:
+             return {}
++    if site_id is None:
++        return {}
+     return get_effective_config(tenant_id, site_id).get("agents", {}).get("action_hub", {})
+ 
+ 
+@@ -395,6 +413,8 @@
+             return provider(tenant_id, site_id) or {}
+         except Exception:
+             return {}
++    if site_id is None:
++        return {}
+     return get_effective_config(tenant_id, site_id)
+ 
+ 
+@@ -479,10 +499,10 @@
+ 
+ 
+ def _bundle_for_target(
+-    bundles: dict[tuple[str, str], NotificationBundle],
++    bundles: dict[tuple[str, str, str], NotificationBundle],
+     target: NotificationTarget,
+ ) -> NotificationBundle:
+-    key = (target.chat_id, target.role or target.kind)
++    key = (target.site_id or "<none>", target.chat_id, target.role or target.kind)
+     if key not in bundles:
+         bundles[key] = NotificationBundle(target=target, nudges=[], escalations=[])
+     return bundles[key]
+@@ -587,11 +607,15 @@
+     tz: ZoneInfo,
+ ) -> TaskMeta:
+     if not _bool(ack_cfg.get("enabled"), True):
+-        return replace(meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc)
++        return replace(
++            meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc
++        )
+ 
+     due_at_local = _task_due_at_local(task, tz)
+     if not due_at_local:
+-        return replace(meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc)
++        return replace(
++            meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc
++        )
+ 
+     due_soon_days = _int(ack_cfg.get("due_soon_window_days"), 7)
+     ack_window_hours = _int(ack_cfg.get("ack_window_hours"), 48)
+@@ -599,7 +623,9 @@
+     now_local = now_utc.astimezone(tz)
+ 
+     if now_local < due_soon_start_local:
+-        return replace(meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc)
++        return replace(
++            meta, ack_required=False, ack_status="not_required", ack_due_at=None, updated_at=now_utc
++        )
+ 
+     ack_required = True
+     ack_due_at = due_soon_start_local.astimezone(timezone.utc) + timedelta(hours=ack_window_hours)
+@@ -762,6 +788,8 @@
+ 
+ 
+ def _role_label(role_key: str) -> str:
++    if role_key == "user":
++        return "Assignee"
+     if role_key.startswith("role:"):
+         return role_key[5:]
+     return role_key
+@@ -779,8 +807,9 @@
+     notification_policy: NotificationPolicy,
+     service_windows: tuple[ServiceWindow, ...],
+ ) -> bool:
+-    if service_windows and not _within_service_windows(now_local, service_windows):
+-        return False
++    if service_windows and _within_service_windows(now_local, service_windows):
++        if severity != "P0":
++            return False
+     gate = NotifierGate(notification_policy)
+     return gate.should_send(severity, now_local.time())
+ 
+diff --git a/hospo_os/tests/test_action_hub_reminders.py b/hospo_os/tests/test_action_hub_reminders.py
+index 641fa4a8d1cb0bf2c7f9abbf31a5fb17011fb419..695b7a787a8616edf117bfcabdd01bee209f013f
+--- a/hospo_os/tests/test_action_hub_reminders.py
++++ b/hospo_os/tests/test_action_hub_reminders.py
+@@ -158,7 +158,10 @@
+         identity_store=identity,
+         audit_log=audit_log,
+         policy_provider=_policy_provider,
+-        effective_config_provider=_effective_config_provider,
++        effective_config_provider=lambda tenant_id, site_id: {
++            **_effective_config_provider(tenant_id, site_id),
++            "service_windows": [],
++        },
+         now_utc=now,
+     )
+ 
+
+
+
+thinking
+**Identifying run log as self-updating**
+
+The run log auto-appends with every executed command, preventing a truly clean working tree post-final commit; I'll commit run log changes last and avoid running further commands afterward to maintain cleanliness.
+thinking
+**Planning final run log commit despite self-modifying updates**
+
+To handle run log’s self-updating nature, I'll stage all changes and commit one final time, then avoid running any commands afterward to keep the tree clean; I'll capture the final commit hash from the commit output without running extra commands.
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
