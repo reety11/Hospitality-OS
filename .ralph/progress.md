@@ -231,3 +231,39 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Ruff format checks require running ruff format on new tests.
   - Callback query idempotency should be enforced alongside update dedupe.
 ---
+## [2026-01-28 01:26:11] - AH-009: Task delivery + DM task list: /mytasks with pagination and inline update buttons
+Thread: 
+Run: 20260128-010527-67754 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-010527-67754-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-010527-67754-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: c8f676c feat(action-hub): add Telegram task actions
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-010527-67754-1.md
+  - .ralph/.tmp/story-20260128-010527-67754-1.json
+  - .ralph/.tmp/story-20260128-010527-67754-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-002942-61844-iter-1.log
+  - .ralph/runs/run-20260128-002942-61844-iter-1.md
+  - .ralph/runs/run-20260128-010527-67754-iter-1.log
+  - hospo_os/action_hub/task_extraction.py
+  - hospo_os/action_hub/tasks.py
+  - hospo_os/action_hub/telegram_confirmation.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/action_hub/telegram_tasks.py
+  - hospo_os/auth/identity.py
+  - hospo_os/tests/test_action_hub_telegram_tasks.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Added Telegram task list handling for /mytasks with pagination and inline task actions.
+  - Implemented task status updates, update comments, and reassignment requests with audit logs.
+  - Added evidence links to task cards and added task delivery tests.
+- **Learnings for future iterations:**
+  - Task list settings live under capture.telegram.task_list in policy.
+  - Use task update sessions to capture follow-up text after inline actions.
+---
