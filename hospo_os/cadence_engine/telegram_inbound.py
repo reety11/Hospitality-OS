@@ -28,6 +28,11 @@ from hospo_os.cadence_engine.shift_report_flow import (
     InMemoryShiftReportStore,
     ShiftReportFlowService,
 )
+from hospo_os.cadence_engine.weekly_review_flow import (
+    InMemoryWeeklyReviewSessionStore,
+    InMemoryWeeklyReviewVersionStore,
+    WeeklyReviewFlowService,
+)
 from hospo_os.idempotency.store import (
     IdempotencyStore,
     build_provider_message_key,
@@ -282,6 +287,16 @@ def _parse_bind_command(text: str | None) -> tuple[str, str] | None:
     return site_id, chat_purpose
 
 
+def _parse_weekly_review_command(text: str | None) -> bool:
+    if not text:
+        return False
+    trimmed = text.strip()
+    if not trimmed.startswith("/"):
+        return False
+    command = trimmed.split()[0].split("@", 1)[0].lower()
+    return command == "/weeklyreview"
+
+
 def normalise_update(
     *,
     tenant_id: str,
@@ -349,6 +364,7 @@ class CadenceTelegramWebhookHandler:
         telegram_client: TelegramClient | None = None,
         shift_report_flow: ShiftReportFlowService | None = None,
         forecast_service: ForecastService | None = None,
+        weekly_review_flow: WeeklyReviewFlowService | None = None,
     ) -> None:
         self._settings = settings
         self._gcs = gcs
@@ -361,6 +377,7 @@ class CadenceTelegramWebhookHandler:
         self._telegram_client = telegram_client
         self._shift_report_flow = shift_report_flow
         self._forecast_service = forecast_service
+        self._weekly_review_flow = weekly_review_flow
 
     def handle_update(
         self,
@@ -393,7 +410,9 @@ class CadenceTelegramWebhookHandler:
             )
 
         command_result: dict[str, Any] | None = None
+        weekly_review_command_result: dict[str, Any] | None = None
         dm_result: dict[str, Any] | None = None
+        weekly_review_dm: dict[str, Any] | None = None
         forecast_result: dict[str, Any] | None = None
         resolved_site_id = site_id
         chat_type: str | None = None
@@ -447,7 +466,19 @@ class CadenceTelegramWebhookHandler:
                 if attachment.kind == "voice" and isinstance(attachment.gs_uri, str)
             ]
             if (text or voice_gcs_uris) and chat_type == "private" and from_id:
-                if text and self._forecast_service is not None:
+                if text and _parse_weekly_review_command(text):
+                    weekly_review_command_result = self._handle_weekly_review_command(
+                        tenant_id=tenant_id,
+                        site_id=resolved_site_id,
+                        chat_id=chat_id,
+                        chat_type=chat_type,
+                        from_id=from_id,
+                    )
+                if (
+                    text
+                    and self._forecast_service is not None
+                    and weekly_review_command_result is None
+                ):
                     approval_result = self._forecast_service.handle_rejection_comment(
                         tenant_id=tenant_id,
                         actor_id=from_id,
@@ -455,7 +486,24 @@ class CadenceTelegramWebhookHandler:
                     )
                     if approval_result:
                         forecast_result = approval_result.as_dict()
-                if not forecast_result and self._shift_report_flow is not None:
+                if (
+                    not forecast_result
+                    and weekly_review_command_result is None
+                    and self._weekly_review_flow is not None
+                ):
+                    weekly_review_dm = self._weekly_review_flow.handle_dm_message(
+                        tenant_id=tenant_id,
+                        actor_id=from_id,
+                        site_id=resolved_site_id,
+                        text=text,
+                        attachment_gcs_uris=attachment_gcs_uris,
+                    )
+                if (
+                    not forecast_result
+                    and weekly_review_command_result is None
+                    and weekly_review_dm is None
+                    and self._shift_report_flow is not None
+                ):
                     dm_result = self._shift_report_flow.handle_dm_message(
                         tenant_id=tenant_id,
                         actor_id=from_id,
@@ -493,8 +541,12 @@ class CadenceTelegramWebhookHandler:
         }
         if command_result:
             response["command"] = command_result
+        if weekly_review_command_result:
+            response["weekly_review_command"] = weekly_review_command_result
         if dm_result:
             response["shift_report_dm"] = dm_result
+        if weekly_review_dm:
+            response["weekly_review_dm"] = weekly_review_dm
         if forecast_result:
             response["forecast_approval"] = forecast_result
         return response
@@ -955,6 +1007,28 @@ class CadenceTelegramWebhookHandler:
             "chat_purpose": chat_binding.chat_purpose,
         }
 
+    def _handle_weekly_review_command(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str | None,
+        chat_id: str | None,
+        chat_type: str | None,
+        from_id: str | None,
+    ) -> dict[str, Any] | None:
+        if not from_id:
+            return {"command": "weekly_review", "status": "denied", "reason": "missing_actor"}
+        if not chat_id or chat_type != "private":
+            return {"command": "weekly_review", "status": "denied", "reason": "not_private"}
+        if self._weekly_review_flow is None:
+            return {"command": "weekly_review", "status": "disabled"}
+        result = self._weekly_review_flow.start_manual_review(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            actor_id=from_id,
+        )
+        return {"command": "weekly_review", **result}
+
     def _log_audit(
         self,
         *,
@@ -988,9 +1062,11 @@ def build_default_cadence_telegram_handler() -> CadenceTelegramWebhookHandler:
     identity_store = IdentityStore()
     audit_log = InMemoryAuditLogStore()
     telegram_client = InMemoryTelegramClient()
+    forecast_versions = InMemoryForecastVersionStore()
+    forecast_actuals = InMemoryForecastActualsStore()
     forecast_service = ForecastService(
-        version_store=InMemoryForecastVersionStore(),
-        actuals_store=InMemoryForecastActualsStore(),
+        version_store=forecast_versions,
+        actuals_store=forecast_actuals,
         booking_snapshot_store=InMemoryBookingSnapshotStore(),
         approval_session_store=InMemoryForecastApprovalSessionStore(),
         identity_store=identity_store,
@@ -1004,6 +1080,14 @@ def build_default_cadence_telegram_handler() -> CadenceTelegramWebhookHandler:
         identity_store=identity_store,
         audit_log=audit_log,
     )
+    weekly_review_flow = WeeklyReviewFlowService(
+        version_store=InMemoryWeeklyReviewVersionStore(),
+        session_store=InMemoryWeeklyReviewSessionStore(),
+        actuals_store=forecast_actuals,
+        forecast_version_store=forecast_versions,
+        identity_store=identity_store,
+        telegram_client=telegram_client,
+    )
     return CadenceTelegramWebhookHandler(
         settings=settings,
         gcs=InMemoryGcsClient(),
@@ -1016,4 +1100,5 @@ def build_default_cadence_telegram_handler() -> CadenceTelegramWebhookHandler:
         telegram_client=telegram_client,
         shift_report_flow=shift_report_flow,
         forecast_service=forecast_service,
+        weekly_review_flow=weekly_review_flow,
     )
