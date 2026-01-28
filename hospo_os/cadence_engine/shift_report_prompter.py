@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from hospo_os.action_hub.config import get_effective_config
 from hospo_os.action_hub.messaging_bindings import ChatBinding, ChatBindingStore
 from hospo_os.cadence_engine.config import get_effective_cadence_config
+from hospo_os.cadence_engine.shift_report_flow import build_shift_report_claim_buttons
 from hospo_os.telegram.client import TelegramClient
 
 DAY_INDEX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
@@ -183,7 +184,17 @@ def run_shift_report_prompter(
         if existing:
             continue
         text = _build_prompt_text(plan)
-        outbound = telegram_client.send_message(chat_id=plan.chat_id, text=text)
+        buttons = build_shift_report_claim_buttons(
+            site_id=plan.site_id,
+            service_date=plan.service_date,
+            service_name=plan.service_name,
+            section_type=plan.section_type,
+        )
+        outbound = telegram_client.send_message(
+            chat_id=plan.chat_id,
+            text=text,
+            reply_markup=buttons,
+        )
         payload = _build_prompt_payload(plan, prompt_offset_mins, tz)
         if pin_enabled:
             if _try_pin(telegram_client, plan.chat_id, outbound.message_id):

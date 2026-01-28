@@ -15,6 +15,12 @@ from hospo_os.action_hub.source_messages import (
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError
 from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+from hospo_os.cadence_engine.shift_report_flow import (
+    InMemoryShiftReportSectionStore,
+    InMemoryShiftReportSessionStore,
+    InMemoryShiftReportStore,
+    ShiftReportFlowService,
+)
 from hospo_os.idempotency.store import (
     IdempotencyStore,
     build_provider_message_key,
@@ -22,6 +28,7 @@ from hospo_os.idempotency.store import (
     build_telegram_update_key,
 )
 from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
 from hospo_os.telegram.files import (
     TelegramApiFileClient,
     TelegramFileClient,
@@ -321,6 +328,8 @@ class CadenceTelegramWebhookHandler:
         chat_bindings: ChatBindingStore,
         audit_log: AuditLogStore,
         telegram_file_client: TelegramFileClient | None = None,
+        telegram_client: TelegramClient | None = None,
+        shift_report_flow: ShiftReportFlowService | None = None,
     ) -> None:
         self._settings = settings
         self._gcs = gcs
@@ -330,6 +339,8 @@ class CadenceTelegramWebhookHandler:
         self._chat_bindings = chat_bindings
         self._audit_log = audit_log
         self._telegram_files = telegram_file_client
+        self._telegram_client = telegram_client
+        self._shift_report_flow = shift_report_flow
 
     def handle_update(
         self,
@@ -362,6 +373,7 @@ class CadenceTelegramWebhookHandler:
             )
 
         command_result: dict[str, Any] | None = None
+        dm_result: dict[str, Any] | None = None
         resolved_site_id = site_id
         chat_type: str | None = None
         chat_id: str | None = None
@@ -402,6 +414,13 @@ class CadenceTelegramWebhookHandler:
                 update_id=update_id,
                 message=message,
             )
+            if text and chat_type == "private" and from_id and self._shift_report_flow is not None:
+                dm_result = self._shift_report_flow.handle_dm_message(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    site_id=resolved_site_id,
+                    text=text,
+                )
 
         messages = normalise_update(
             tenant_id=tenant_id,
@@ -431,6 +450,8 @@ class CadenceTelegramWebhookHandler:
         }
         if command_result:
             response["command"] = command_result
+        if dm_result:
+            response["shift_report_dm"] = dm_result
         return response
 
     def _handle_callback_update(
@@ -522,6 +543,16 @@ class CadenceTelegramWebhookHandler:
             if self._idempotency.check_and_record(message_key):
                 recorded = self._source_messages.record(message_record)
 
+        shift_report_result: dict[str, Any] | None = None
+        if isinstance(data, str) and self._shift_report_flow is not None and actor_id:
+            shift_report_result = self._shift_report_flow.handle_claim_callback(
+                tenant_id=tenant_id,
+                site_id=resolved_site_id,
+                actor_id=actor_id,
+                chat_id=chat_id,
+                callback_data=data,
+            )
+
         return {
             "ok": True,
             "update_id": update_id,
@@ -531,6 +562,7 @@ class CadenceTelegramWebhookHandler:
                 "chat_id": chat_id,
                 "site_id": resolved_site_id,
             },
+            "shift_report": shift_report_result,
         }
 
     def _validate_secret(self, secret_token: str | None) -> None:
@@ -869,13 +901,26 @@ def build_default_cadence_telegram_handler() -> CadenceTelegramWebhookHandler:
     telegram_files: TelegramFileClient | None = None
     if bot_token:
         telegram_files = TelegramApiFileClient(bot_token)
+    identity_store = IdentityStore()
+    audit_log = InMemoryAuditLogStore()
+    telegram_client = InMemoryTelegramClient()
+    shift_report_flow = ShiftReportFlowService(
+        report_store=InMemoryShiftReportStore(),
+        section_store=InMemoryShiftReportSectionStore(),
+        session_store=InMemoryShiftReportSessionStore(),
+        telegram_client=telegram_client,
+        identity_store=identity_store,
+        audit_log=audit_log,
+    )
     return CadenceTelegramWebhookHandler(
         settings=settings,
         gcs=InMemoryGcsClient(),
         idempotency=IdempotencyStore(),
         source_messages=InMemorySourceMessageStore(),
-        identity_store=IdentityStore(),
+        identity_store=identity_store,
         chat_bindings=InMemoryChatBindingStore(),
-        audit_log=InMemoryAuditLogStore(),
+        audit_log=audit_log,
         telegram_file_client=telegram_files,
+        telegram_client=telegram_client,
+        shift_report_flow=shift_report_flow,
     )

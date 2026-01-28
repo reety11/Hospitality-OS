@@ -83,6 +83,9 @@ def test_shift_report_prompter_emits_lunch_and_dinner_prompts() -> None:
     sent = telegram.list_sent()
     assert len(sent) == 2
     assert all(message.chat_id == "-100" for message in sent)
+    assert all(message.reply_markup for message in sent)
+    callback_data = [btn.callback_data for row in sent[0].reply_markup or [] for btn in row]
+    assert any(item.startswith("shift_report_claim|") for item in callback_data)
 
     records = prompt_store.list_all()
     assert len(records) == 2
@@ -196,6 +199,7 @@ def test_shift_report_prompter_routes_split_mode_groups() -> None:
     assert chats == {"-100", "-200"}
     section_types = {record.payload_json["section_type"] for record in deliveries}
     assert section_types == {"foh", "boh"}
+    assert all(message.reply_markup for message in telegram.list_sent())
 
 
 def test_shift_report_prompter_pins_and_unpins_on_deadline() -> None:

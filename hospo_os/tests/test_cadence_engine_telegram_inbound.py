@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi.testclient import TestClient
 
@@ -10,6 +10,13 @@ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
 from hospo_os.app import create_app
 from hospo_os.audit_log import InMemoryAuditLogStore
 from hospo_os.auth.identity import IdentityStore
+from hospo_os.cadence_engine.shift_report_flow import (
+    InMemoryShiftReportSectionStore,
+    InMemoryShiftReportSessionStore,
+    InMemoryShiftReportStore,
+    ShiftReportFlowService,
+    build_shift_report_claim_callback,
+)
 from hospo_os.cadence_engine.telegram_inbound import (
     CadenceTelegramWebhookHandler,
     CadenceTelegramWebhookSettings,
@@ -17,6 +24,7 @@ from hospo_os.cadence_engine.telegram_inbound import (
 )
 from hospo_os.idempotency.store import IdempotencyStore
 from hospo_os.storage.gcs import InMemoryGcsClient
+from hospo_os.telegram.client import InMemoryTelegramClient
 from hospo_os.telegram.files import InMemoryTelegramFileClient
 
 
@@ -62,6 +70,7 @@ def _telegram_callback_update(
 def _build_client(
     *,
     telegram_files: InMemoryTelegramFileClient | None = None,
+    shift_report_flow: ShiftReportFlowService | None = None,
 ) -> tuple[
     TestClient,
     InMemoryGcsClient,
@@ -69,6 +78,7 @@ def _build_client(
     IdentityStore,
     InMemoryChatBindingStore,
     InMemoryAuditLogStore,
+    InMemoryTelegramClient,
 ]:
     gcs = InMemoryGcsClient()
     idempotency = IdempotencyStore()
@@ -76,6 +86,15 @@ def _build_client(
     identity = IdentityStore()
     bindings = InMemoryChatBindingStore()
     audit_log = InMemoryAuditLogStore()
+    telegram = InMemoryTelegramClient()
+    shift_report_flow = shift_report_flow or ShiftReportFlowService(
+        report_store=InMemoryShiftReportStore(),
+        section_store=InMemoryShiftReportSectionStore(),
+        session_store=InMemoryShiftReportSessionStore(),
+        telegram_client=telegram,
+        identity_store=identity,
+        audit_log=audit_log,
+    )
     handler = CadenceTelegramWebhookHandler(
         settings=CadenceTelegramWebhookSettings(
             secret_token="secret",
@@ -88,9 +107,11 @@ def _build_client(
         chat_bindings=bindings,
         audit_log=audit_log,
         telegram_file_client=telegram_files,
+        telegram_client=telegram,
+        shift_report_flow=shift_report_flow,
     )
     app = create_app(cadence_telegram_handler=handler)
-    return TestClient(app), gcs, store, identity, bindings, audit_log
+    return TestClient(app), gcs, store, identity, bindings, audit_log, telegram
 
 
 def _seed_identity(
@@ -113,7 +134,7 @@ def _seed_identity(
 
 
 def test_cadence_telegram_webhook_happy_path_private_chat() -> None:
-    client, gcs, store, _identity, _bindings, _audit_log = _build_client()
+    client, gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
     update = _telegram_update(123, 999, text="Ping", chat_type="private")
 
     response = client.post(
@@ -147,7 +168,7 @@ def test_cadence_telegram_webhook_happy_path_private_chat() -> None:
 
 
 def test_cadence_telegram_webhook_dedupes_update_id() -> None:
-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
+    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
     update = _telegram_update(100, 500, chat_type="private")
 
     first = client.post(
@@ -170,7 +191,7 @@ def test_cadence_telegram_webhook_dedupes_update_id() -> None:
 
 
 def test_cadence_telegram_webhook_dedupes_provider_message_id() -> None:
-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
+    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
     update_one = _telegram_update(201, 700, chat_type="private")
     update_two = _telegram_update(202, 700, text="Replay", chat_type="private")
 
@@ -194,7 +215,7 @@ def test_cadence_telegram_webhook_dedupes_provider_message_id() -> None:
 
 def test_cadence_telegram_voice_note_downloads_and_metadata() -> None:
     telegram_files = InMemoryTelegramFileClient({"voice-1": b"voice-bytes"})
-    client, gcs, store, _identity, _bindings, _audit_log = _build_client(
+    client, gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client(
         telegram_files=telegram_files
     )
     update = {
@@ -239,7 +260,7 @@ def test_cadence_telegram_voice_note_downloads_and_metadata() -> None:
 
 
 def test_bind_command_creates_chat_binding() -> None:
-    client, _gcs, store, identity, bindings, audit_log = _build_client()
+    client, _gcs, store, identity, bindings, audit_log, _telegram = _build_client()
     _seed_identity(
         identity,
         tenant_id="tenant-1",
@@ -276,7 +297,7 @@ def test_bind_command_creates_chat_binding() -> None:
 
 
 def test_unbound_group_chat_does_not_set_site_id() -> None:
-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
+    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
     update = _telegram_update(403, 903, text="hello")
 
     response = client.post(
@@ -293,7 +314,7 @@ def test_unbound_group_chat_does_not_set_site_id() -> None:
 
 
 def test_callback_query_unbound_group_ignored() -> None:
-    client, _gcs, store, _identity, _bindings, audit_log = _build_client()
+    client, _gcs, store, _identity, _bindings, audit_log, _telegram = _build_client()
     update = _telegram_callback_update(900, "cb-1")
 
     response = client.post(
@@ -312,7 +333,7 @@ def test_callback_query_unbound_group_ignored() -> None:
 
 
 def test_callback_query_private_chat_records_message() -> None:
-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
+    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
     update = _telegram_callback_update(901, "cb-2", chat_type="private", chat_id=42)
 
     response = client.post(
@@ -332,3 +353,45 @@ def test_callback_query_private_chat_records_message() -> None:
     assert message.message_kind == "callback_query"
     assert message.message_text == "claim:shift-1"
     assert message.site_id == "site-1"
+
+
+def test_shift_report_claim_callback_starts_dm_flow() -> None:
+    client, _gcs, _store, identity, bindings, _audit_log, telegram = _build_client()
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-42",
+        roles=("gm",),
+        site_ids=("site-1",),
+    )
+    bindings.bind(
+        tenant_id="tenant-1",
+        provider="telegram",
+        chat_id="-100",
+        site_id="site-1",
+        chat_purpose="site_managers",
+        created_by="system",
+    )
+    claim_data = build_shift_report_claim_callback(
+        site_id="site-1",
+        service_date=date(2026, 1, 26),
+        service_name="dinner",
+        section_type="single",
+    )
+    update = _telegram_callback_update(902, "cb-claim", data=claim_data)
+
+    response = client.post(
+        "/integrations/telegram/cadence/webhook",
+        params={"tenant_id": "tenant-1"},
+        headers={"x-telegram-bot-api-secret-token": "secret"},
+        json=update,
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["shift_report"]["status"] == "claimed"
+
+    dm_messages = [msg for msg in telegram.list_sent() if msg.chat_id == "42"]
+    assert len(dm_messages) == 1
+    assert "Reply START" in dm_messages[0].text
