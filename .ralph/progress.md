@@ -688,3 +688,35 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Inbox review items must remain role-gated to avoid leaking triage/reassign queues.
   - Run logs update on every command; plan log commits accordingly.
 ---
+## [2026-01-28 06:24:42] - AH-020: Pending-confirm draft TTL expiry (anti-zombie)
+Thread: 
+Run: 20260128-061427-45561 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-061427-45561-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-061427-45561-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: f6ac6e1 fix(action-hub): block expired drafts in inbox
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - docs/event_taxonomy.md
+  - docs/event_taxonomy.yaml
+  - hospo_os/action_hub/telegram_inbox.py
+  - hospo_os/tests/test_action_hub_telegram_inbox.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-052655-31798-iter-1.log
+  - .ralph/runs/run-20260128-052655-31798-iter-1.md
+  - .ralph/runs/run-20260128-061427-45561-iter-1.log
+  - .ralph/.tmp/prompt-20260128-061427-45561-1.md
+  - .ralph/.tmp/story-20260128-061427-45561-1.json
+  - .ralph/.tmp/story-20260128-061427-45561-1.md
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Filtered expired drafts from inbox detail views and added coverage for expired draft list filtering.
+  - Documented hourly draft expiry schedule in event taxonomy.
+- **Learnings for future iterations:**
+  - Draft visibility checks should use expiry timestamps, not just status.
+  - Run logs update on every command; plan log commits accordingly.
+---

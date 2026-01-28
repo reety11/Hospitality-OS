@@ -3492,4 +3492,1381 @@ thinking
 
 Decided to follow instructions to stage everything despite untracked `.ralph/tmp` files, recognizing they aren't secrets but logs or temporary files. Next, I'll proceed with staging all changes for review before committing.
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 105ms:
+
+file update:
+diff --git a/docs/event_taxonomy.md b/docs/event_taxonomy.md
+index 2526cdcb7eeda0b6e95f52c79971bd655c5a6a1a..64a1f2770035b866ff3ee667c559792f1cef9259
+--- a/docs/event_taxonomy.md
++++ b/docs/event_taxonomy.md
+@@ -87,6 +87,15 @@
+ 
+ ---
+ 
++## Additions (2026-01-27) — Action Hub v0.2.2 schedules
++
++The following scheduled jobs are added for pending draft expiry:
++
++- `hourly.action_hub.draft_expiry` (Europe/London): `0 * * * *` — Hourly sweep to expire pending-confirm drafts past TTL.
++
++
++---
++
+ ## Additions (2026-01-26) — Telegram-first Action Hub v0.2 events
+ 
+ The following event types are added/clarified for Telegram-first pilots (D-050) and Action Hub v0.2:
+diff --git a/docs/event_taxonomy.yaml b/docs/event_taxonomy.yaml
+index 125a5f14a628b033fdff9773776377700f448aa3..fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a
+--- a/docs/event_taxonomy.yaml
++++ b/docs/event_taxonomy.yaml
+@@ -514,6 +514,10 @@
+   timezone: Europe/London
+   description: 'Daily SLA scan: due-soon/overdue detection, acknowledgement gates,
+     escalation decisions (service-window aware).'
++- schedule_id: hourly.action_hub.draft_expiry
++  cron: 0 * * * *
++  timezone: Europe/London
++  description: Hourly sweep to expire pending-confirm Action Hub drafts past TTL.
+ - schedule_id: daily.org_memory.index_refresh
+   cron: 30 4 * * *
+   timezone: Europe/London
+diff --git a/hospo_os/action_hub/telegram_inbox.py b/hospo_os/action_hub/telegram_inbox.py
+index 81c232d8de1a6c07e6ea1012d96693ffc2d9c75d..8ab3039218d70caa1afd4fdd827241f316c4a1b4
+--- a/hospo_os/action_hub/telegram_inbox.py
++++ b/hospo_os/action_hub/telegram_inbox.py
+@@ -1162,6 +1162,8 @@
+         return False
+     if draft.status != "pending_confirm":
+         return False
++    if is_draft_expired(draft, datetime.now(timezone.utc)):
++        return False
+     return True
+ 
+ 
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbox.py b/hospo_os/tests/test_action_hub_telegram_inbox.py
+index e8c3694fc69c555289fa7ffb947aa0d4fe5b7cb5..50e06508cc4bf49d271d2566e82a25849bd35448
+--- a/hospo_os/tests/test_action_hub_telegram_inbox.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbox.py
+@@ -233,3 +233,65 @@
+     assert "Draft • Fix signage" in message.text
+     assert "Triage" not in message.text
+     assert "Reassign" not in message.text
++
++
++def test_drafts_command_hides_expired_drafts() -> None:
++    (
++        handler,
++        draft_store,
++        _candidate_store,
++        _task_store,
++        telegram_client,
++        identity,
++    ) = _build_handler()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++    )
++    now = datetime.now(timezone.utc)
++    expired = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-expired",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-expired",
++        draft_task_json={"title": "Expired draft"},
++        status="pending_confirm",
++        created_at=now - timedelta(days=1),
++        expires_at=now - timedelta(hours=1),
++    )
++    active = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-active",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-active",
++        draft_task_json={"title": "Active draft"},
++        status="pending_confirm",
++        created_at=now,
++        expires_at=now + timedelta(hours=4),
++    )
++    draft_store.create(expired)
++    draft_store.create(active)
++
++    update = _telegram_update(720, 1, text="/drafts", chat_id=42, from_id=42)
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram_client.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert "Draft • Active draft" in message.text
++    assert "Draft • Expired draft" not in message.text
+
+
+
+thinking
+**Finalizing commit message**
+
+Deciding on a `fix(action-hub): block expired drafts in inbox` message that covers hiding expired drafts, adding schedule docs, and inbox tests with a clear, concise subject and a proper commit body referencing the task.
+thinking
+**Confirming commit details and committing**
+
+Verified commit subject length fits limits and proceeding to commit with the prepared message using standard input method.
+exec
+/bin/zsh -lc 'git commit -m "$(cat <<'"'EOF'
+fix(action-hub): block expired drafts in inbox
+
+Hide expired drafts when opening review details and
+record the hourly draft expiry schedule. Add inbox
+test coverage for expired drafts.
+
+Reference: AH-020
+EOF
+)\"" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 98ms:
+[main f6ac6e1] fix(action-hub): block expired drafts in inbox
+ 13 files changed, 6617 insertions(+), 4 deletions(-)
+ create mode 100644 .ralph/.tmp/prompt-20260128-061427-45561-1.md
+ create mode 100644 .ralph/.tmp/story-20260128-061427-45561-1.json
+ create mode 100644 .ralph/.tmp/story-20260128-061427-45561-1.md
+ create mode 100644 .ralph/runs/run-20260128-052655-31798-iter-1.md
+ create mode 100644 .ralph/runs/run-20260128-061427-45561-iter-1.log
+file update:
+diff --git a/docs/event_taxonomy.md b/docs/event_taxonomy.md
+index 2526cdcb7eeda0b6e95f52c79971bd655c5a6a1a..64a1f2770035b866ff3ee667c559792f1cef9259
+--- a/docs/event_taxonomy.md
++++ b/docs/event_taxonomy.md
+@@ -87,6 +87,15 @@
+ 
+ ---
+ 
++## Additions (2026-01-27) — Action Hub v0.2.2 schedules
++
++The following scheduled jobs are added for pending draft expiry:
++
++- `hourly.action_hub.draft_expiry` (Europe/London): `0 * * * *` — Hourly sweep to expire pending-confirm drafts past TTL.
++
++
++---
++
+ ## Additions (2026-01-26) — Telegram-first Action Hub v0.2 events
+ 
+ The following event types are added/clarified for Telegram-first pilots (D-050) and Action Hub v0.2:
+diff --git a/docs/event_taxonomy.yaml b/docs/event_taxonomy.yaml
+index 125a5f14a628b033fdff9773776377700f448aa3..fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a
+--- a/docs/event_taxonomy.yaml
++++ b/docs/event_taxonomy.yaml
+@@ -514,6 +514,10 @@
+   timezone: Europe/London
+   description: 'Daily SLA scan: due-soon/overdue detection, acknowledgement gates,
+     escalation decisions (service-window aware).'
++- schedule_id: hourly.action_hub.draft_expiry
++  cron: 0 * * * *
++  timezone: Europe/London
++  description: Hourly sweep to expire pending-confirm Action Hub drafts past TTL.
+ - schedule_id: daily.org_memory.index_refresh
+   cron: 30 4 * * *
+   timezone: Europe/London
+diff --git a/hospo_os/action_hub/telegram_inbox.py b/hospo_os/action_hub/telegram_inbox.py
+index 81c232d8de1a6c07e6ea1012d96693ffc2d9c75d..8ab3039218d70caa1afd4fdd827241f316c4a1b4
+--- a/hospo_os/action_hub/telegram_inbox.py
++++ b/hospo_os/action_hub/telegram_inbox.py
+@@ -1162,6 +1162,8 @@
+         return False
+     if draft.status != "pending_confirm":
+         return False
++    if is_draft_expired(draft, datetime.now(timezone.utc)):
++        return False
+     return True
+ 
+ 
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbox.py b/hospo_os/tests/test_action_hub_telegram_inbox.py
+index e8c3694fc69c555289fa7ffb947aa0d4fe5b7cb5..50e06508cc4bf49d271d2566e82a25849bd35448
+--- a/hospo_os/tests/test_action_hub_telegram_inbox.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbox.py
+@@ -233,3 +233,65 @@
+     assert "Draft • Fix signage" in message.text
+     assert "Triage" not in message.text
+     assert "Reassign" not in message.text
++
++
++def test_drafts_command_hides_expired_drafts() -> None:
++    (
++        handler,
++        draft_store,
++        _candidate_store,
++        _task_store,
++        telegram_client,
++        identity,
++    ) = _build_handler()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++    )
++    now = datetime.now(timezone.utc)
++    expired = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-expired",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-expired",
++        draft_task_json={"title": "Expired draft"},
++        status="pending_confirm",
++        created_at=now - timedelta(days=1),
++        expires_at=now - timedelta(hours=1),
++    )
++    active = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-active",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-active",
++        draft_task_json={"title": "Active draft"},
++        status="pending_confirm",
++        created_at=now,
++        expires_at=now + timedelta(hours=4),
++    )
++    draft_store.create(expired)
++    draft_store.create(active)
++
++    update = _telegram_update(720, 1, text="/drafts", chat_id=42, from_id=42)
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram_client.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert "Draft • Active draft" in message.text
++    assert "Draft • Expired draft" not in message.text
+
+
+thinking
+**Verifying clean git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 57ms:
+ M .ralph/runs/run-20260128-061427-45561-iter-1.log
+file update:
+diff --git a/docs/event_taxonomy.md b/docs/event_taxonomy.md
+index 2526cdcb7eeda0b6e95f52c79971bd655c5a6a1a..64a1f2770035b866ff3ee667c559792f1cef9259
+--- a/docs/event_taxonomy.md
++++ b/docs/event_taxonomy.md
+@@ -87,6 +87,15 @@
+ 
+ ---
+ 
++## Additions (2026-01-27) — Action Hub v0.2.2 schedules
++
++The following scheduled jobs are added for pending draft expiry:
++
++- `hourly.action_hub.draft_expiry` (Europe/London): `0 * * * *` — Hourly sweep to expire pending-confirm drafts past TTL.
++
++
++---
++
+ ## Additions (2026-01-26) — Telegram-first Action Hub v0.2 events
+ 
+ The following event types are added/clarified for Telegram-first pilots (D-050) and Action Hub v0.2:
+diff --git a/docs/event_taxonomy.yaml b/docs/event_taxonomy.yaml
+index 125a5f14a628b033fdff9773776377700f448aa3..fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a
+--- a/docs/event_taxonomy.yaml
++++ b/docs/event_taxonomy.yaml
+@@ -514,6 +514,10 @@
+   timezone: Europe/London
+   description: 'Daily SLA scan: due-soon/overdue detection, acknowledgement gates,
+     escalation decisions (service-window aware).'
++- schedule_id: hourly.action_hub.draft_expiry
++  cron: 0 * * * *
++  timezone: Europe/London
++  description: Hourly sweep to expire pending-confirm Action Hub drafts past TTL.
+ - schedule_id: daily.org_memory.index_refresh
+   cron: 30 4 * * *
+   timezone: Europe/London
+diff --git a/hospo_os/action_hub/telegram_inbox.py b/hospo_os/action_hub/telegram_inbox.py
+index 81c232d8de1a6c07e6ea1012d96693ffc2d9c75d..8ab3039218d70caa1afd4fdd827241f316c4a1b4
+--- a/hospo_os/action_hub/telegram_inbox.py
++++ b/hospo_os/action_hub/telegram_inbox.py
+@@ -1162,6 +1162,8 @@
+         return False
+     if draft.status != "pending_confirm":
+         return False
++    if is_draft_expired(draft, datetime.now(timezone.utc)):
++        return False
+     return True
+ 
+ 
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbox.py b/hospo_os/tests/test_action_hub_telegram_inbox.py
+index e8c3694fc69c555289fa7ffb947aa0d4fe5b7cb5..50e06508cc4bf49d271d2566e82a25849bd35448
+--- a/hospo_os/tests/test_action_hub_telegram_inbox.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbox.py
+@@ -233,3 +233,65 @@
+     assert "Draft • Fix signage" in message.text
+     assert "Triage" not in message.text
+     assert "Reassign" not in message.text
++
++
++def test_drafts_command_hides_expired_drafts() -> None:
++    (
++        handler,
++        draft_store,
++        _candidate_store,
++        _task_store,
++        telegram_client,
++        identity,
++    ) = _build_handler()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++    )
++    now = datetime.now(timezone.utc)
++    expired = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-expired",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-expired",
++        draft_task_json={"title": "Expired draft"},
++        status="pending_confirm",
++        created_at=now - timedelta(days=1),
++        expires_at=now - timedelta(hours=1),
++    )
++    active = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-active",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-active",
++        draft_task_json={"title": "Active draft"},
++        status="pending_confirm",
++        created_at=now,
++        expires_at=now + timedelta(hours=4),
++    )
++    draft_store.create(expired)
++    draft_store.create(active)
++
++    update = _telegram_update(720, 1, text="/drafts", chat_id=42, from_id=42)
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram_client.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert "Draft • Active draft" in message.text
++    assert "Draft • Expired draft" not in message.text
+
+
+
+thinking
+**Handling post-commit run log changes**
+
+The run log updates after commit due to system appending, causing a modified file despite an earlier commit. To keep the working tree clean and include all changes, I'll stage and commit the updated log as a new, separate commit since amending isn't allowed.
+thinking
+**Planning separate commits for code and logs**
+
+The run log and progress log updates occur after the main code commit, so I'll create a second commit for those changes, referencing the code commit hash in the progress entry to keep tracking consistent without amending.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 68ms:
+f6ac6e1 fix(action-hub): block expired drafts in inbox
+file update:
+diff --git a/docs/event_taxonomy.md b/docs/event_taxonomy.md
+index 2526cdcb7eeda0b6e95f52c79971bd655c5a6a1a..64a1f2770035b866ff3ee667c559792f1cef9259
+--- a/docs/event_taxonomy.md
++++ b/docs/event_taxonomy.md
+@@ -87,6 +87,15 @@
+ 
+ ---
+ 
++## Additions (2026-01-27) — Action Hub v0.2.2 schedules
++
++The following scheduled jobs are added for pending draft expiry:
++
++- `hourly.action_hub.draft_expiry` (Europe/London): `0 * * * *` — Hourly sweep to expire pending-confirm drafts past TTL.
++
++
++---
++
+ ## Additions (2026-01-26) — Telegram-first Action Hub v0.2 events
+ 
+ The following event types are added/clarified for Telegram-first pilots (D-050) and Action Hub v0.2:
+diff --git a/docs/event_taxonomy.yaml b/docs/event_taxonomy.yaml
+index 125a5f14a628b033fdff9773776377700f448aa3..fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a
+--- a/docs/event_taxonomy.yaml
++++ b/docs/event_taxonomy.yaml
+@@ -514,6 +514,10 @@
+   timezone: Europe/London
+   description: 'Daily SLA scan: due-soon/overdue detection, acknowledgement gates,
+     escalation decisions (service-window aware).'
++- schedule_id: hourly.action_hub.draft_expiry
++  cron: 0 * * * *
++  timezone: Europe/London
++  description: Hourly sweep to expire pending-confirm Action Hub drafts past TTL.
+ - schedule_id: daily.org_memory.index_refresh
+   cron: 30 4 * * *
+   timezone: Europe/London
+diff --git a/hospo_os/action_hub/telegram_inbox.py b/hospo_os/action_hub/telegram_inbox.py
+index 81c232d8de1a6c07e6ea1012d96693ffc2d9c75d..8ab3039218d70caa1afd4fdd827241f316c4a1b4
+--- a/hospo_os/action_hub/telegram_inbox.py
++++ b/hospo_os/action_hub/telegram_inbox.py
+@@ -1162,6 +1162,8 @@
+         return False
+     if draft.status != "pending_confirm":
+         return False
++    if is_draft_expired(draft, datetime.now(timezone.utc)):
++        return False
+     return True
+ 
+ 
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbox.py b/hospo_os/tests/test_action_hub_telegram_inbox.py
+index e8c3694fc69c555289fa7ffb947aa0d4fe5b7cb5..50e06508cc4bf49d271d2566e82a25849bd35448
+--- a/hospo_os/tests/test_action_hub_telegram_inbox.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbox.py
+@@ -233,3 +233,65 @@
+     assert "Draft • Fix signage" in message.text
+     assert "Triage" not in message.text
+     assert "Reassign" not in message.text
++
++
++def test_drafts_command_hides_expired_drafts() -> None:
++    (
++        handler,
++        draft_store,
++        _candidate_store,
++        _task_store,
++        telegram_client,
++        identity,
++    ) = _build_handler()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++    )
++    now = datetime.now(timezone.utc)
++    expired = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-expired",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-expired",
++        draft_task_json={"title": "Expired draft"},
++        status="pending_confirm",
++        created_at=now - timedelta(days=1),
++        expires_at=now - timedelta(hours=1),
++    )
++    active = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-active",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-active",
++        draft_task_json={"title": "Active draft"},
++        status="pending_confirm",
++        created_at=now,
++        expires_at=now + timedelta(hours=4),
++    )
++    draft_store.create(expired)
++    draft_store.create(active)
++
++    update = _telegram_update(720, 1, text="/drafts", chat_id=42, from_id=42)
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram_client.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert "Draft • Active draft" in message.text
++    assert "Draft • Expired draft" not in message.text
+
+
+thinking
+**Checking progress log format**
+exec
+/bin/zsh -lc 'tail -n 20 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 48ms:
+  - hospo_os/action_hub/reminders.py
+  - hospo_os/action_hub/telegram_alerts.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/action_hub/telegram_tasks.py
+  - hospo_os/action_hub/telegram_inbox.py
+  - hospo_os/action_hub/telegram_inbox_constants.py
+  - hospo_os/tests/test_action_hub_alert_reminders.py
+  - hospo_os/tests/test_action_hub_telegram_alerts.py
+  - hospo_os/tests/test_action_hub_telegram_inbox.py
+  - hospo_os/tests/test_action_hub_telegram_triage.py
+  - .ralph/progress.md
+- What was implemented
+  - Added unified Telegram inbox with Review/Alerts tabs, pagination, and back handling.
+  - Routed /inbox, /triage, /drafts to the unified review tab and added To-Do/Inbox home panel actions.
+  - Updated alert reminders and inbox tests to align with unified flows.
+- **Learnings for future iterations:**
+  - Inbox pagination should clamp to 3–5 items to match DM UX expectations.
+  - Inbox review items must remain role-gated to avoid leaking triage/reassign queues.
+  - Run logs update on every command; plan log commits accordingly.
+---
+file update:
+diff --git a/docs/event_taxonomy.md b/docs/event_taxonomy.md
+index 2526cdcb7eeda0b6e95f52c79971bd655c5a6a1a..64a1f2770035b866ff3ee667c559792f1cef9259
+--- a/docs/event_taxonomy.md
++++ b/docs/event_taxonomy.md
+@@ -87,6 +87,15 @@
+ 
+ ---
+ 
++## Additions (2026-01-27) — Action Hub v0.2.2 schedules
++
++The following scheduled jobs are added for pending draft expiry:
++
++- `hourly.action_hub.draft_expiry` (Europe/London): `0 * * * *` — Hourly sweep to expire pending-confirm drafts past TTL.
++
++
++---
++
+ ## Additions (2026-01-26) — Telegram-first Action Hub v0.2 events
+ 
+ The following event types are added/clarified for Telegram-first pilots (D-050) and Action Hub v0.2:
+diff --git a/docs/event_taxonomy.yaml b/docs/event_taxonomy.yaml
+index 125a5f14a628b033fdff9773776377700f448aa3..fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a
+--- a/docs/event_taxonomy.yaml
++++ b/docs/event_taxonomy.yaml
+@@ -514,6 +514,10 @@
+   timezone: Europe/London
+   description: 'Daily SLA scan: due-soon/overdue detection, acknowledgement gates,
+     escalation decisions (service-window aware).'
++- schedule_id: hourly.action_hub.draft_expiry
++  cron: 0 * * * *
++  timezone: Europe/London
++  description: Hourly sweep to expire pending-confirm Action Hub drafts past TTL.
+ - schedule_id: daily.org_memory.index_refresh
+   cron: 30 4 * * *
+   timezone: Europe/London
+diff --git a/hospo_os/action_hub/telegram_inbox.py b/hospo_os/action_hub/telegram_inbox.py
+index 81c232d8de1a6c07e6ea1012d96693ffc2d9c75d..8ab3039218d70caa1afd4fdd827241f316c4a1b4
+--- a/hospo_os/action_hub/telegram_inbox.py
++++ b/hospo_os/action_hub/telegram_inbox.py
+@@ -1162,6 +1162,8 @@
+         return False
+     if draft.status != "pending_confirm":
+         return False
++    if is_draft_expired(draft, datetime.now(timezone.utc)):
++        return False
+     return True
+ 
+ 
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbox.py b/hospo_os/tests/test_action_hub_telegram_inbox.py
+index e8c3694fc69c555289fa7ffb947aa0d4fe5b7cb5..50e06508cc4bf49d271d2566e82a25849bd35448
+--- a/hospo_os/tests/test_action_hub_telegram_inbox.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbox.py
+@@ -233,3 +233,65 @@
+     assert "Draft • Fix signage" in message.text
+     assert "Triage" not in message.text
+     assert "Reassign" not in message.text
++
++
++def test_drafts_command_hides_expired_drafts() -> None:
++    (
++        handler,
++        draft_store,
++        _candidate_store,
++        _task_store,
++        telegram_client,
++        identity,
++    ) = _build_handler()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++    )
++    now = datetime.now(timezone.utc)
++    expired = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-expired",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-expired",
++        draft_task_json={"title": "Expired draft"},
++        status="pending_confirm",
++        created_at=now - timedelta(days=1),
++        expires_at=now - timedelta(hours=1),
++    )
++    active = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-active",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-active",
++        draft_task_json={"title": "Active draft"},
++        status="pending_confirm",
++        created_at=now,
++        expires_at=now + timedelta(hours=4),
++    )
++    draft_store.create(expired)
++    draft_store.create(active)
++
++    update = _telegram_update(720, 1, text="/drafts", chat_id=42, from_id=42)
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram_client.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert "Draft • Active draft" in message.text
++    assert "Draft • Expired draft" not in message.text
+
+
+thinking
+**Preparing to append timestamped log entry**
+exec
+/bin/zsh -lc 'date "+%Y-%m-%d %H:%M:%S"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 44ms:
+2026-01-28 06:24:42
+file update:
+diff --git a/docs/event_taxonomy.md b/docs/event_taxonomy.md
+index 2526cdcb7eeda0b6e95f52c79971bd655c5a6a1a..64a1f2770035b866ff3ee667c559792f1cef9259
+--- a/docs/event_taxonomy.md
++++ b/docs/event_taxonomy.md
+@@ -87,6 +87,15 @@
+ 
+ ---
+ 
++## Additions (2026-01-27) — Action Hub v0.2.2 schedules
++
++The following scheduled jobs are added for pending draft expiry:
++
++- `hourly.action_hub.draft_expiry` (Europe/London): `0 * * * *` — Hourly sweep to expire pending-confirm drafts past TTL.
++
++
++---
++
+ ## Additions (2026-01-26) — Telegram-first Action Hub v0.2 events
+ 
+ The following event types are added/clarified for Telegram-first pilots (D-050) and Action Hub v0.2:
+diff --git a/docs/event_taxonomy.yaml b/docs/event_taxonomy.yaml
+index 125a5f14a628b033fdff9773776377700f448aa3..fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a
+--- a/docs/event_taxonomy.yaml
++++ b/docs/event_taxonomy.yaml
+@@ -514,6 +514,10 @@
+   timezone: Europe/London
+   description: 'Daily SLA scan: due-soon/overdue detection, acknowledgement gates,
+     escalation decisions (service-window aware).'
++- schedule_id: hourly.action_hub.draft_expiry
++  cron: 0 * * * *
++  timezone: Europe/London
++  description: Hourly sweep to expire pending-confirm Action Hub drafts past TTL.
+ - schedule_id: daily.org_memory.index_refresh
+   cron: 30 4 * * *
+   timezone: Europe/London
+diff --git a/hospo_os/action_hub/telegram_inbox.py b/hospo_os/action_hub/telegram_inbox.py
+index 81c232d8de1a6c07e6ea1012d96693ffc2d9c75d..8ab3039218d70caa1afd4fdd827241f316c4a1b4
+--- a/hospo_os/action_hub/telegram_inbox.py
++++ b/hospo_os/action_hub/telegram_inbox.py
+@@ -1162,6 +1162,8 @@
+         return False
+     if draft.status != "pending_confirm":
+         return False
++    if is_draft_expired(draft, datetime.now(timezone.utc)):
++        return False
+     return True
+ 
+ 
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbox.py b/hospo_os/tests/test_action_hub_telegram_inbox.py
+index e8c3694fc69c555289fa7ffb947aa0d4fe5b7cb5..50e06508cc4bf49d271d2566e82a25849bd35448
+--- a/hospo_os/tests/test_action_hub_telegram_inbox.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbox.py
+@@ -233,3 +233,65 @@
+     assert "Draft • Fix signage" in message.text
+     assert "Triage" not in message.text
+     assert "Reassign" not in message.text
++
++
++def test_drafts_command_hides_expired_drafts() -> None:
++    (
++        handler,
++        draft_store,
++        _candidate_store,
++        _task_store,
++        telegram_client,
++        identity,
++    ) = _build_handler()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++    )
++    now = datetime.now(timezone.utc)
++    expired = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-expired",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-expired",
++        draft_task_json={"title": "Expired draft"},
++        status="pending_confirm",
++        created_at=now - timedelta(days=1),
++        expires_at=now - timedelta(hours=1),
++    )
++    active = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-active",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-active",
++        draft_task_json={"title": "Active draft"},
++        status="pending_confirm",
++        created_at=now,
++        expires_at=now + timedelta(hours=4),
++    )
++    draft_store.create(expired)
++    draft_store.create(active)
++
++    update = _telegram_update(720, 1, text="/drafts", chat_id=42, from_id=42)
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram_client.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert "Draft • Active draft" in message.text
++    assert "Draft • Expired draft" not in message.text
+
+
+
+thinking
+**Deciding progress log commit strategy**
+
+I'm weighing whether the progress log entry should reference the original code commit or the final commit including logs and progress updates, leaning toward keeping the code commit as the main reference while allowing a second commit for logs and progress updates.
+thinking
+**Confirming progress log content and commit timing**
+
+I've decided to reference the code commit in the progress entry while committing the progress log and run logs in a second commit, ensuring all changed files are listed and that final commits include all log updates after running commands.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-01-28 06:24:42] - AH-020: Pending-confirm draft TTL expiry (anti-zombie)
+Thread: 
+Run: 20260128-061427-45561 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-061427-45561-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-061427-45561-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: f6ac6e1 fix(action-hub): block expired drafts in inbox
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - docs/event_taxonomy.md
+  - docs/event_taxonomy.yaml
+  - hospo_os/action_hub/telegram_inbox.py
+  - hospo_os/tests/test_action_hub_telegram_inbox.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-052655-31798-iter-1.log
+  - .ralph/runs/run-20260128-052655-31798-iter-1.md
+  - .ralph/runs/run-20260128-061427-45561-iter-1.log
+  - .ralph/.tmp/prompt-20260128-061427-45561-1.md
+  - .ralph/.tmp/story-20260128-061427-45561-1.json
+  - .ralph/.tmp/story-20260128-061427-45561-1.md
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Filtered expired drafts from inbox detail views and added coverage for expired draft list filtering.
+  - Documented hourly draft expiry schedule in event taxonomy.
+- **Learnings for future iterations:**
+  - Draft visibility checks should use expiry timestamps, not just status.
+  - Run logs update on every command; plan log commits accordingly.
+---
+EOF" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 48ms:
+
+file update:
+diff --git a/docs/event_taxonomy.md b/docs/event_taxonomy.md
+index 2526cdcb7eeda0b6e95f52c79971bd655c5a6a1a..64a1f2770035b866ff3ee667c559792f1cef9259
+--- a/docs/event_taxonomy.md
++++ b/docs/event_taxonomy.md
+@@ -87,6 +87,15 @@
+ 
+ ---
+ 
++## Additions (2026-01-27) — Action Hub v0.2.2 schedules
++
++The following scheduled jobs are added for pending draft expiry:
++
++- `hourly.action_hub.draft_expiry` (Europe/London): `0 * * * *` — Hourly sweep to expire pending-confirm drafts past TTL.
++
++
++---
++
+ ## Additions (2026-01-26) — Telegram-first Action Hub v0.2 events
+ 
+ The following event types are added/clarified for Telegram-first pilots (D-050) and Action Hub v0.2:
+diff --git a/docs/event_taxonomy.yaml b/docs/event_taxonomy.yaml
+index 125a5f14a628b033fdff9773776377700f448aa3..fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a
+--- a/docs/event_taxonomy.yaml
++++ b/docs/event_taxonomy.yaml
+@@ -514,6 +514,10 @@
+   timezone: Europe/London
+   description: 'Daily SLA scan: due-soon/overdue detection, acknowledgement gates,
+     escalation decisions (service-window aware).'
++- schedule_id: hourly.action_hub.draft_expiry
++  cron: 0 * * * *
++  timezone: Europe/London
++  description: Hourly sweep to expire pending-confirm Action Hub drafts past TTL.
+ - schedule_id: daily.org_memory.index_refresh
+   cron: 30 4 * * *
+   timezone: Europe/London
+diff --git a/hospo_os/action_hub/telegram_inbox.py b/hospo_os/action_hub/telegram_inbox.py
+index 81c232d8de1a6c07e6ea1012d96693ffc2d9c75d..8ab3039218d70caa1afd4fdd827241f316c4a1b4
+--- a/hospo_os/action_hub/telegram_inbox.py
++++ b/hospo_os/action_hub/telegram_inbox.py
+@@ -1162,6 +1162,8 @@
+         return False
+     if draft.status != "pending_confirm":
+         return False
++    if is_draft_expired(draft, datetime.now(timezone.utc)):
++        return False
+     return True
+ 
+ 
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbox.py b/hospo_os/tests/test_action_hub_telegram_inbox.py
+index e8c3694fc69c555289fa7ffb947aa0d4fe5b7cb5..50e06508cc4bf49d271d2566e82a25849bd35448
+--- a/hospo_os/tests/test_action_hub_telegram_inbox.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbox.py
+@@ -233,3 +233,65 @@
+     assert "Draft • Fix signage" in message.text
+     assert "Triage" not in message.text
+     assert "Reassign" not in message.text
++
++
++def test_drafts_command_hides_expired_drafts() -> None:
++    (
++        handler,
++        draft_store,
++        _candidate_store,
++        _task_store,
++        telegram_client,
++        identity,
++    ) = _build_handler()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++    )
++    now = datetime.now(timezone.utc)
++    expired = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-expired",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-expired",
++        draft_task_json={"title": "Expired draft"},
++        status="pending_confirm",
++        created_at=now - timedelta(days=1),
++        expires_at=now - timedelta(hours=1),
++    )
++    active = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-active",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-active",
++        draft_task_json={"title": "Active draft"},
++        status="pending_confirm",
++        created_at=now,
++        expires_at=now + timedelta(hours=4),
++    )
++    draft_store.create(expired)
++    draft_store.create(active)
++
++    update = _telegram_update(720, 1, text="/drafts", chat_id=42, from_id=42)
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram_client.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert "Draft • Active draft" in message.text
++    assert "Draft • Expired draft" not in message.text
+
+
+thinking
+**Checking run summary file existence**
+
+Noticed the post-commit status is set to clean only after the final commit, and the run summary file referenced in progress entries doesn’t yet exist; I'll verify the .ralph/runs directory and prepare to create the missing run summary file.
+exec
+/bin/zsh -lc 'ls -l /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs | tail -n 10' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 48ms:
+-rw-r--r--@ 1 amreetkang  staff     1641 Jan 28 04:22 run-20260128-040127-11524-iter-1.md
+-rw-r--r--@ 1 amreetkang  staff  1830277 Jan 28 04:45 run-20260128-042259-17510-iter-1.log
+-rw-r--r--@ 1 amreetkang  staff     1395 Jan 28 04:45 run-20260128-042259-17510-iter-1.md
+-rw-r--r--@ 1 amreetkang  staff  1001652 Jan 28 05:07 run-20260128-044556-22231-iter-1.log
+-rw-r--r--@ 1 amreetkang  staff     1287 Jan 28 05:07 run-20260128-044556-22231-iter-1.md
+-rw-r--r--@ 1 amreetkang  staff   893210 Jan 28 05:26 run-20260128-050740-25841-iter-1.log
+-rw-r--r--@ 1 amreetkang  staff     1598 Jan 28 05:26 run-20260128-050740-25841-iter-1.md
+-rw-r--r--@ 1 amreetkang  staff  4199390 Jan 28 06:14 run-20260128-052655-31798-iter-1.log
+-rw-r--r--@ 1 amreetkang  staff     1419 Jan 28 06:14 run-20260128-052655-31798-iter-1.md
+-rw-r--r--@ 1 amreetkang  staff   205740 Jan 28 06:25 run-20260128-061427-45561-iter-1.log
+file update:
+diff --git a/docs/event_taxonomy.md b/docs/event_taxonomy.md
+index 2526cdcb7eeda0b6e95f52c79971bd655c5a6a1a..64a1f2770035b866ff3ee667c559792f1cef9259
+--- a/docs/event_taxonomy.md
++++ b/docs/event_taxonomy.md
+@@ -87,6 +87,15 @@
+ 
+ ---
+ 
++## Additions (2026-01-27) — Action Hub v0.2.2 schedules
++
++The following scheduled jobs are added for pending draft expiry:
++
++- `hourly.action_hub.draft_expiry` (Europe/London): `0 * * * *` — Hourly sweep to expire pending-confirm drafts past TTL.
++
++
++---
++
+ ## Additions (2026-01-26) — Telegram-first Action Hub v0.2 events
+ 
+ The following event types are added/clarified for Telegram-first pilots (D-050) and Action Hub v0.2:
+diff --git a/docs/event_taxonomy.yaml b/docs/event_taxonomy.yaml
+index 125a5f14a628b033fdff9773776377700f448aa3..fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a
+--- a/docs/event_taxonomy.yaml
++++ b/docs/event_taxonomy.yaml
+@@ -514,6 +514,10 @@
+   timezone: Europe/London
+   description: 'Daily SLA scan: due-soon/overdue detection, acknowledgement gates,
+     escalation decisions (service-window aware).'
++- schedule_id: hourly.action_hub.draft_expiry
++  cron: 0 * * * *
++  timezone: Europe/London
++  description: Hourly sweep to expire pending-confirm Action Hub drafts past TTL.
+ - schedule_id: daily.org_memory.index_refresh
+   cron: 30 4 * * *
+   timezone: Europe/London
+diff --git a/hospo_os/action_hub/telegram_inbox.py b/hospo_os/action_hub/telegram_inbox.py
+index 81c232d8de1a6c07e6ea1012d96693ffc2d9c75d..8ab3039218d70caa1afd4fdd827241f316c4a1b4
+--- a/hospo_os/action_hub/telegram_inbox.py
++++ b/hospo_os/action_hub/telegram_inbox.py
+@@ -1162,6 +1162,8 @@
+         return False
+     if draft.status != "pending_confirm":
+         return False
++    if is_draft_expired(draft, datetime.now(timezone.utc)):
++        return False
+     return True
+ 
+ 
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbox.py b/hospo_os/tests/test_action_hub_telegram_inbox.py
+index e8c3694fc69c555289fa7ffb947aa0d4fe5b7cb5..50e06508cc4bf49d271d2566e82a25849bd35448
+--- a/hospo_os/tests/test_action_hub_telegram_inbox.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbox.py
+@@ -233,3 +233,65 @@
+     assert "Draft • Fix signage" in message.text
+     assert "Triage" not in message.text
+     assert "Reassign" not in message.text
++
++
++def test_drafts_command_hides_expired_drafts() -> None:
++    (
++        handler,
++        draft_store,
++        _candidate_store,
++        _task_store,
++        telegram_client,
++        identity,
++    ) = _build_handler()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++    )
++    now = datetime.now(timezone.utc)
++    expired = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-expired",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-expired",
++        draft_task_json={"title": "Expired draft"},
++        status="pending_confirm",
++        created_at=now - timedelta(days=1),
++        expires_at=now - timedelta(hours=1),
++    )
++    active = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-active",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-active",
++        draft_task_json={"title": "Active draft"},
++        status="pending_confirm",
++        created_at=now,
++        expires_at=now + timedelta(hours=4),
++    )
++    draft_store.create(expired)
++    draft_store.create(active)
++
++    update = _telegram_update(720, 1, text="/drafts", chat_id=42, from_id=42)
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram_client.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert "Draft • Active draft" in message.text
++    assert "Draft • Expired draft" not in message.text
+
+
+thinking
+**Considering run summary creation**
+
+The run summary path is referenced but the file doesn't exist yet; it may be generated later by the system loop, so I'll proceed without creating it now and focus on logging activity after updating the progress log.
+exec
+/bin/zsh -lc '/Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph/log-activity.sh "Updated progress log for AH-020"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 56ms:
+
+file update:
+diff --git a/docs/event_taxonomy.md b/docs/event_taxonomy.md
+index 2526cdcb7eeda0b6e95f52c79971bd655c5a6a1a..64a1f2770035b866ff3ee667c559792f1cef9259
+--- a/docs/event_taxonomy.md
++++ b/docs/event_taxonomy.md
+@@ -87,6 +87,15 @@
+ 
+ ---
+ 
++## Additions (2026-01-27) — Action Hub v0.2.2 schedules
++
++The following scheduled jobs are added for pending draft expiry:
++
++- `hourly.action_hub.draft_expiry` (Europe/London): `0 * * * *` — Hourly sweep to expire pending-confirm drafts past TTL.
++
++
++---
++
+ ## Additions (2026-01-26) — Telegram-first Action Hub v0.2 events
+ 
+ The following event types are added/clarified for Telegram-first pilots (D-050) and Action Hub v0.2:
+diff --git a/docs/event_taxonomy.yaml b/docs/event_taxonomy.yaml
+index 125a5f14a628b033fdff9773776377700f448aa3..fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a
+--- a/docs/event_taxonomy.yaml
++++ b/docs/event_taxonomy.yaml
+@@ -514,6 +514,10 @@
+   timezone: Europe/London
+   description: 'Daily SLA scan: due-soon/overdue detection, acknowledgement gates,
+     escalation decisions (service-window aware).'
++- schedule_id: hourly.action_hub.draft_expiry
++  cron: 0 * * * *
++  timezone: Europe/London
++  description: Hourly sweep to expire pending-confirm Action Hub drafts past TTL.
+ - schedule_id: daily.org_memory.index_refresh
+   cron: 30 4 * * *
+   timezone: Europe/London
+diff --git a/hospo_os/action_hub/telegram_inbox.py b/hospo_os/action_hub/telegram_inbox.py
+index 81c232d8de1a6c07e6ea1012d96693ffc2d9c75d..8ab3039218d70caa1afd4fdd827241f316c4a1b4
+--- a/hospo_os/action_hub/telegram_inbox.py
++++ b/hospo_os/action_hub/telegram_inbox.py
+@@ -1162,6 +1162,8 @@
+         return False
+     if draft.status != "pending_confirm":
+         return False
++    if is_draft_expired(draft, datetime.now(timezone.utc)):
++        return False
+     return True
+ 
+ 
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbox.py b/hospo_os/tests/test_action_hub_telegram_inbox.py
+index e8c3694fc69c555289fa7ffb947aa0d4fe5b7cb5..50e06508cc4bf49d271d2566e82a25849bd35448
+--- a/hospo_os/tests/test_action_hub_telegram_inbox.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbox.py
+@@ -233,3 +233,65 @@
+     assert "Draft • Fix signage" in message.text
+     assert "Triage" not in message.text
+     assert "Reassign" not in message.text
++
++
++def test_drafts_command_hides_expired_drafts() -> None:
++    (
++        handler,
++        draft_store,
++        _candidate_store,
++        _task_store,
++        telegram_client,
++        identity,
++    ) = _build_handler()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++    )
++    now = datetime.now(timezone.utc)
++    expired = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-expired",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-expired",
++        draft_task_json={"title": "Expired draft"},
++        status="pending_confirm",
++        created_at=now - timedelta(days=1),
++        expires_at=now - timedelta(hours=1),
++    )
++    active = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-active",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-active",
++        draft_task_json={"title": "Active draft"},
++        status="pending_confirm",
++        created_at=now,
++        expires_at=now + timedelta(hours=4),
++    )
++    draft_store.create(expired)
++    draft_store.create(active)
++
++    update = _telegram_update(720, 1, text="/drafts", chat_id=42, from_id=42)
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram_client.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert "Draft • Active draft" in message.text
++    assert "Draft • Expired draft" not in message.text
+
+
+thinking
+**Preparing commit of progress updates**
+
+I'll check the git status before committing the progress log and any other changes to ensure only intended files are included.
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 57ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260128-061427-45561-iter-1.log
+file update:
+diff --git a/docs/event_taxonomy.md b/docs/event_taxonomy.md
+index 2526cdcb7eeda0b6e95f52c79971bd655c5a6a1a..64a1f2770035b866ff3ee667c559792f1cef9259
+--- a/docs/event_taxonomy.md
++++ b/docs/event_taxonomy.md
+@@ -87,6 +87,15 @@
+ 
+ ---
+ 
++## Additions (2026-01-27) — Action Hub v0.2.2 schedules
++
++The following scheduled jobs are added for pending draft expiry:
++
++- `hourly.action_hub.draft_expiry` (Europe/London): `0 * * * *` — Hourly sweep to expire pending-confirm drafts past TTL.
++
++
++---
++
+ ## Additions (2026-01-26) — Telegram-first Action Hub v0.2 events
+ 
+ The following event types are added/clarified for Telegram-first pilots (D-050) and Action Hub v0.2:
+diff --git a/docs/event_taxonomy.yaml b/docs/event_taxonomy.yaml
+index 125a5f14a628b033fdff9773776377700f448aa3..fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a
+--- a/docs/event_taxonomy.yaml
++++ b/docs/event_taxonomy.yaml
+@@ -514,6 +514,10 @@
+   timezone: Europe/London
+   description: 'Daily SLA scan: due-soon/overdue detection, acknowledgement gates,
+     escalation decisions (service-window aware).'
++- schedule_id: hourly.action_hub.draft_expiry
++  cron: 0 * * * *
++  timezone: Europe/London
++  description: Hourly sweep to expire pending-confirm Action Hub drafts past TTL.
+ - schedule_id: daily.org_memory.index_refresh
+   cron: 30 4 * * *
+   timezone: Europe/London
+diff --git a/hospo_os/action_hub/telegram_inbox.py b/hospo_os/action_hub/telegram_inbox.py
+index 81c232d8de1a6c07e6ea1012d96693ffc2d9c75d..8ab3039218d70caa1afd4fdd827241f316c4a1b4
+--- a/hospo_os/action_hub/telegram_inbox.py
++++ b/hospo_os/action_hub/telegram_inbox.py
+@@ -1162,6 +1162,8 @@
+         return False
+     if draft.status != "pending_confirm":
+         return False
++    if is_draft_expired(draft, datetime.now(timezone.utc)):
++        return False
+     return True
+ 
+ 
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbox.py b/hospo_os/tests/test_action_hub_telegram_inbox.py
+index e8c3694fc69c555289fa7ffb947aa0d4fe5b7cb5..50e06508cc4bf49d271d2566e82a25849bd35448
+--- a/hospo_os/tests/test_action_hub_telegram_inbox.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbox.py
+@@ -233,3 +233,65 @@
+     assert "Draft • Fix signage" in message.text
+     assert "Triage" not in message.text
+     assert "Reassign" not in message.text
++
++
++def test_drafts_command_hides_expired_drafts() -> None:
++    (
++        handler,
++        draft_store,
++        _candidate_store,
++        _task_store,
++        telegram_client,
++        identity,
++    ) = _build_handler()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++    )
++    now = datetime.now(timezone.utc)
++    expired = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-expired",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-expired",
++        draft_task_json={"title": "Expired draft"},
++        status="pending_confirm",
++        created_at=now - timedelta(days=1),
++        expires_at=now - timedelta(hours=1),
++    )
++    active = TaskDraft(
++        tenant_id="tenant-1",
++        draft_id="draft-active",
++        site_id="site-1",
++        created_by_provider="telegram",
++        created_by_provider_user_id="42",
++        source_type="telegram_tagged",
++        source_record_id="msg-active",
++        draft_task_json={"title": "Active draft"},
++        status="pending_confirm",
++        created_at=now,
++        expires_at=now + timedelta(hours=4),
++    )
++    draft_store.create(expired)
++    draft_store.create(active)
++
++    update = _telegram_update(720, 1, text="/drafts", chat_id=42, from_id=42)
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram_client.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert "Draft • Active draft" in message.text
++    assert "Draft • Expired draft" not in message.text
+
+
+
+
+thinking
+**Managing run log updates after commit**
+
+The run log updates after every command, including post-commit git commands, making it tricky to end with a clean working tree; to ensure cleanliness, the commit must be the last command run before stopping further changes.
+thinking
+**Analyzing run log update timing and commit sequencing**
+
+The run log updates with nearly every command, complicating running required post-commit commands without dirtying the tree; the best approach is running all needed commands—including `git show` and `git status`—before the final commit that includes all log changes to ensure a clean working tree afterward.
+thinking
+**Preparing final log commit and status check**
+
+Planning to stage and commit all logs with a conventional commit message, then check working tree status to confirm cleanliness or decide on further action if run log changes again.
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
