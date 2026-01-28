@@ -20,6 +20,7 @@ class UserContext:
 # Minimal action-to-role mapping for M0 enforcement.
 _ACTION_ROLES: dict[str, tuple[str, ...]] = {
     "bind_chat": ("owner", "ops_director", "gm"),
+    "bind_site_group": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),
     "invite_staff": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),
     "revoke_invite": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),
     "deactivate_user": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),

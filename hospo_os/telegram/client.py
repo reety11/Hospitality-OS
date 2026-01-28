@@ -55,6 +55,9 @@ class TelegramClient:
     def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
         raise NotImplementedError
 
+    def delete_message(self, *, chat_id: str, message_id: str) -> bool:
+        raise NotImplementedError
+
     def create_chat_invite_link(
         self,
         *,
@@ -71,6 +74,7 @@ class InMemoryTelegramClient(TelegramClient):
         self._edits: List[TelegramOutboundMessage] = []
         self._pinned: list[tuple[str, str]] = []
         self._unpinned: list[tuple[str, str]] = []
+        self._deleted: list[tuple[str, str]] = []
         self._invite_links: list[tuple[str, str, datetime | None, int | None]] = []
         self._invite_counter = 0
         self._counter = 0
@@ -128,11 +132,18 @@ class InMemoryTelegramClient(TelegramClient):
         self._unpinned.append((chat_id, message_id))
         return True
 
+    def delete_message(self, *, chat_id: str, message_id: str) -> bool:
+        self._deleted.append((chat_id, message_id))
+        return True
+
     def list_pins(self) -> list[tuple[str, str]]:
         return list(self._pinned)
 
     def list_unpins(self) -> list[tuple[str, str]]:
         return list(self._unpinned)
+
+    def list_deletes(self) -> list[tuple[str, str]]:
+        return list(self._deleted)
 
     def create_chat_invite_link(
         self,

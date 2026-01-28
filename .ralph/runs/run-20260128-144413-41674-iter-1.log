@@ -37409,4 +37409,1542 @@ thinking
 
 I'll stage and commit the run log now with a `chore(ralph)` message, then avoid further commands to prevent an endless update cycle; the final clean status can't be confirmed by commands but should hold if no more commands run.
 exec
-/bin/zsh -lc 'git add .ralph/runs/run-20260128-144413-41674-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/runs/run-20260128-144413-41674-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 88ms:
+
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index c01f3dc9caa4f6647d416f9f218eefc9e6ae0048..f73da206c76038a1726fad34561249802c1126f6
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -51,6 +51,7 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
++from hospo_os.event_log import InMemoryEventLogStore
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
+@@ -58,6 +59,11 @@
+     build_telegram_update_key,
+ )
+ from hospo_os.llm.gemini import InMemoryLlmClient
++from hospo_os.onboarding.config import get_effective_onboarding_config
++from hospo_os.onboarding.telegram_onboarding import (
++    InMemoryGroupInviteStore,
++    TelegramOnboardingService,
++)
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -347,6 +353,7 @@
+         alert_assign_sessions: AlertAssignSessionStore | None = None,
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
++        onboarding_service: TelegramOnboardingService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -377,6 +384,7 @@
+             home_panel_store = HomePanelStore()
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
++        self._onboarding_service = onboarding_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -486,6 +494,8 @@
+             )
+ 
+         command_result: dict[str, Any] | None = None
++        onboarding_result: dict[str, Any] | None = None
++        block_actions = False
+         resolved_site_id = site_id
+         chat_type: str | None = None
+         chat_id: str | None = None
+@@ -502,6 +512,16 @@
+             from_id = _extract_id(from_user) if isinstance(from_user, Mapping) else None
+             text = _extract_text(message)
+ 
++            if text and chat_type == "private" and from_id and self._onboarding_service is not None:
++                onboarding_result = self._onboarding_service.handle_start(
++                    tenant_id=tenant_id,
++                    telegram_user_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if onboarding_result is not None:
++                    block_actions = True
++
+             if text:
+                 command_result = self._handle_bind_command(
+                     tenant_id=tenant_id,
+@@ -555,8 +575,10 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        if onboarding_result:
++            response["onboarding"] = onboarding_result
+         action_result = None
+-        if messages:
++        if messages and not block_actions:
+             action_result = self._handle_action_hub_message(
+                 tenant_id=tenant_id,
+                 site_id=resolved_site_id,
+@@ -602,6 +624,21 @@
+             chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
+             message_id = _extract_id(message, "message_id")
+ 
++        if isinstance(data, str) and self._onboarding_service is not None:
++            onboarding_result = self._onboarding_service.handle_callback(
++                tenant_id=tenant_id,
++                telegram_user_id=actor_id,
++                callback_data=data,
++                chat_id=chat_id or actor_id,
++            )
++            if onboarding_result is not None:
++                return {
++                    "ok": True,
++                    "update_id": update_id,
++                    "raw_gcs_uri": raw_gcs_uri,
++                    "callback": onboarding_result,
++                }
++
+         result: dict[str, Any] | None = None
+         if isinstance(data, str) and self._confirmation:
+             result = self._confirmation.handle_callback(
+@@ -1118,6 +1155,17 @@
+     edit_sessions = DraftEditSessionStore()
+     task_update_sessions = TaskUpdateSessionStore()
+     gcs = InMemoryGcsClient()
++    identity_store = IdentityStore()
++    event_store = InMemoryEventLogStore()
++    group_invite_store = InMemoryGroupInviteStore()
++    onboarding_service = TelegramOnboardingService(
++        identity_store=identity_store,
++        audit_log=audit_log,
++        event_store=event_store,
++        telegram_client=telegram_client,
++        config_provider=get_effective_onboarding_config,
++        group_invite_store=group_invite_store,
++    )
+     attachment_store = AttachmentStore(
+         gcs=gcs,
+         bucket=settings.attachments_bucket,
+@@ -1146,7 +1194,7 @@
+         gcs=gcs,
+         idempotency=IdempotencyStore(),
+         source_messages=InMemorySourceMessageStore(),
+-        identity_store=IdentityStore(),
++        identity_store=identity_store,
+         chat_bindings=InMemoryChatBindingStore(),
+         audit_log=audit_log,
+         draft_service=draft_service,
+@@ -1159,4 +1207,5 @@
+         telegram_file_client=telegram_files,
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
++        onboarding_service=onboarding_service,
+     )
+diff --git a/hospo_os/auth/identity.py b/hospo_os/auth/identity.py
+index 9df776dfab58988b8d70560d446f0b69de25760c..40c9df7095f8710cfa53a59ba4579071db0e8cb2
+--- a/hospo_os/auth/identity.py
++++ b/hospo_os/auth/identity.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass, replace
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta, timezone
+ from typing import Iterable
+ 
+ from hospo_os.auth.rbac import normalize_role
+@@ -23,9 +23,12 @@
+     site_ids: tuple[str, ...]
+     created_by: str
+     created_at: datetime
++    expires_at: datetime | None = None
+     revoked: bool = False
+     claimed_by: str | None = None
+     claimed_at: datetime | None = None
++    single_use: bool = True
++    hospo_user_id: str | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -50,16 +53,29 @@
+         roles: Iterable[str],
+         site_ids: Iterable[str],
+         created_by: str,
++        *,
++        hospo_user_id: str | None = None,
++        created_at: datetime | None = None,
++        expires_at: datetime | None = None,
++        ttl_minutes: int | None = None,
++        single_use: bool = True,
+     ) -> InviteToken:
+         if token in self._invites:
+             raise InviteError("Invite token already exists")
++        issued_at = created_at or datetime.now(timezone.utc)
++        resolved_expires = expires_at
++        if resolved_expires is None and ttl_minutes is not None:
++            resolved_expires = issued_at + timedelta(minutes=ttl_minutes)
+         invite = InviteToken(
+             token=token,
+             tenant_id=tenant_id,
+             roles=tuple(roles),
+             site_ids=tuple(site_ids),
+             created_by=created_by,
+-            created_at=datetime.now(timezone.utc),
++            created_at=issued_at,
++            expires_at=resolved_expires,
++            single_use=single_use,
++            hospo_user_id=hospo_user_id,
+         )
+         self._invites[token] = invite
+         return invite
+@@ -74,22 +90,50 @@
+         self._invites[token] = updated
+         return updated
+ 
+-    def claim_invite(self, token: str, telegram_user_id: str, hospo_user_id: str) -> UserBinding:
++    def get_invite(self, token: str) -> InviteToken | None:
++        return self._invites.get(token)
++
++    def lookup_binding(self, tenant_id: str, telegram_user_id: str) -> UserBinding | None:
++        return self._bindings.get((tenant_id, telegram_user_id))
++
++    def claim_invite(
++        self,
++        token: str,
++        telegram_user_id: str,
++        hospo_user_id: str | None = None,
++        *,
++        now: datetime | None = None,
++        ttl_minutes: int | None = None,
++    ) -> UserBinding:
+         invite = self._invites.get(token)
+         if not invite:
+             raise InviteError("Invite token not found")
+         if invite.revoked:
+             raise InviteError("Invite token revoked")
++        resolved_now = now or datetime.now(timezone.utc)
++        resolved_expires = invite.expires_at
++        if resolved_expires is None and ttl_minutes is not None:
++            resolved_expires = invite.created_at + timedelta(minutes=ttl_minutes)
++        if resolved_expires and resolved_now >= resolved_expires:
++            raise InviteError("Invite token expired")
+         if invite.claimed_by:
+-            raise InviteError("Invite token already claimed")
++            if invite.claimed_by == telegram_user_id:
++                existing = self._bindings.get((invite.tenant_id, telegram_user_id))
++                if existing:
++                    return existing
++            elif invite.single_use:
++                raise InviteError("Invite token already claimed")
+ 
+-        claimed_at = datetime.now(timezone.utc)
++        claimed_at = resolved_now
+         updated = replace(invite, claimed_by=telegram_user_id, claimed_at=claimed_at)
+         self._invites[token] = updated
++        resolved_hospo_user_id = (
++            hospo_user_id or invite.hospo_user_id or f"{invite.tenant_id}:{telegram_user_id}"
++        )
+         binding = UserBinding(
+             tenant_id=invite.tenant_id,
+             telegram_user_id=telegram_user_id,
+-            hospo_user_id=hospo_user_id,
++            hospo_user_id=resolved_hospo_user_id,
+             roles=invite.roles,
+             site_ids=invite.site_ids,
+             active=True,
+diff --git a/hospo_os/cadence_engine/telegram_inbound.py b/hospo_os/cadence_engine/telegram_inbound.py
+index 0643cf1ef2d3d2c59b9154830ba8ccdb27378c2e..6f518f021523c8cef429b42dd4affedd9d417cfb
+--- a/hospo_os/cadence_engine/telegram_inbound.py
++++ b/hospo_os/cadence_engine/telegram_inbound.py
+@@ -34,12 +34,18 @@
+     InMemoryWeeklyReviewVersionStore,
+     WeeklyReviewFlowService,
+ )
++from hospo_os.event_log import InMemoryEventLogStore
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
+     build_telegram_callback_key,
+     build_telegram_update_key,
+ )
++from hospo_os.onboarding.config import get_effective_onboarding_config
++from hospo_os.onboarding.telegram_onboarding import (
++    InMemoryGroupInviteStore,
++    TelegramOnboardingService,
++)
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -371,6 +377,7 @@
+         shift_report_flow: ShiftReportFlowService | None = None,
+         forecast_service: ForecastService | None = None,
+         weekly_review_flow: WeeklyReviewFlowService | None = None,
++        onboarding_service: TelegramOnboardingService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -384,6 +391,7 @@
+         self._shift_report_flow = shift_report_flow
+         self._forecast_service = forecast_service
+         self._weekly_review_flow = weekly_review_flow
++        self._onboarding_service = onboarding_service
+ 
+     def handle_update(
+         self,
+@@ -420,6 +428,8 @@
+         dm_result: dict[str, Any] | None = None
+         weekly_review_dm: dict[str, Any] | None = None
+         forecast_result: dict[str, Any] | None = None
++        onboarding_result: dict[str, Any] | None = None
++        block_actions = False
+         resolved_site_id = site_id
+         chat_type: str | None = None
+         chat_id: str | None = None
+@@ -437,6 +447,16 @@
+             from_id = _extract_id(from_user) if isinstance(from_user, Mapping) else None
+             text = _extract_text(message)
+ 
++            if text and chat_type == "private" and from_id and self._onboarding_service is not None:
++                onboarding_result = self._onboarding_service.handle_start(
++                    tenant_id=tenant_id,
++                    telegram_user_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if onboarding_result is not None:
++                    block_actions = True
++
+             if text:
+                 command_result = self._handle_bind_command(
+                     tenant_id=tenant_id,
+@@ -480,7 +500,12 @@
+                 for attachment in stored_attachments
+                 if attachment.kind == "voice" and isinstance(attachment.gs_uri, str)
+             ]
+-            if (text or voice_gcs_uris) and chat_type == "private" and from_id:
++            if (
++                (text or voice_gcs_uris)
++                and chat_type == "private"
++                and from_id
++                and not block_actions
++            ):
+                 if text and _parse_weekly_review_command(text):
+                     weekly_review_command_result = self._handle_weekly_review_command(
+                         tenant_id=tenant_id,
+@@ -557,6 +582,8 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        if onboarding_result:
++            response["onboarding"] = onboarding_result
+         if weekly_review_command_result:
+             response["weekly_review_command"] = weekly_review_command_result
+         if dm_result:
+@@ -602,6 +629,21 @@
+             chat_type = chat.get("type") if isinstance(chat, Mapping) else None
+             message_id = _extract_id(message, "message_id")
+ 
++        if isinstance(data, str) and self._onboarding_service is not None:
++            onboarding_result = self._onboarding_service.handle_callback(
++                tenant_id=tenant_id,
++                telegram_user_id=actor_id,
++                callback_data=data,
++                chat_id=chat_id or actor_id,
++            )
++            if onboarding_result is not None:
++                return {
++                    "ok": True,
++                    "update_id": update_id,
++                    "raw_gcs_uri": raw_gcs_uri,
++                    "callback": onboarding_result,
++                }
++
+         resolved_site_id = site_id
+         if chat_id and _is_group_chat(chat_type):
+             binding = self._chat_bindings.lookup(tenant_id, "telegram", chat_id)
+@@ -1097,6 +1139,16 @@
+     identity_store = IdentityStore()
+     audit_log = InMemoryAuditLogStore()
+     telegram_client = InMemoryTelegramClient()
++    event_store = InMemoryEventLogStore()
++    group_invite_store = InMemoryGroupInviteStore()
++    onboarding_service = TelegramOnboardingService(
++        identity_store=identity_store,
++        audit_log=audit_log,
++        event_store=event_store,
++        telegram_client=telegram_client,
++        config_provider=get_effective_onboarding_config,
++        group_invite_store=group_invite_store,
++    )
+     forecast_versions = InMemoryForecastVersionStore()
+     forecast_actuals = InMemoryForecastActualsStore()
+     forecast_service = ForecastService(
+@@ -1136,4 +1188,5 @@
+         shift_report_flow=shift_report_flow,
+         forecast_service=forecast_service,
+         weekly_review_flow=weekly_review_flow,
++        onboarding_service=onboarding_service,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index 522c6ab5bcc90f4f5f00c7d641ecb6b5d4e19df7..29c13da613a96b061719f8a7cde81005a349af58
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -100,6 +100,16 @@
+     return payload or None
+ 
+ 
++def is_start_command(text: str | None) -> bool:
++    if not text:
++        return False
++    trimmed = text.strip()
++    if not trimmed.startswith(START_COMMAND):
++        return False
++    command = trimmed.split(maxsplit=1)[0].split("@", 1)[0].lower()
++    return command == START_COMMAND
++
++
+ def build_group_confirm_callback(site_id: str, group_type: str) -> str:
+     return f"{GROUP_CONFIRM_PREFIX}|{site_id}|{group_type}"
+ 
+@@ -146,6 +156,19 @@
+     ) -> dict[str, Any] | None:
+         token = parse_start_payload(text)
+         if token is None:
++            if is_start_command(text):
++                if telegram_user_id:
++                    self._send_not_onboarded(telegram_user_id)
++                    self._log_audit(
++                        tenant_id=tenant_id,
++                        site_id=None,
++                        actor_id=telegram_user_id,
++                        action="onboarding_invite_claim",
++                        status="denied",
++                        message="Invite token missing",
++                        payload={"reason": "missing_payload"},
++                    )
++                return {"status": "denied", "reason": "missing_invite"}
+             return None
+         if not telegram_user_id:
+             return {"status": "ignored", "reason": "missing_user"}
+@@ -284,7 +307,12 @@
+             return int(ttl)
+         return None
+ 
+-    def _send_group_invites(self, *, binding: UserBinding, chat_id: str | None) -> list[dict[str, Any]]:
++    def _send_group_invites(
++        self,
++        *,
++        binding: UserBinding,
++        chat_id: str | None,
++    ) -> list[dict[str, Any]]:
+         results: list[dict[str, Any]] = []
+         for site_id in binding.site_ids or ():
+             group_targets = _group_targets(self._config_provider, binding.tenant_id, site_id)
+diff --git a/hospo_os/telegram/client.py b/hospo_os/telegram/client.py
+index ac250f56fa9280cda2be2d7a4fd686c285c37ba2..0bfc2942837c99f63273adfe6f29aa11ba55620b
+--- a/hospo_os/telegram/client.py
++++ b/hospo_os/telegram/client.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
++from datetime import datetime
+ from typing import List
+ 
+ from hospo_os.telegram.message_builder import TelegramMessageBuilder, shared_builder
+@@ -54,6 +55,15 @@
+     def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
+         raise NotImplementedError
+ 
++    def create_chat_invite_link(
++        self,
++        *,
++        chat_id: str,
++        expire_at: datetime | None = None,
++        member_limit: int | None = None,
++    ) -> str:
++        raise NotImplementedError
++
+ 
+ class InMemoryTelegramClient(TelegramClient):
+     def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
+@@ -61,6 +71,8 @@
+         self._edits: List[TelegramOutboundMessage] = []
+         self._pinned: list[tuple[str, str]] = []
+         self._unpinned: list[tuple[str, str]] = []
++        self._invite_links: list[tuple[str, str, datetime | None, int | None]] = []
++        self._invite_counter = 0
+         self._counter = 0
+         self._builder = builder or shared_builder()
+ 
+@@ -121,3 +133,18 @@
+ 
+     def list_unpins(self) -> list[tuple[str, str]]:
+         return list(self._unpinned)
++
++    def create_chat_invite_link(
++        self,
++        *,
++        chat_id: str,
++        expire_at: datetime | None = None,
++        member_limit: int | None = None,
++    ) -> str:
++        self._invite_counter += 1
++        link = f"https://t.me/joinchat/{chat_id}-{self._invite_counter}"
++        self._invite_links.append((chat_id, link, expire_at, member_limit))
++        return link
++
++    def list_invite_links(self) -> list[tuple[str, str, datetime | None, int | None]]:
++        return list(self._invite_links)
+
+
+thinking
+**Committing recent changes**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update run log
+
+Capture latest run log updates for ONB-005."' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 75ms:
+[main 43850c2] chore(ralph): update run log
+ 1 file changed, 1510 insertions(+), 1 deletion(-)
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index c01f3dc9caa4f6647d416f9f218eefc9e6ae0048..f73da206c76038a1726fad34561249802c1126f6
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -51,6 +51,7 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
++from hospo_os.event_log import InMemoryEventLogStore
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
+@@ -58,6 +59,11 @@
+     build_telegram_update_key,
+ )
+ from hospo_os.llm.gemini import InMemoryLlmClient
++from hospo_os.onboarding.config import get_effective_onboarding_config
++from hospo_os.onboarding.telegram_onboarding import (
++    InMemoryGroupInviteStore,
++    TelegramOnboardingService,
++)
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -347,6 +353,7 @@
+         alert_assign_sessions: AlertAssignSessionStore | None = None,
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
++        onboarding_service: TelegramOnboardingService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -377,6 +384,7 @@
+             home_panel_store = HomePanelStore()
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
++        self._onboarding_service = onboarding_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -486,6 +494,8 @@
+             )
+ 
+         command_result: dict[str, Any] | None = None
++        onboarding_result: dict[str, Any] | None = None
++        block_actions = False
+         resolved_site_id = site_id
+         chat_type: str | None = None
+         chat_id: str | None = None
+@@ -502,6 +512,16 @@
+             from_id = _extract_id(from_user) if isinstance(from_user, Mapping) else None
+             text = _extract_text(message)
+ 
++            if text and chat_type == "private" and from_id and self._onboarding_service is not None:
++                onboarding_result = self._onboarding_service.handle_start(
++                    tenant_id=tenant_id,
++                    telegram_user_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if onboarding_result is not None:
++                    block_actions = True
++
+             if text:
+                 command_result = self._handle_bind_command(
+                     tenant_id=tenant_id,
+@@ -555,8 +575,10 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        if onboarding_result:
++            response["onboarding"] = onboarding_result
+         action_result = None
+-        if messages:
++        if messages and not block_actions:
+             action_result = self._handle_action_hub_message(
+                 tenant_id=tenant_id,
+                 site_id=resolved_site_id,
+@@ -602,6 +624,21 @@
+             chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
+             message_id = _extract_id(message, "message_id")
+ 
++        if isinstance(data, str) and self._onboarding_service is not None:
++            onboarding_result = self._onboarding_service.handle_callback(
++                tenant_id=tenant_id,
++                telegram_user_id=actor_id,
++                callback_data=data,
++                chat_id=chat_id or actor_id,
++            )
++            if onboarding_result is not None:
++                return {
++                    "ok": True,
++                    "update_id": update_id,
++                    "raw_gcs_uri": raw_gcs_uri,
++                    "callback": onboarding_result,
++                }
++
+         result: dict[str, Any] | None = None
+         if isinstance(data, str) and self._confirmation:
+             result = self._confirmation.handle_callback(
+@@ -1118,6 +1155,17 @@
+     edit_sessions = DraftEditSessionStore()
+     task_update_sessions = TaskUpdateSessionStore()
+     gcs = InMemoryGcsClient()
++    identity_store = IdentityStore()
++    event_store = InMemoryEventLogStore()
++    group_invite_store = InMemoryGroupInviteStore()
++    onboarding_service = TelegramOnboardingService(
++        identity_store=identity_store,
++        audit_log=audit_log,
++        event_store=event_store,
++        telegram_client=telegram_client,
++        config_provider=get_effective_onboarding_config,
++        group_invite_store=group_invite_store,
++    )
+     attachment_store = AttachmentStore(
+         gcs=gcs,
+         bucket=settings.attachments_bucket,
+@@ -1146,7 +1194,7 @@
+         gcs=gcs,
+         idempotency=IdempotencyStore(),
+         source_messages=InMemorySourceMessageStore(),
+-        identity_store=IdentityStore(),
++        identity_store=identity_store,
+         chat_bindings=InMemoryChatBindingStore(),
+         audit_log=audit_log,
+         draft_service=draft_service,
+@@ -1159,4 +1207,5 @@
+         telegram_file_client=telegram_files,
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
++        onboarding_service=onboarding_service,
+     )
+diff --git a/hospo_os/auth/identity.py b/hospo_os/auth/identity.py
+index 9df776dfab58988b8d70560d446f0b69de25760c..40c9df7095f8710cfa53a59ba4579071db0e8cb2
+--- a/hospo_os/auth/identity.py
++++ b/hospo_os/auth/identity.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass, replace
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta, timezone
+ from typing import Iterable
+ 
+ from hospo_os.auth.rbac import normalize_role
+@@ -23,9 +23,12 @@
+     site_ids: tuple[str, ...]
+     created_by: str
+     created_at: datetime
++    expires_at: datetime | None = None
+     revoked: bool = False
+     claimed_by: str | None = None
+     claimed_at: datetime | None = None
++    single_use: bool = True
++    hospo_user_id: str | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -50,16 +53,29 @@
+         roles: Iterable[str],
+         site_ids: Iterable[str],
+         created_by: str,
++        *,
++        hospo_user_id: str | None = None,
++        created_at: datetime | None = None,
++        expires_at: datetime | None = None,
++        ttl_minutes: int | None = None,
++        single_use: bool = True,
+     ) -> InviteToken:
+         if token in self._invites:
+             raise InviteError("Invite token already exists")
++        issued_at = created_at or datetime.now(timezone.utc)
++        resolved_expires = expires_at
++        if resolved_expires is None and ttl_minutes is not None:
++            resolved_expires = issued_at + timedelta(minutes=ttl_minutes)
+         invite = InviteToken(
+             token=token,
+             tenant_id=tenant_id,
+             roles=tuple(roles),
+             site_ids=tuple(site_ids),
+             created_by=created_by,
+-            created_at=datetime.now(timezone.utc),
++            created_at=issued_at,
++            expires_at=resolved_expires,
++            single_use=single_use,
++            hospo_user_id=hospo_user_id,
+         )
+         self._invites[token] = invite
+         return invite
+@@ -74,22 +90,50 @@
+         self._invites[token] = updated
+         return updated
+ 
+-    def claim_invite(self, token: str, telegram_user_id: str, hospo_user_id: str) -> UserBinding:
++    def get_invite(self, token: str) -> InviteToken | None:
++        return self._invites.get(token)
++
++    def lookup_binding(self, tenant_id: str, telegram_user_id: str) -> UserBinding | None:
++        return self._bindings.get((tenant_id, telegram_user_id))
++
++    def claim_invite(
++        self,
++        token: str,
++        telegram_user_id: str,
++        hospo_user_id: str | None = None,
++        *,
++        now: datetime | None = None,
++        ttl_minutes: int | None = None,
++    ) -> UserBinding:
+         invite = self._invites.get(token)
+         if not invite:
+             raise InviteError("Invite token not found")
+         if invite.revoked:
+             raise InviteError("Invite token revoked")
++        resolved_now = now or datetime.now(timezone.utc)
++        resolved_expires = invite.expires_at
++        if resolved_expires is None and ttl_minutes is not None:
++            resolved_expires = invite.created_at + timedelta(minutes=ttl_minutes)
++        if resolved_expires and resolved_now >= resolved_expires:
++            raise InviteError("Invite token expired")
+         if invite.claimed_by:
+-            raise InviteError("Invite token already claimed")
++            if invite.claimed_by == telegram_user_id:
++                existing = self._bindings.get((invite.tenant_id, telegram_user_id))
++                if existing:
++                    return existing
++            elif invite.single_use:
++                raise InviteError("Invite token already claimed")
+ 
+-        claimed_at = datetime.now(timezone.utc)
++        claimed_at = resolved_now
+         updated = replace(invite, claimed_by=telegram_user_id, claimed_at=claimed_at)
+         self._invites[token] = updated
++        resolved_hospo_user_id = (
++            hospo_user_id or invite.hospo_user_id or f"{invite.tenant_id}:{telegram_user_id}"
++        )
+         binding = UserBinding(
+             tenant_id=invite.tenant_id,
+             telegram_user_id=telegram_user_id,
+-            hospo_user_id=hospo_user_id,
++            hospo_user_id=resolved_hospo_user_id,
+             roles=invite.roles,
+             site_ids=invite.site_ids,
+             active=True,
+diff --git a/hospo_os/cadence_engine/telegram_inbound.py b/hospo_os/cadence_engine/telegram_inbound.py
+index 0643cf1ef2d3d2c59b9154830ba8ccdb27378c2e..6f518f021523c8cef429b42dd4affedd9d417cfb
+--- a/hospo_os/cadence_engine/telegram_inbound.py
++++ b/hospo_os/cadence_engine/telegram_inbound.py
+@@ -34,12 +34,18 @@
+     InMemoryWeeklyReviewVersionStore,
+     WeeklyReviewFlowService,
+ )
++from hospo_os.event_log import InMemoryEventLogStore
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
+     build_telegram_callback_key,
+     build_telegram_update_key,
+ )
++from hospo_os.onboarding.config import get_effective_onboarding_config
++from hospo_os.onboarding.telegram_onboarding import (
++    InMemoryGroupInviteStore,
++    TelegramOnboardingService,
++)
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -371,6 +377,7 @@
+         shift_report_flow: ShiftReportFlowService | None = None,
+         forecast_service: ForecastService | None = None,
+         weekly_review_flow: WeeklyReviewFlowService | None = None,
++        onboarding_service: TelegramOnboardingService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -384,6 +391,7 @@
+         self._shift_report_flow = shift_report_flow
+         self._forecast_service = forecast_service
+         self._weekly_review_flow = weekly_review_flow
++        self._onboarding_service = onboarding_service
+ 
+     def handle_update(
+         self,
+@@ -420,6 +428,8 @@
+         dm_result: dict[str, Any] | None = None
+         weekly_review_dm: dict[str, Any] | None = None
+         forecast_result: dict[str, Any] | None = None
++        onboarding_result: dict[str, Any] | None = None
++        block_actions = False
+         resolved_site_id = site_id
+         chat_type: str | None = None
+         chat_id: str | None = None
+@@ -437,6 +447,16 @@
+             from_id = _extract_id(from_user) if isinstance(from_user, Mapping) else None
+             text = _extract_text(message)
+ 
++            if text and chat_type == "private" and from_id and self._onboarding_service is not None:
++                onboarding_result = self._onboarding_service.handle_start(
++                    tenant_id=tenant_id,
++                    telegram_user_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if onboarding_result is not None:
++                    block_actions = True
++
+             if text:
+                 command_result = self._handle_bind_command(
+                     tenant_id=tenant_id,
+@@ -480,7 +500,12 @@
+                 for attachment in stored_attachments
+                 if attachment.kind == "voice" and isinstance(attachment.gs_uri, str)
+             ]
+-            if (text or voice_gcs_uris) and chat_type == "private" and from_id:
++            if (
++                (text or voice_gcs_uris)
++                and chat_type == "private"
++                and from_id
++                and not block_actions
++            ):
+                 if text and _parse_weekly_review_command(text):
+                     weekly_review_command_result = self._handle_weekly_review_command(
+                         tenant_id=tenant_id,
+@@ -557,6 +582,8 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        if onboarding_result:
++            response["onboarding"] = onboarding_result
+         if weekly_review_command_result:
+             response["weekly_review_command"] = weekly_review_command_result
+         if dm_result:
+@@ -602,6 +629,21 @@
+             chat_type = chat.get("type") if isinstance(chat, Mapping) else None
+             message_id = _extract_id(message, "message_id")
+ 
++        if isinstance(data, str) and self._onboarding_service is not None:
++            onboarding_result = self._onboarding_service.handle_callback(
++                tenant_id=tenant_id,
++                telegram_user_id=actor_id,
++                callback_data=data,
++                chat_id=chat_id or actor_id,
++            )
++            if onboarding_result is not None:
++                return {
++                    "ok": True,
++                    "update_id": update_id,
++                    "raw_gcs_uri": raw_gcs_uri,
++                    "callback": onboarding_result,
++                }
++
+         resolved_site_id = site_id
+         if chat_id and _is_group_chat(chat_type):
+             binding = self._chat_bindings.lookup(tenant_id, "telegram", chat_id)
+@@ -1097,6 +1139,16 @@
+     identity_store = IdentityStore()
+     audit_log = InMemoryAuditLogStore()
+     telegram_client = InMemoryTelegramClient()
++    event_store = InMemoryEventLogStore()
++    group_invite_store = InMemoryGroupInviteStore()
++    onboarding_service = TelegramOnboardingService(
++        identity_store=identity_store,
++        audit_log=audit_log,
++        event_store=event_store,
++        telegram_client=telegram_client,
++        config_provider=get_effective_onboarding_config,
++        group_invite_store=group_invite_store,
++    )
+     forecast_versions = InMemoryForecastVersionStore()
+     forecast_actuals = InMemoryForecastActualsStore()
+     forecast_service = ForecastService(
+@@ -1136,4 +1188,5 @@
+         shift_report_flow=shift_report_flow,
+         forecast_service=forecast_service,
+         weekly_review_flow=weekly_review_flow,
++        onboarding_service=onboarding_service,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index 522c6ab5bcc90f4f5f00c7d641ecb6b5d4e19df7..29c13da613a96b061719f8a7cde81005a349af58
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -100,6 +100,16 @@
+     return payload or None
+ 
+ 
++def is_start_command(text: str | None) -> bool:
++    if not text:
++        return False
++    trimmed = text.strip()
++    if not trimmed.startswith(START_COMMAND):
++        return False
++    command = trimmed.split(maxsplit=1)[0].split("@", 1)[0].lower()
++    return command == START_COMMAND
++
++
+ def build_group_confirm_callback(site_id: str, group_type: str) -> str:
+     return f"{GROUP_CONFIRM_PREFIX}|{site_id}|{group_type}"
+ 
+@@ -146,6 +156,19 @@
+     ) -> dict[str, Any] | None:
+         token = parse_start_payload(text)
+         if token is None:
++            if is_start_command(text):
++                if telegram_user_id:
++                    self._send_not_onboarded(telegram_user_id)
++                    self._log_audit(
++                        tenant_id=tenant_id,
++                        site_id=None,
++                        actor_id=telegram_user_id,
++                        action="onboarding_invite_claim",
++                        status="denied",
++                        message="Invite token missing",
++                        payload={"reason": "missing_payload"},
++                    )
++                return {"status": "denied", "reason": "missing_invite"}
+             return None
+         if not telegram_user_id:
+             return {"status": "ignored", "reason": "missing_user"}
+@@ -284,7 +307,12 @@
+             return int(ttl)
+         return None
+ 
+-    def _send_group_invites(self, *, binding: UserBinding, chat_id: str | None) -> list[dict[str, Any]]:
++    def _send_group_invites(
++        self,
++        *,
++        binding: UserBinding,
++        chat_id: str | None,
++    ) -> list[dict[str, Any]]:
+         results: list[dict[str, Any]] = []
+         for site_id in binding.site_ids or ():
+             group_targets = _group_targets(self._config_provider, binding.tenant_id, site_id)
+diff --git a/hospo_os/telegram/client.py b/hospo_os/telegram/client.py
+index ac250f56fa9280cda2be2d7a4fd686c285c37ba2..0bfc2942837c99f63273adfe6f29aa11ba55620b
+--- a/hospo_os/telegram/client.py
++++ b/hospo_os/telegram/client.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
++from datetime import datetime
+ from typing import List
+ 
+ from hospo_os.telegram.message_builder import TelegramMessageBuilder, shared_builder
+@@ -54,6 +55,15 @@
+     def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
+         raise NotImplementedError
+ 
++    def create_chat_invite_link(
++        self,
++        *,
++        chat_id: str,
++        expire_at: datetime | None = None,
++        member_limit: int | None = None,
++    ) -> str:
++        raise NotImplementedError
++
+ 
+ class InMemoryTelegramClient(TelegramClient):
+     def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
+@@ -61,6 +71,8 @@
+         self._edits: List[TelegramOutboundMessage] = []
+         self._pinned: list[tuple[str, str]] = []
+         self._unpinned: list[tuple[str, str]] = []
++        self._invite_links: list[tuple[str, str, datetime | None, int | None]] = []
++        self._invite_counter = 0
+         self._counter = 0
+         self._builder = builder or shared_builder()
+ 
+@@ -121,3 +133,18 @@
+ 
+     def list_unpins(self) -> list[tuple[str, str]]:
+         return list(self._unpinned)
++
++    def create_chat_invite_link(
++        self,
++        *,
++        chat_id: str,
++        expire_at: datetime | None = None,
++        member_limit: int | None = None,
++    ) -> str:
++        self._invite_counter += 1
++        link = f"https://t.me/joinchat/{chat_id}-{self._invite_counter}"
++        self._invite_links.append((chat_id, link, expire_at, member_limit))
++        return link
++
++    def list_invite_links(self) -> list[tuple[str, str, datetime | None, int | None]]:
++        return list(self._invite_links)
+
+
+
+thinking
+**Noting commit hashes and stopping shell commands**
+
+I've recorded the three commit hashes and will avoid further shell commands to keep logs clean; the final response may mention these commits and include the requested review without additional command output.
+thinking
+**Preparing final summary with review and tests**
+
+I'm outlining the final response to summarize the implemented onboarding feature, tests run, security/performance/regression review findings, and mention the multiple commits, all in the required plain-text format with no further commands.
+codex
+Implemented Telegram /start invite onboarding flow with token validation/expiry, idempotent binding, event emission, and group invite confirmations, then wired it into both Telegram webhook handlers. Added invite-link generation support and contract tests for parsing/expiry/single-use.
+
+Details:
+- `hospo_os/onboarding/telegram_onboarding.py` new /start onboarding service, group invite tracking, and confirmation callbacks.
+- `hospo_os/auth/identity.py` invite TTL + single-use/idempotent claim handling and binding lookup helpers.
+- `hospo_os/action_hub/telegram_inbound.py` and `hospo_os/cadence_engine/telegram_inbound.py` route /start and onboarding callbacks before other commands.
+- `hospo_os/telegram/client.py` invite-link creation in the Telegram client.
+- `hospo_os/tests/test_onboarding_telegram_start.py` contract tests for start parsing, expiry, and single-use enforcement.
+
+Security/perf/regression review: no issues found; onboarding blocks unauthorized /start flows and avoids extra heavy work.
+
+Tests:
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+Commits:
+- 05cc484 feat(onboarding): add telegram invite start flow
+- bd46ea7 chore(ralph): update progress logs
+- 43850c2 chore(ralph): update run log
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index c01f3dc9caa4f6647d416f9f218eefc9e6ae0048..f73da206c76038a1726fad34561249802c1126f6
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -51,6 +51,7 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
++from hospo_os.event_log import InMemoryEventLogStore
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
+@@ -58,6 +59,11 @@
+     build_telegram_update_key,
+ )
+ from hospo_os.llm.gemini import InMemoryLlmClient
++from hospo_os.onboarding.config import get_effective_onboarding_config
++from hospo_os.onboarding.telegram_onboarding import (
++    InMemoryGroupInviteStore,
++    TelegramOnboardingService,
++)
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -347,6 +353,7 @@
+         alert_assign_sessions: AlertAssignSessionStore | None = None,
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
++        onboarding_service: TelegramOnboardingService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -377,6 +384,7 @@
+             home_panel_store = HomePanelStore()
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
++        self._onboarding_service = onboarding_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -486,6 +494,8 @@
+             )
+ 
+         command_result: dict[str, Any] | None = None
++        onboarding_result: dict[str, Any] | None = None
++        block_actions = False
+         resolved_site_id = site_id
+         chat_type: str | None = None
+         chat_id: str | None = None
+@@ -502,6 +512,16 @@
+             from_id = _extract_id(from_user) if isinstance(from_user, Mapping) else None
+             text = _extract_text(message)
+ 
++            if text and chat_type == "private" and from_id and self._onboarding_service is not None:
++                onboarding_result = self._onboarding_service.handle_start(
++                    tenant_id=tenant_id,
++                    telegram_user_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if onboarding_result is not None:
++                    block_actions = True
++
+             if text:
+                 command_result = self._handle_bind_command(
+                     tenant_id=tenant_id,
+@@ -555,8 +575,10 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        if onboarding_result:
++            response["onboarding"] = onboarding_result
+         action_result = None
+-        if messages:
++        if messages and not block_actions:
+             action_result = self._handle_action_hub_message(
+                 tenant_id=tenant_id,
+                 site_id=resolved_site_id,
+@@ -602,6 +624,21 @@
+             chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
+             message_id = _extract_id(message, "message_id")
+ 
++        if isinstance(data, str) and self._onboarding_service is not None:
++            onboarding_result = self._onboarding_service.handle_callback(
++                tenant_id=tenant_id,
++                telegram_user_id=actor_id,
++                callback_data=data,
++                chat_id=chat_id or actor_id,
++            )
++            if onboarding_result is not None:
++                return {
++                    "ok": True,
++                    "update_id": update_id,
++                    "raw_gcs_uri": raw_gcs_uri,
++                    "callback": onboarding_result,
++                }
++
+         result: dict[str, Any] | None = None
+         if isinstance(data, str) and self._confirmation:
+             result = self._confirmation.handle_callback(
+@@ -1118,6 +1155,17 @@
+     edit_sessions = DraftEditSessionStore()
+     task_update_sessions = TaskUpdateSessionStore()
+     gcs = InMemoryGcsClient()
++    identity_store = IdentityStore()
++    event_store = InMemoryEventLogStore()
++    group_invite_store = InMemoryGroupInviteStore()
++    onboarding_service = TelegramOnboardingService(
++        identity_store=identity_store,
++        audit_log=audit_log,
++        event_store=event_store,
++        telegram_client=telegram_client,
++        config_provider=get_effective_onboarding_config,
++        group_invite_store=group_invite_store,
++    )
+     attachment_store = AttachmentStore(
+         gcs=gcs,
+         bucket=settings.attachments_bucket,
+@@ -1146,7 +1194,7 @@
+         gcs=gcs,
+         idempotency=IdempotencyStore(),
+         source_messages=InMemorySourceMessageStore(),
+-        identity_store=IdentityStore(),
++        identity_store=identity_store,
+         chat_bindings=InMemoryChatBindingStore(),
+         audit_log=audit_log,
+         draft_service=draft_service,
+@@ -1159,4 +1207,5 @@
+         telegram_file_client=telegram_files,
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
++        onboarding_service=onboarding_service,
+     )
+diff --git a/hospo_os/auth/identity.py b/hospo_os/auth/identity.py
+index 9df776dfab58988b8d70560d446f0b69de25760c..40c9df7095f8710cfa53a59ba4579071db0e8cb2
+--- a/hospo_os/auth/identity.py
++++ b/hospo_os/auth/identity.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass, replace
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta, timezone
+ from typing import Iterable
+ 
+ from hospo_os.auth.rbac import normalize_role
+@@ -23,9 +23,12 @@
+     site_ids: tuple[str, ...]
+     created_by: str
+     created_at: datetime
++    expires_at: datetime | None = None
+     revoked: bool = False
+     claimed_by: str | None = None
+     claimed_at: datetime | None = None
++    single_use: bool = True
++    hospo_user_id: str | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -50,16 +53,29 @@
+         roles: Iterable[str],
+         site_ids: Iterable[str],
+         created_by: str,
++        *,
++        hospo_user_id: str | None = None,
++        created_at: datetime | None = None,
++        expires_at: datetime | None = None,
++        ttl_minutes: int | None = None,
++        single_use: bool = True,
+     ) -> InviteToken:
+         if token in self._invites:
+             raise InviteError("Invite token already exists")
++        issued_at = created_at or datetime.now(timezone.utc)
++        resolved_expires = expires_at
++        if resolved_expires is None and ttl_minutes is not None:
++            resolved_expires = issued_at + timedelta(minutes=ttl_minutes)
+         invite = InviteToken(
+             token=token,
+             tenant_id=tenant_id,
+             roles=tuple(roles),
+             site_ids=tuple(site_ids),
+             created_by=created_by,
+-            created_at=datetime.now(timezone.utc),
++            created_at=issued_at,
++            expires_at=resolved_expires,
++            single_use=single_use,
++            hospo_user_id=hospo_user_id,
+         )
+         self._invites[token] = invite
+         return invite
+@@ -74,22 +90,50 @@
+         self._invites[token] = updated
+         return updated
+ 
+-    def claim_invite(self, token: str, telegram_user_id: str, hospo_user_id: str) -> UserBinding:
++    def get_invite(self, token: str) -> InviteToken | None:
++        return self._invites.get(token)
++
++    def lookup_binding(self, tenant_id: str, telegram_user_id: str) -> UserBinding | None:
++        return self._bindings.get((tenant_id, telegram_user_id))
++
++    def claim_invite(
++        self,
++        token: str,
++        telegram_user_id: str,
++        hospo_user_id: str | None = None,
++        *,
++        now: datetime | None = None,
++        ttl_minutes: int | None = None,
++    ) -> UserBinding:
+         invite = self._invites.get(token)
+         if not invite:
+             raise InviteError("Invite token not found")
+         if invite.revoked:
+             raise InviteError("Invite token revoked")
++        resolved_now = now or datetime.now(timezone.utc)
++        resolved_expires = invite.expires_at
++        if resolved_expires is None and ttl_minutes is not None:
++            resolved_expires = invite.created_at + timedelta(minutes=ttl_minutes)
++        if resolved_expires and resolved_now >= resolved_expires:
++            raise InviteError("Invite token expired")
+         if invite.claimed_by:
+-            raise InviteError("Invite token already claimed")
++            if invite.claimed_by == telegram_user_id:
++                existing = self._bindings.get((invite.tenant_id, telegram_user_id))
++                if existing:
++                    return existing
++            elif invite.single_use:
++                raise InviteError("Invite token already claimed")
+ 
+-        claimed_at = datetime.now(timezone.utc)
++        claimed_at = resolved_now
+         updated = replace(invite, claimed_by=telegram_user_id, claimed_at=claimed_at)
+         self._invites[token] = updated
++        resolved_hospo_user_id = (
++            hospo_user_id or invite.hospo_user_id or f"{invite.tenant_id}:{telegram_user_id}"
++        )
+         binding = UserBinding(
+             tenant_id=invite.tenant_id,
+             telegram_user_id=telegram_user_id,
+-            hospo_user_id=hospo_user_id,
++            hospo_user_id=resolved_hospo_user_id,
+             roles=invite.roles,
+             site_ids=invite.site_ids,
+             active=True,
+diff --git a/hospo_os/cadence_engine/telegram_inbound.py b/hospo_os/cadence_engine/telegram_inbound.py
+index 0643cf1ef2d3d2c59b9154830ba8ccdb27378c2e..6f518f021523c8cef429b42dd4affedd9d417cfb
+--- a/hospo_os/cadence_engine/telegram_inbound.py
++++ b/hospo_os/cadence_engine/telegram_inbound.py
+@@ -34,12 +34,18 @@
+     InMemoryWeeklyReviewVersionStore,
+     WeeklyReviewFlowService,
+ )
++from hospo_os.event_log import InMemoryEventLogStore
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
+     build_telegram_callback_key,
+     build_telegram_update_key,
+ )
++from hospo_os.onboarding.config import get_effective_onboarding_config
++from hospo_os.onboarding.telegram_onboarding import (
++    InMemoryGroupInviteStore,
++    TelegramOnboardingService,
++)
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -371,6 +377,7 @@
+         shift_report_flow: ShiftReportFlowService | None = None,
+         forecast_service: ForecastService | None = None,
+         weekly_review_flow: WeeklyReviewFlowService | None = None,
++        onboarding_service: TelegramOnboardingService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -384,6 +391,7 @@
+         self._shift_report_flow = shift_report_flow
+         self._forecast_service = forecast_service
+         self._weekly_review_flow = weekly_review_flow
++        self._onboarding_service = onboarding_service
+ 
+     def handle_update(
+         self,
+@@ -420,6 +428,8 @@
+         dm_result: dict[str, Any] | None = None
+         weekly_review_dm: dict[str, Any] | None = None
+         forecast_result: dict[str, Any] | None = None
++        onboarding_result: dict[str, Any] | None = None
++        block_actions = False
+         resolved_site_id = site_id
+         chat_type: str | None = None
+         chat_id: str | None = None
+@@ -437,6 +447,16 @@
+             from_id = _extract_id(from_user) if isinstance(from_user, Mapping) else None
+             text = _extract_text(message)
+ 
++            if text and chat_type == "private" and from_id and self._onboarding_service is not None:
++                onboarding_result = self._onboarding_service.handle_start(
++                    tenant_id=tenant_id,
++                    telegram_user_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if onboarding_result is not None:
++                    block_actions = True
++
+             if text:
+                 command_result = self._handle_bind_command(
+                     tenant_id=tenant_id,
+@@ -480,7 +500,12 @@
+                 for attachment in stored_attachments
+                 if attachment.kind == "voice" and isinstance(attachment.gs_uri, str)
+             ]
+-            if (text or voice_gcs_uris) and chat_type == "private" and from_id:
++            if (
++                (text or voice_gcs_uris)
++                and chat_type == "private"
++                and from_id
++                and not block_actions
++            ):
+                 if text and _parse_weekly_review_command(text):
+                     weekly_review_command_result = self._handle_weekly_review_command(
+                         tenant_id=tenant_id,
+@@ -557,6 +582,8 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        if onboarding_result:
++            response["onboarding"] = onboarding_result
+         if weekly_review_command_result:
+             response["weekly_review_command"] = weekly_review_command_result
+         if dm_result:
+@@ -602,6 +629,21 @@
+             chat_type = chat.get("type") if isinstance(chat, Mapping) else None
+             message_id = _extract_id(message, "message_id")
+ 
++        if isinstance(data, str) and self._onboarding_service is not None:
++            onboarding_result = self._onboarding_service.handle_callback(
++                tenant_id=tenant_id,
++                telegram_user_id=actor_id,
++                callback_data=data,
++                chat_id=chat_id or actor_id,
++            )
++            if onboarding_result is not None:
++                return {
++                    "ok": True,
++                    "update_id": update_id,
++                    "raw_gcs_uri": raw_gcs_uri,
++                    "callback": onboarding_result,
++                }
++
+         resolved_site_id = site_id
+         if chat_id and _is_group_chat(chat_type):
+             binding = self._chat_bindings.lookup(tenant_id, "telegram", chat_id)
+@@ -1097,6 +1139,16 @@
+     identity_store = IdentityStore()
+     audit_log = InMemoryAuditLogStore()
+     telegram_client = InMemoryTelegramClient()
++    event_store = InMemoryEventLogStore()
++    group_invite_store = InMemoryGroupInviteStore()
++    onboarding_service = TelegramOnboardingService(
++        identity_store=identity_store,
++        audit_log=audit_log,
++        event_store=event_store,
++        telegram_client=telegram_client,
++        config_provider=get_effective_onboarding_config,
++        group_invite_store=group_invite_store,
++    )
+     forecast_versions = InMemoryForecastVersionStore()
+     forecast_actuals = InMemoryForecastActualsStore()
+     forecast_service = ForecastService(
+@@ -1136,4 +1188,5 @@
+         shift_report_flow=shift_report_flow,
+         forecast_service=forecast_service,
+         weekly_review_flow=weekly_review_flow,
++        onboarding_service=onboarding_service,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index 522c6ab5bcc90f4f5f00c7d641ecb6b5d4e19df7..29c13da613a96b061719f8a7cde81005a349af58
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -100,6 +100,16 @@
+     return payload or None
+ 
+ 
++def is_start_command(text: str | None) -> bool:
++    if not text:
++        return False
++    trimmed = text.strip()
++    if not trimmed.startswith(START_COMMAND):
++        return False
++    command = trimmed.split(maxsplit=1)[0].split("@", 1)[0].lower()
++    return command == START_COMMAND
++
++
+ def build_group_confirm_callback(site_id: str, group_type: str) -> str:
+     return f"{GROUP_CONFIRM_PREFIX}|{site_id}|{group_type}"
+ 
+@@ -146,6 +156,19 @@
+     ) -> dict[str, Any] | None:
+         token = parse_start_payload(text)
+         if token is None:
++            if is_start_command(text):
++                if telegram_user_id:
++                    self._send_not_onboarded(telegram_user_id)
++                    self._log_audit(
++                        tenant_id=tenant_id,
++                        site_id=None,
++                        actor_id=telegram_user_id,
++                        action="onboarding_invite_claim",
++                        status="denied",
++                        message="Invite token missing",
++                        payload={"reason": "missing_payload"},
++                    )
++                return {"status": "denied", "reason": "missing_invite"}
+             return None
+         if not telegram_user_id:
+             return {"status": "ignored", "reason": "missing_user"}
+@@ -284,7 +307,12 @@
+             return int(ttl)
+         return None
+ 
+-    def _send_group_invites(self, *, binding: UserBinding, chat_id: str | None) -> list[dict[str, Any]]:
++    def _send_group_invites(
++        self,
++        *,
++        binding: UserBinding,
++        chat_id: str | None,
++    ) -> list[dict[str, Any]]:
+         results: list[dict[str, Any]] = []
+         for site_id in binding.site_ids or ():
+             group_targets = _group_targets(self._config_provider, binding.tenant_id, site_id)
+diff --git a/hospo_os/telegram/client.py b/hospo_os/telegram/client.py
+index ac250f56fa9280cda2be2d7a4fd686c285c37ba2..0bfc2942837c99f63273adfe6f29aa11ba55620b
+--- a/hospo_os/telegram/client.py
++++ b/hospo_os/telegram/client.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
++from datetime import datetime
+ from typing import List
+ 
+ from hospo_os.telegram.message_builder import TelegramMessageBuilder, shared_builder
+@@ -54,6 +55,15 @@
+     def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
+         raise NotImplementedError
+ 
++    def create_chat_invite_link(
++        self,
++        *,
++        chat_id: str,
++        expire_at: datetime | None = None,
++        member_limit: int | None = None,
++    ) -> str:
++        raise NotImplementedError
++
+ 
+ class InMemoryTelegramClient(TelegramClient):
+     def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
+@@ -61,6 +71,8 @@
+         self._edits: List[TelegramOutboundMessage] = []
+         self._pinned: list[tuple[str, str]] = []
+         self._unpinned: list[tuple[str, str]] = []
++        self._invite_links: list[tuple[str, str, datetime | None, int | None]] = []
++        self._invite_counter = 0
+         self._counter = 0
+         self._builder = builder or shared_builder()
+ 
+@@ -121,3 +133,18 @@
+ 
+     def list_unpins(self) -> list[tuple[str, str]]:
+         return list(self._unpinned)
++
++    def create_chat_invite_link(
++        self,
++        *,
++        chat_id: str,
++        expire_at: datetime | None = None,
++        member_limit: int | None = None,
++    ) -> str:
++        self._invite_counter += 1
++        link = f"https://t.me/joinchat/{chat_id}-{self._invite_counter}"
++        self._invite_links.append((chat_id, link, expire_at, member_limit))
++        return link
++
++    def list_invite_links(self) -> list[tuple[str, str, datetime | None, int | None]]:
++        return list(self._invite_links)
+
+tokens used
+258,906
+Implemented Telegram /start invite onboarding flow with token validation/expiry, idempotent binding, event emission, and group invite confirmations, then wired it into both Telegram webhook handlers. Added invite-link generation support and contract tests for parsing/expiry/single-use.
+
+Details:
+- `hospo_os/onboarding/telegram_onboarding.py` new /start onboarding service, group invite tracking, and confirmation callbacks.
+- `hospo_os/auth/identity.py` invite TTL + single-use/idempotent claim handling and binding lookup helpers.
+- `hospo_os/action_hub/telegram_inbound.py` and `hospo_os/cadence_engine/telegram_inbound.py` route /start and onboarding callbacks before other commands.
+- `hospo_os/telegram/client.py` invite-link creation in the Telegram client.
+- `hospo_os/tests/test_onboarding_telegram_start.py` contract tests for start parsing, expiry, and single-use enforcement.
+
+Security/perf/regression review: no issues found; onboarding blocks unauthorized /start flows and avoids extra heavy work.
+
+Tests:
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+Commits:
+- 05cc484 feat(onboarding): add telegram invite start flow
+- bd46ea7 chore(ralph): update progress logs
+- 43850c2 chore(ralph): update run log
+
+<promise>COMPLETE</promise>

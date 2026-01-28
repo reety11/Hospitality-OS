@@ -457,7 +457,21 @@ class CadenceTelegramWebhookHandler:
                 if onboarding_result is not None:
                     block_actions = True
 
-            if text:
+            bind_site_group_result = None
+            if text and self._onboarding_service is not None:
+                bind_site_group_result = self._onboarding_service.handle_bind_site_group_command(
+                    tenant_id=tenant_id,
+                    chat_id=chat_id,
+                    chat_type=chat_type,
+                    from_id=from_id,
+                    message_id=_extract_id(message, "message_id"),
+                    text=text,
+                )
+                if bind_site_group_result is not None:
+                    command_result = bind_site_group_result
+                    resolved_site_id = bind_site_group_result.get("site_id") or resolved_site_id
+
+            if text and bind_site_group_result is None:
                 command_result = self._handle_bind_command(
                     tenant_id=tenant_id,
                     chat_id=chat_id,
