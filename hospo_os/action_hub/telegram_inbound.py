@@ -11,6 +11,7 @@ from hospo_os.action_hub.attachments import (
     AttachmentStore,
     resolve_attachments_bucket,
 )
+from hospo_os.action_hub.candidates import CandidateStore, InMemoryCandidateStore
 from hospo_os.action_hub.messaging_bindings import (
     ChatBindingStore,
     InMemoryChatBindingStore,
@@ -34,6 +35,10 @@ from hospo_os.action_hub.telegram_confirmation import (
     GroupAckSettings,
 )
 from hospo_os.action_hub.telegram_tasks import TaskUpdateSessionStore, TelegramTaskService
+from hospo_os.action_hub.telegram_triage import (
+    TelegramTriageService,
+    TriageMergeSessionStore,
+)
 from hospo_os.agent_runs import InMemoryAgentRunStore
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError
@@ -322,12 +327,14 @@ class TelegramWebhookHandler:
         audit_log: AuditLogStore,
         draft_service: TaskDraftService | None = None,
         draft_store: TaskDraftStore | None = None,
+        candidate_store: CandidateStore | None = None,
         task_store: TaskStore | None = None,
         task_meta_store: TaskMetaStore | None = None,
         telegram_client: TelegramClient | None = None,
         telegram_file_client: TelegramFileClient | None = None,
         edit_sessions: DraftEditSessionStore | None = None,
         task_update_sessions: TaskUpdateSessionStore | None = None,
+        triage_merge_sessions: TriageMergeSessionStore | None = None,
         policy_provider: PolicyProvider | None = None,
     ) -> None:
         self._settings = settings
@@ -339,6 +346,7 @@ class TelegramWebhookHandler:
         self._audit_log = audit_log
         self._draft_service = draft_service
         self._draft_store = draft_store
+        self._candidate_store = candidate_store
         self._task_store = task_store
         self._task_meta_store = task_meta_store
         self._telegram_client = telegram_client
@@ -347,9 +355,13 @@ class TelegramWebhookHandler:
         if task_update_sessions is None and task_store and telegram_client:
             task_update_sessions = TaskUpdateSessionStore()
         self._task_update_sessions = task_update_sessions
+        if triage_merge_sessions is None and candidate_store and task_store and telegram_client:
+            triage_merge_sessions = TriageMergeSessionStore()
+        self._triage_merge_sessions = triage_merge_sessions
         self._policy_provider = policy_provider
         self._confirmation = None
         self._task_delivery = None
+        self._triage = None
         if (
             self._draft_store
             and self._task_store
@@ -373,6 +385,23 @@ class TelegramWebhookHandler:
                 identity_store=self._identity_store,
                 policy_provider=self._policy_provider,
                 update_sessions=self._task_update_sessions,
+            )
+        if (
+            self._candidate_store
+            and self._task_store
+            and self._task_meta_store
+            and self._telegram_client
+            and self._triage_merge_sessions
+        ):
+            self._triage = TelegramTriageService(
+                candidate_store=self._candidate_store,
+                task_store=self._task_store,
+                task_meta_store=self._task_meta_store,
+                telegram_client=self._telegram_client,
+                audit_log=self._audit_log,
+                identity_store=self._identity_store,
+                policy_provider=self._policy_provider,
+                merge_sessions=self._triage_merge_sessions,
             )
 
     def handle_update(
@@ -542,6 +571,18 @@ class TelegramWebhookHandler:
                 message_id=message_id,
                 callback_data=data,
             )
+        if (
+            isinstance(data, str)
+            and (result is None or result.get("status") == "ignored")
+            and self._triage
+        ):
+            result = self._triage.handle_callback(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                chat_id=chat_id,
+                message_id=message_id,
+                callback_data=data,
+            )
         if result is None:
             result = {"status": "ignored"}
         return {
@@ -575,6 +616,14 @@ class TelegramWebhookHandler:
                     )
                     if edit_result:
                         return {"edit": edit_result}
+            if self._triage:
+                triage_update = self._triage.handle_update_response(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    text=text,
+                )
+                if triage_update:
+                    return {"triage_update": triage_update}
             if self._task_delivery:
                 update_result = self._task_delivery.handle_update_response(
                     tenant_id=tenant_id,
@@ -583,6 +632,17 @@ class TelegramWebhookHandler:
                 )
                 if update_result:
                     return {"task_update": update_result}
+            if self._triage:
+                triage_command = self._triage.handle_command(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    chat_id=chat_id or from_id,
+                    site_id=site_id,
+                    text=text,
+                )
+                if triage_command:
+                    return {"command": triage_command}
+            if self._task_delivery:
                 command_result = self._task_delivery.handle_command(
                     tenant_id=tenant_id,
                     actor_id=from_id,
@@ -947,6 +1007,7 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
     bot_token = os.environ.get(DEFAULT_TELEGRAM_BOT_TOKEN_ENV)
     audit_log = InMemoryAuditLogStore()
     draft_store = InMemoryTaskDraftStore()
+    candidate_store = InMemoryCandidateStore()
     task_store = InMemoryTaskStore()
     task_meta_store = InMemoryTaskMetaStore()
     telegram_client = InMemoryTelegramClient()
@@ -986,6 +1047,7 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         audit_log=audit_log,
         draft_service=draft_service,
         draft_store=draft_store,
+        candidate_store=candidate_store,
         task_store=task_store,
         task_meta_store=task_meta_store,
         telegram_client=telegram_client,
