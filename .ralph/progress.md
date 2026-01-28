@@ -169,7 +169,7 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - Guardrails reviewed: yes
 - No-commit run: false
 - Commit: 4e58547 feat(action-hub): add LLM task draft extraction
-- Post-commit status: clean
+- Post-commit status: .ralph/runs/run-20260128-104550-97024-iter-1.log (updated after commands)
 - Verification:
   - Command: ./scripts/validate.sh -> PASS
 - Files changed:
