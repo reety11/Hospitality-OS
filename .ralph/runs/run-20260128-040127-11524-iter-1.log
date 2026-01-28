@@ -29993,4 +29993,2222 @@ index 78d858e8a5699768b9f2b1b0f1bfff5d7f85ec92..c8a3e0ba232ff88537918b3e86d40542
 thinking
 **Committing updates**
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 68ms:
+
+file update:
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index ddb9da4c7517e4505476674cb3284a3dea708e15..b18c3875cf78a85f6c4fe8580f4861f0a341357a
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -13,7 +13,7 @@
+ from hospo_os.auth.rbac import normalize_role
+ from hospo_os.notifications.gate import NotificationPolicy, NotifierGate, QueuePolicy, QuietHours
+ from hospo_os.telegram.client import TelegramClient
+-from hospo_os.telegram.message_builder import TelegramMessageBuilder
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ OPEN_STATUSES = {"open", "in_progress", "blocked"}
+ SEVERITY_PRIORITY = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+@@ -92,7 +92,6 @@
+     if not tasks:
+         return []
+ 
+-    builder = TelegramMessageBuilder()
+     deliveries: list[DigestDelivery] = []
+ 
+     tasks_by_site: dict[str | None, list[Task]] = {}
+@@ -149,7 +148,7 @@
+                 continue
+             message = telegram_client.send_message(
+                 chat_id=chat_id,
+-                text=builder.chunk_text(text)[0],
++                text=text,
+             )
+             deliveries.append(
+                 DigestDelivery(
+@@ -208,7 +207,6 @@
+             )
+             return []
+ 
+-        builder = TelegramMessageBuilder()
+         bundles: dict[tuple[str, str, str], NotificationBundle] = {}
+         deliveries: list[SlaDelivery] = []
+ 
+@@ -304,7 +302,7 @@
+                 text = _build_sla_message(bundle, now_local)
+                 message = telegram_client.send_message(
+                     chat_id=bundle.target.chat_id,
+-                    text=builder.chunk_text(text)[0],
++                    text=text,
+                 )
+ 
+                 escalation_count = 0
+@@ -577,6 +575,9 @@
+     remaining = len(sorted_tasks) - len(listed)
+     if remaining > 0:
+         lines.append(f"… and {remaining} more")
++        view_more = shared_builder().view_more_line()
++        if view_more:
++            lines.append(view_more)
+     return "\n".join(lines)
+ 
+ 
+diff --git a/hospo_os/action_hub/telegram_alerts.py b/hospo_os/action_hub/telegram_alerts.py
+index fe5b173e0ac5ad5b3420a75fa7cce44b4ba52c9a..f33c91b02fe351b5e02ce021a0475b49a2fc4f2e
+--- a/hospo_os/action_hub/telegram_alerts.py
++++ b/hospo_os/action_hub/telegram_alerts.py
+@@ -2,7 +2,6 @@
+ 
+ from dataclasses import dataclass, replace
+ from datetime import datetime, timedelta, timezone
+-from math import ceil
+ from typing import Any, Callable, Mapping
+ from uuid import uuid4
+ 
+@@ -21,6 +20,7 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ ALERTS_OPEN_ACTION = "alerts_open"
+ ALERTS_PAGE_ACTION = "alerts_page"
+@@ -146,9 +146,7 @@
+         settings = alerts_inbox_settings_from_policy(
+             _safe_policy(self._policy_provider, tenant_id, resolved_site_id)
+         )
+-        alerts = _list_alerts_for_binding(
+-            self._alert_store.list_all(), tenant_id, binding
+-        )
++        alerts = _list_alerts_for_binding(self._alert_store.list_all(), tenant_id, binding)
+         badge = 0 if not settings.enabled else _badge_count(alerts, actor_id, settings)
+         text = build_home_panel_text(badge)
+         buttons = build_home_panel_buttons(badge)
+@@ -293,9 +291,7 @@
+         try:
+             self._identity_store.require_binding(tenant_id, target_id)
+         except UnboundUserError:
+-            self._telegram.send_message(
+-                chat_id=actor_id, text="That user is not onboarded."
+-            )
++            self._telegram.send_message(chat_id=actor_id, text="That user is not onboarded.")
+             return {"status": "invalid", "reason": "assignee_not_onboarded"}
+ 
+         self._assign_sessions.consume(tenant_id, actor_id)
+@@ -313,9 +309,7 @@
+             },
+         )
+         self._alert_store.update(updated)
+-        self._telegram.send_message(
+-            chat_id=actor_id, text=f"Alert assigned to {target_id}."
+-        )
++        self._telegram.send_message(chat_id=actor_id, text=f"Alert assigned to {target_id}.")
+         self._telegram.send_message(
+             chat_id=target_id, text="A new alert was assigned to you. Open Inbox."
+         )
+@@ -884,12 +878,8 @@
+         ),
+         assign_enabled=bool(inbox.get("assign_enabled", True)),
+         allow_dismiss_by_severity=allow_dismiss_by_severity,
+-        require_open_before_create_task=bool(
+-            inbox.get("require_open_before_create_task", True)
+-        ),
+-        default_snooze_hours=_safe_int(
+-            inbox.get("default_snooze_hours"), DEFAULT_SNOOZE_HOURS
+-        ),
++        require_open_before_create_task=bool(inbox.get("require_open_before_create_task", True)),
++        default_snooze_hours=_safe_int(inbox.get("default_snooze_hours"), DEFAULT_SNOOZE_HOURS),
+     )
+ 
+ 
+@@ -899,13 +889,14 @@
+     settings: AlertListSettings,
+     actor_id: str,
+ ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
++    builder = shared_builder()
+     total_alerts = len(alerts)
+-    total_pages = max(1, ceil(total_alerts / settings.page_size)) if total_alerts else 1
++    pages = builder.paginate(alerts, settings.page_size)
++    total_pages = max(1, len(pages)) if total_alerts else 1
+     total_pages = min(total_pages, settings.max_pages)
+     page = max(1, min(page, total_pages))
+     start = (page - 1) * settings.page_size
+-    end = start + settings.page_size
+-    page_alerts = alerts[start:end]
++    page_alerts = pages[page - 1] if pages else []
+ 
+     lines = [f"Alerts Inbox (page {page}/{total_pages})"]
+     if not page_alerts:
+@@ -914,11 +905,12 @@
+         for idx, alert in enumerate(page_alerts, start=start + 1):
+             status = _display_status(alert, actor_id)
+             updated = alert.data_updated_as_of.isoformat()
+-            lines.append(
+-                f"{idx}. [{alert.severity}] {alert.title} ({status}, updated {updated})"
+-            )
++            lines.append(f"{idx}. [{alert.severity}] {alert.title} ({status}, updated {updated})")
+     if total_alerts > settings.page_size * settings.max_pages:
+         lines.append("More alerts available. Review in the dashboard.")
++        view_more = builder.view_more_line()
++        if view_more:
++            lines.append(view_more)
+ 
+     buttons: list[list[TelegramInlineButton]] = []
+     for idx, alert in enumerate(page_alerts, start=start + 1):
+@@ -1085,7 +1077,11 @@
+             continue
+         if alert.site_id and site_ids and alert.site_id not in site_ids:
+             continue
+-        if alert.status in {ALERT_STATUS_SNOOZED, ALERT_STATUS_DISMISSED, ALERT_STATUS_TASK_CREATED}:
++        if alert.status in {
++            ALERT_STATUS_SNOOZED,
++            ALERT_STATUS_DISMISSED,
++            ALERT_STATUS_TASK_CREATED,
++        }:
+             continue
+         filtered.append(alert)
+     return sorted(filtered, key=lambda item: _alert_sort_key(item, binding.telegram_user_id))
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index f595a93de27b7b4dc70b4beb7d1b470e3ed2aa41..47beabfdea49a282a09857647a7c2d5607a08896
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -30,17 +30,17 @@
+     TaskMetaStore,
+     TaskStore,
+ )
+-from hospo_os.action_hub.telegram_confirmation import (
+-    DraftConfirmationService,
+-    DraftEditSessionStore,
+-    GroupAckSettings,
+-)
+ from hospo_os.action_hub.telegram_alerts import (
+     AlertAssignSessionStore,
+     HomePanelStore,
+     TelegramAlertsService,
+     TelegramHomePanelService,
+ )
++from hospo_os.action_hub.telegram_confirmation import (
++    DraftConfirmationService,
++    DraftEditSessionStore,
++    GroupAckSettings,
++)
+ from hospo_os.action_hub.telegram_tasks import TaskUpdateSessionStore, TelegramTaskService
+ from hospo_os.action_hub.telegram_triage import (
+     TelegramTriageService,
+diff --git a/hospo_os/action_hub/telegram_tasks.py b/hospo_os/action_hub/telegram_tasks.py
+index 59c072d22a6b43c81bfafd3477cfe1caa76d444b..29d36cf8b2b7ccbf13cafa086beea6c7ec32b92b
+--- a/hospo_os/action_hub/telegram_tasks.py
++++ b/hospo_os/action_hub/telegram_tasks.py
+@@ -2,7 +2,6 @@
+ 
+ from dataclasses import dataclass, replace
+ from datetime import datetime, timezone
+-from math import ceil
+ from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.tasks import Task, TaskStore
+@@ -10,6 +9,7 @@
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import normalize_role
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ TASK_UPDATE_ACTION = "task_update"
+ TASK_REASSIGN_ACTION = "task_reassign_request"
+@@ -618,13 +618,14 @@
+     page: int,
+     settings: TaskListSettings,
+ ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
++    builder = shared_builder()
+     total_tasks = len(tasks)
+-    total_pages = max(1, ceil(total_tasks / settings.page_size)) if total_tasks else 1
++    pages = builder.paginate(tasks, settings.page_size)
++    total_pages = max(1, len(pages)) if total_tasks else 1
+     total_pages = min(total_pages, settings.max_pages)
+     page = max(1, min(page, total_pages))
+     start = (page - 1) * settings.page_size
+-    end = start + settings.page_size
+-    page_tasks = tasks[start:end]
++    page_tasks = pages[page - 1] if pages else []
+ 
+     lines = [f"My Tasks (page {page}/{total_pages})"]
+     if not page_tasks:
+@@ -636,6 +637,9 @@
+             lines.append(f"{idx}. [{task.severity}] {task.title} (due {due}, status {status})")
+     if total_tasks > settings.page_size * settings.max_pages:
+         lines.append("More tasks available. Refine filters in the dashboard.")
++        view_more = builder.view_more_line()
++        if view_more:
++            lines.append(view_more)
+ 
+     buttons: list[list[TelegramInlineButton]] = []
+     for task in page_tasks:
+diff --git a/hospo_os/action_hub/telegram_triage.py b/hospo_os/action_hub/telegram_triage.py
+index 950bc5cd6ad9069b1fbab69bc47a72da080a0507..83e558ab750a99456482e4cd74ae36b27b709945
+--- a/hospo_os/action_hub/telegram_triage.py
++++ b/hospo_os/action_hub/telegram_triage.py
+@@ -2,7 +2,6 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from math import ceil
+ from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.candidates import (
+@@ -16,6 +15,7 @@
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import normalize_role
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ TRIAGE_ACCEPT_ACTION = "triage_accept"
+ TRIAGE_MERGE_ACTION = "triage_merge"
+@@ -807,13 +807,14 @@
+     page: int,
+     settings: TriageListSettings,
+ ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
++    builder = shared_builder()
+     total_candidates = len(candidates)
+-    total_pages = max(1, ceil(total_candidates / settings.page_size)) if total_candidates else 1
++    pages = builder.paginate(candidates, settings.page_size)
++    total_pages = max(1, len(pages)) if total_candidates else 1
+     total_pages = min(total_pages, settings.max_pages)
+     page = max(1, min(page, total_pages))
+     start = (page - 1) * settings.page_size
+-    end = start + settings.page_size
+-    page_candidates = candidates[start:end]
++    page_candidates = pages[page - 1] if pages else []
+ 
+     lines = [f"Candidate Triage (page {page}/{total_pages})"]
+     if not page_candidates:
+@@ -832,6 +833,9 @@
+                 lines.append(f"📎 {attachment_count} {label}")
+     if total_candidates > settings.page_size * settings.max_pages:
+         lines.append("More candidates available. Refine filters in the dashboard.")
++        view_more = builder.view_more_line()
++        if view_more:
++            lines.append(view_more)
+ 
+     buttons: list[list[TelegramInlineButton]] = []
+     for candidate in page_candidates:
+diff --git a/hospo_os/telegram/client.py b/hospo_os/telegram/client.py
+index 2e87ba9deceac2792a0b88c011857a81a718c9ab..928f01752d294d264cc3e0fcb0f0eeb5a4aed284
+--- a/hospo_os/telegram/client.py
++++ b/hospo_os/telegram/client.py
+@@ -3,6 +3,8 @@
+ from dataclasses import dataclass
+ from typing import List
+ 
++from hospo_os.telegram.message_builder import TelegramMessageBuilder, shared_builder
++
+ 
+ @dataclass(frozen=True)
+ class TelegramInlineButton:
+@@ -24,6 +26,7 @@
+         *,
+         chat_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
+         raise NotImplementedError
+@@ -34,6 +37,7 @@
+         chat_id: str,
+         message_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
+         raise NotImplementedError
+@@ -46,23 +50,26 @@
+ 
+ 
+ class InMemoryTelegramClient(TelegramClient):
+-    def __init__(self) -> None:
++    def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
+         self._sent: List[TelegramOutboundMessage] = []
+         self._edits: List[TelegramOutboundMessage] = []
+         self._counter = 0
++        self._builder = builder or shared_builder()
+ 
+     def send_message(
+         self,
+         *,
+         chat_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
+         self._counter += 1
++        prepared = self._builder.prepare(text, view_more_url=view_more_url)
+         message = TelegramOutboundMessage(
+             message_id=str(self._counter),
+             chat_id=chat_id,
+-            text=text,
++            text=prepared,
+             reply_markup=reply_markup,
+         )
+         self._sent.append(message)
+@@ -74,12 +81,14 @@
+         chat_id: str,
+         message_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
++        prepared = self._builder.prepare(text, view_more_url=view_more_url)
+         message = TelegramOutboundMessage(
+             message_id=message_id,
+             chat_id=chat_id,
+-            text=text,
++            text=prepared,
+             reply_markup=reply_markup,
+         )
+         self._edits.append(message)
+diff --git a/hospo_os/telegram/message_builder.py b/hospo_os/telegram/message_builder.py
+index 442f68da7a0b2a4c47122592a1245c6e796fb69d..92f93b46eba98c9e8934a78ae4f4ddaae58b9eec
+--- a/hospo_os/telegram/message_builder.py
++++ b/hospo_os/telegram/message_builder.py
+@@ -1,17 +1,22 @@
+ from __future__ import annotations
+ 
++import os
+ from dataclasses import dataclass
+-from typing import Iterable, List
++from typing import Iterable, List, Tuple
+ 
+ MAX_TELEGRAM_MESSAGE_LEN = 4096
++TRUNCATION_NOTICE = "... (truncated)"
++DEFAULT_VIEW_MORE_URL = os.environ.get("HOSPO_DASHBOARD_URL", "https://hospo-os.local/dashboard")
+ 
+ 
+ def escape_markdown(text: str) -> str:
+     """Escape MarkdownV2 special characters for Telegram."""
+-    special = r"_[]()~`>#+-=|{}.!"
++    special = r"_*[]()~`>#+-=|{}.!"
+     escaped = ""
+     for ch in text:
+-        if ch in special:
++        if ch == "\\":
++            escaped += "\\\\"
++        elif ch in special:
+             escaped += f"\\{ch}"
+         else:
+             escaped += ch
+@@ -23,11 +28,17 @@
+     text: str
+     page: int
+     total_pages: int
++    truncated: bool = False
+ 
+ 
+ class TelegramMessageBuilder:
+-    def __init__(self, max_len: int = MAX_TELEGRAM_MESSAGE_LEN) -> None:
++    def __init__(
++        self,
++        max_len: int = MAX_TELEGRAM_MESSAGE_LEN,
++        view_more_url: str | None = DEFAULT_VIEW_MORE_URL,
++    ) -> None:
+         self.max_len = max_len
++        self.view_more_url = view_more_url
+ 
+     def chunk_text(self, text: str) -> List[str]:
+         if len(text) <= self.max_len:
+@@ -62,16 +73,93 @@
+         items: Iterable[str],
+         page: int,
+         page_size: int,
++        *,
++        max_pages: int | None = None,
++        overflow_message: str | None = None,
++        view_more_url: str | None = None,
+     ) -> PaginatedMessage:
+-        pages = self.paginate(items, page_size)
++        items_list = list(items)
++        pages = self.paginate(items_list, page_size)
+         total_pages = max(1, len(pages))
++        if max_pages is not None:
++            total_pages = max(1, min(total_pages, max_pages))
+         page_index = max(0, min(page - 1, total_pages - 1))
+         page_items = pages[page_index] if pages else []
+         body = "\n".join(f"{idx + 1}. {item}" for idx, item in enumerate(page_items))
+         header = title
+         footer = f"Page {page_index + 1}/{total_pages}"
+-        text = "\n".join([header, body, footer]) if body else "\n".join([header, footer])
+-        if len(text) > self.max_len:
+-            chunks = self.chunk_text(text)
+-            text = chunks[0]
+-        return PaginatedMessage(text=text, page=page_index + 1, total_pages=total_pages)
++        lines = [header]
++        if body:
++            lines.append(body)
++        lines.append(footer)
++
++        overflow = len(items_list) > page_size * total_pages
++        if overflow_message and overflow:
++            lines.append(overflow_message)
++        elif overflow:
++            view_more_line = self.view_more_line(view_more_url=view_more_url)
++            if view_more_line:
++                lines.append(view_more_line)
++
++        text, truncated = self._prepare_with_metadata("\n".join(lines), view_more_url=view_more_url)
++        return PaginatedMessage(
++            text=text,
++            page=page_index + 1,
++            total_pages=total_pages,
++            truncated=truncated,
++        )
++
++    def view_more_line(
++        self, label: str = "View more", *, view_more_url: str | None = None
++    ) -> str | None:
++        resolved = self._resolve_view_more_url(view_more_url)
++        if not resolved:
++            return None
++        return f"{label}: {resolved}"
++
++    def prepare(self, text: str, *, view_more_url: str | None = None) -> str:
++        prepared, _truncated = self._prepare_with_metadata(text, view_more_url=view_more_url)
++        return prepared
++
++    def _resolve_view_more_url(self, view_more_url: str | None) -> str | None:
++        if view_more_url is not None:
++            return view_more_url
++        return self.view_more_url
++
++    def _prepare_with_metadata(
++        self, text: str, *, view_more_url: str | None = None
++    ) -> Tuple[str, bool]:
++        if len(text) <= self.max_len:
++            return text, False
++
++        resolved_link = self._resolve_view_more_url(view_more_url)
++        suffix_lines = [TRUNCATION_NOTICE]
++        if resolved_link and "View more:" not in text:
++            suffix_lines.append(f"View more: {resolved_link}")
++        suffix = "\n".join(suffix_lines)
++        reserved = len(suffix) + 1
++        if reserved >= self.max_len:
++            return suffix[: self.max_len], True
++        available = self.max_len - reserved
++        prefix = text[:available]
++        if "\n" in prefix:
++            trimmed = prefix.rsplit("\n", 1)[0]
++            if trimmed:
++                prefix = trimmed
++        prefix = prefix.rstrip()
++        if not prefix:
++            return suffix[: self.max_len], True
++        result = f"{prefix}\n{suffix}"
++        if len(result) > self.max_len:
++            result = result[: self.max_len]
++        return result, True
++
++
++_SHARED_BUILDER: TelegramMessageBuilder | None = None
++
++
++def shared_builder() -> TelegramMessageBuilder:
++    global _SHARED_BUILDER
++    if _SHARED_BUILDER is None:
++        _SHARED_BUILDER = TelegramMessageBuilder()
++    return _SHARED_BUILDER
+diff --git a/hospo_os/tests/test_action_hub_telegram_alerts.py b/hospo_os/tests/test_action_hub_telegram_alerts.py
+index 78d858e8a5699768b9f2b1b0f1bfff5d7f85ec92..c8a3e0ba232ff88537918b3e86d405424aef41fc
+--- a/hospo_os/tests/test_action_hub_telegram_alerts.py
++++ b/hospo_os/tests/test_action_hub_telegram_alerts.py
+@@ -334,7 +334,9 @@
+         secret_token="secret",
+     )
+     detail_message = telegram_client.list_edits()[-1]
+-    assign_button = [btn for row in detail_message.reply_markup for btn in row if btn.text == "Assign"][0]
++    assign_button = [
++        btn for row in detail_message.reply_markup for btn in row if btn.text == "Assign"
++    ][0]
+     handler.handle_update(
+         tenant_id="tenant-1",
+         site_id=None,
+@@ -437,7 +439,9 @@
+         secret_token="secret",
+     )
+     detail_message = telegram_client.list_edits()[-1]
+-    create_button = [btn for row in detail_message.reply_markup for btn in row if btn.text == "Create task"][0]
++    create_button = [
++        btn for row in detail_message.reply_markup for btn in row if btn.text == "Create task"
++    ][0]
+     handler.handle_update(
+         tenant_id="tenant-1",
+         site_id=None,
+
+
+thinking
+**Committing changes**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update progress log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 76ms:
+[main fc7abd9] chore(ralph): update progress log
+ 3 files changed, 5109 insertions(+), 1 deletion(-)
+file update:
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index ddb9da4c7517e4505476674cb3284a3dea708e15..b18c3875cf78a85f6c4fe8580f4861f0a341357a
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -13,7 +13,7 @@
+ from hospo_os.auth.rbac import normalize_role
+ from hospo_os.notifications.gate import NotificationPolicy, NotifierGate, QueuePolicy, QuietHours
+ from hospo_os.telegram.client import TelegramClient
+-from hospo_os.telegram.message_builder import TelegramMessageBuilder
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ OPEN_STATUSES = {"open", "in_progress", "blocked"}
+ SEVERITY_PRIORITY = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+@@ -92,7 +92,6 @@
+     if not tasks:
+         return []
+ 
+-    builder = TelegramMessageBuilder()
+     deliveries: list[DigestDelivery] = []
+ 
+     tasks_by_site: dict[str | None, list[Task]] = {}
+@@ -149,7 +148,7 @@
+                 continue
+             message = telegram_client.send_message(
+                 chat_id=chat_id,
+-                text=builder.chunk_text(text)[0],
++                text=text,
+             )
+             deliveries.append(
+                 DigestDelivery(
+@@ -208,7 +207,6 @@
+             )
+             return []
+ 
+-        builder = TelegramMessageBuilder()
+         bundles: dict[tuple[str, str, str], NotificationBundle] = {}
+         deliveries: list[SlaDelivery] = []
+ 
+@@ -304,7 +302,7 @@
+                 text = _build_sla_message(bundle, now_local)
+                 message = telegram_client.send_message(
+                     chat_id=bundle.target.chat_id,
+-                    text=builder.chunk_text(text)[0],
++                    text=text,
+                 )
+ 
+                 escalation_count = 0
+@@ -577,6 +575,9 @@
+     remaining = len(sorted_tasks) - len(listed)
+     if remaining > 0:
+         lines.append(f"… and {remaining} more")
++        view_more = shared_builder().view_more_line()
++        if view_more:
++            lines.append(view_more)
+     return "\n".join(lines)
+ 
+ 
+diff --git a/hospo_os/action_hub/telegram_alerts.py b/hospo_os/action_hub/telegram_alerts.py
+index fe5b173e0ac5ad5b3420a75fa7cce44b4ba52c9a..f33c91b02fe351b5e02ce021a0475b49a2fc4f2e
+--- a/hospo_os/action_hub/telegram_alerts.py
++++ b/hospo_os/action_hub/telegram_alerts.py
+@@ -2,7 +2,6 @@
+ 
+ from dataclasses import dataclass, replace
+ from datetime import datetime, timedelta, timezone
+-from math import ceil
+ from typing import Any, Callable, Mapping
+ from uuid import uuid4
+ 
+@@ -21,6 +20,7 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ ALERTS_OPEN_ACTION = "alerts_open"
+ ALERTS_PAGE_ACTION = "alerts_page"
+@@ -146,9 +146,7 @@
+         settings = alerts_inbox_settings_from_policy(
+             _safe_policy(self._policy_provider, tenant_id, resolved_site_id)
+         )
+-        alerts = _list_alerts_for_binding(
+-            self._alert_store.list_all(), tenant_id, binding
+-        )
++        alerts = _list_alerts_for_binding(self._alert_store.list_all(), tenant_id, binding)
+         badge = 0 if not settings.enabled else _badge_count(alerts, actor_id, settings)
+         text = build_home_panel_text(badge)
+         buttons = build_home_panel_buttons(badge)
+@@ -293,9 +291,7 @@
+         try:
+             self._identity_store.require_binding(tenant_id, target_id)
+         except UnboundUserError:
+-            self._telegram.send_message(
+-                chat_id=actor_id, text="That user is not onboarded."
+-            )
++            self._telegram.send_message(chat_id=actor_id, text="That user is not onboarded.")
+             return {"status": "invalid", "reason": "assignee_not_onboarded"}
+ 
+         self._assign_sessions.consume(tenant_id, actor_id)
+@@ -313,9 +309,7 @@
+             },
+         )
+         self._alert_store.update(updated)
+-        self._telegram.send_message(
+-            chat_id=actor_id, text=f"Alert assigned to {target_id}."
+-        )
++        self._telegram.send_message(chat_id=actor_id, text=f"Alert assigned to {target_id}.")
+         self._telegram.send_message(
+             chat_id=target_id, text="A new alert was assigned to you. Open Inbox."
+         )
+@@ -884,12 +878,8 @@
+         ),
+         assign_enabled=bool(inbox.get("assign_enabled", True)),
+         allow_dismiss_by_severity=allow_dismiss_by_severity,
+-        require_open_before_create_task=bool(
+-            inbox.get("require_open_before_create_task", True)
+-        ),
+-        default_snooze_hours=_safe_int(
+-            inbox.get("default_snooze_hours"), DEFAULT_SNOOZE_HOURS
+-        ),
++        require_open_before_create_task=bool(inbox.get("require_open_before_create_task", True)),
++        default_snooze_hours=_safe_int(inbox.get("default_snooze_hours"), DEFAULT_SNOOZE_HOURS),
+     )
+ 
+ 
+@@ -899,13 +889,14 @@
+     settings: AlertListSettings,
+     actor_id: str,
+ ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
++    builder = shared_builder()
+     total_alerts = len(alerts)
+-    total_pages = max(1, ceil(total_alerts / settings.page_size)) if total_alerts else 1
++    pages = builder.paginate(alerts, settings.page_size)
++    total_pages = max(1, len(pages)) if total_alerts else 1
+     total_pages = min(total_pages, settings.max_pages)
+     page = max(1, min(page, total_pages))
+     start = (page - 1) * settings.page_size
+-    end = start + settings.page_size
+-    page_alerts = alerts[start:end]
++    page_alerts = pages[page - 1] if pages else []
+ 
+     lines = [f"Alerts Inbox (page {page}/{total_pages})"]
+     if not page_alerts:
+@@ -914,11 +905,12 @@
+         for idx, alert in enumerate(page_alerts, start=start + 1):
+             status = _display_status(alert, actor_id)
+             updated = alert.data_updated_as_of.isoformat()
+-            lines.append(
+-                f"{idx}. [{alert.severity}] {alert.title} ({status}, updated {updated})"
+-            )
++            lines.append(f"{idx}. [{alert.severity}] {alert.title} ({status}, updated {updated})")
+     if total_alerts > settings.page_size * settings.max_pages:
+         lines.append("More alerts available. Review in the dashboard.")
++        view_more = builder.view_more_line()
++        if view_more:
++            lines.append(view_more)
+ 
+     buttons: list[list[TelegramInlineButton]] = []
+     for idx, alert in enumerate(page_alerts, start=start + 1):
+@@ -1085,7 +1077,11 @@
+             continue
+         if alert.site_id and site_ids and alert.site_id not in site_ids:
+             continue
+-        if alert.status in {ALERT_STATUS_SNOOZED, ALERT_STATUS_DISMISSED, ALERT_STATUS_TASK_CREATED}:
++        if alert.status in {
++            ALERT_STATUS_SNOOZED,
++            ALERT_STATUS_DISMISSED,
++            ALERT_STATUS_TASK_CREATED,
++        }:
+             continue
+         filtered.append(alert)
+     return sorted(filtered, key=lambda item: _alert_sort_key(item, binding.telegram_user_id))
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index f595a93de27b7b4dc70b4beb7d1b470e3ed2aa41..47beabfdea49a282a09857647a7c2d5607a08896
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -30,17 +30,17 @@
+     TaskMetaStore,
+     TaskStore,
+ )
+-from hospo_os.action_hub.telegram_confirmation import (
+-    DraftConfirmationService,
+-    DraftEditSessionStore,
+-    GroupAckSettings,
+-)
+ from hospo_os.action_hub.telegram_alerts import (
+     AlertAssignSessionStore,
+     HomePanelStore,
+     TelegramAlertsService,
+     TelegramHomePanelService,
+ )
++from hospo_os.action_hub.telegram_confirmation import (
++    DraftConfirmationService,
++    DraftEditSessionStore,
++    GroupAckSettings,
++)
+ from hospo_os.action_hub.telegram_tasks import TaskUpdateSessionStore, TelegramTaskService
+ from hospo_os.action_hub.telegram_triage import (
+     TelegramTriageService,
+diff --git a/hospo_os/action_hub/telegram_tasks.py b/hospo_os/action_hub/telegram_tasks.py
+index 59c072d22a6b43c81bfafd3477cfe1caa76d444b..29d36cf8b2b7ccbf13cafa086beea6c7ec32b92b
+--- a/hospo_os/action_hub/telegram_tasks.py
++++ b/hospo_os/action_hub/telegram_tasks.py
+@@ -2,7 +2,6 @@
+ 
+ from dataclasses import dataclass, replace
+ from datetime import datetime, timezone
+-from math import ceil
+ from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.tasks import Task, TaskStore
+@@ -10,6 +9,7 @@
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import normalize_role
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ TASK_UPDATE_ACTION = "task_update"
+ TASK_REASSIGN_ACTION = "task_reassign_request"
+@@ -618,13 +618,14 @@
+     page: int,
+     settings: TaskListSettings,
+ ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
++    builder = shared_builder()
+     total_tasks = len(tasks)
+-    total_pages = max(1, ceil(total_tasks / settings.page_size)) if total_tasks else 1
++    pages = builder.paginate(tasks, settings.page_size)
++    total_pages = max(1, len(pages)) if total_tasks else 1
+     total_pages = min(total_pages, settings.max_pages)
+     page = max(1, min(page, total_pages))
+     start = (page - 1) * settings.page_size
+-    end = start + settings.page_size
+-    page_tasks = tasks[start:end]
++    page_tasks = pages[page - 1] if pages else []
+ 
+     lines = [f"My Tasks (page {page}/{total_pages})"]
+     if not page_tasks:
+@@ -636,6 +637,9 @@
+             lines.append(f"{idx}. [{task.severity}] {task.title} (due {due}, status {status})")
+     if total_tasks > settings.page_size * settings.max_pages:
+         lines.append("More tasks available. Refine filters in the dashboard.")
++        view_more = builder.view_more_line()
++        if view_more:
++            lines.append(view_more)
+ 
+     buttons: list[list[TelegramInlineButton]] = []
+     for task in page_tasks:
+diff --git a/hospo_os/action_hub/telegram_triage.py b/hospo_os/action_hub/telegram_triage.py
+index 950bc5cd6ad9069b1fbab69bc47a72da080a0507..83e558ab750a99456482e4cd74ae36b27b709945
+--- a/hospo_os/action_hub/telegram_triage.py
++++ b/hospo_os/action_hub/telegram_triage.py
+@@ -2,7 +2,6 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from math import ceil
+ from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.candidates import (
+@@ -16,6 +15,7 @@
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import normalize_role
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ TRIAGE_ACCEPT_ACTION = "triage_accept"
+ TRIAGE_MERGE_ACTION = "triage_merge"
+@@ -807,13 +807,14 @@
+     page: int,
+     settings: TriageListSettings,
+ ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
++    builder = shared_builder()
+     total_candidates = len(candidates)
+-    total_pages = max(1, ceil(total_candidates / settings.page_size)) if total_candidates else 1
++    pages = builder.paginate(candidates, settings.page_size)
++    total_pages = max(1, len(pages)) if total_candidates else 1
+     total_pages = min(total_pages, settings.max_pages)
+     page = max(1, min(page, total_pages))
+     start = (page - 1) * settings.page_size
+-    end = start + settings.page_size
+-    page_candidates = candidates[start:end]
++    page_candidates = pages[page - 1] if pages else []
+ 
+     lines = [f"Candidate Triage (page {page}/{total_pages})"]
+     if not page_candidates:
+@@ -832,6 +833,9 @@
+                 lines.append(f"📎 {attachment_count} {label}")
+     if total_candidates > settings.page_size * settings.max_pages:
+         lines.append("More candidates available. Refine filters in the dashboard.")
++        view_more = builder.view_more_line()
++        if view_more:
++            lines.append(view_more)
+ 
+     buttons: list[list[TelegramInlineButton]] = []
+     for candidate in page_candidates:
+diff --git a/hospo_os/telegram/client.py b/hospo_os/telegram/client.py
+index 2e87ba9deceac2792a0b88c011857a81a718c9ab..928f01752d294d264cc3e0fcb0f0eeb5a4aed284
+--- a/hospo_os/telegram/client.py
++++ b/hospo_os/telegram/client.py
+@@ -3,6 +3,8 @@
+ from dataclasses import dataclass
+ from typing import List
+ 
++from hospo_os.telegram.message_builder import TelegramMessageBuilder, shared_builder
++
+ 
+ @dataclass(frozen=True)
+ class TelegramInlineButton:
+@@ -24,6 +26,7 @@
+         *,
+         chat_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
+         raise NotImplementedError
+@@ -34,6 +37,7 @@
+         chat_id: str,
+         message_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
+         raise NotImplementedError
+@@ -46,23 +50,26 @@
+ 
+ 
+ class InMemoryTelegramClient(TelegramClient):
+-    def __init__(self) -> None:
++    def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
+         self._sent: List[TelegramOutboundMessage] = []
+         self._edits: List[TelegramOutboundMessage] = []
+         self._counter = 0
++        self._builder = builder or shared_builder()
+ 
+     def send_message(
+         self,
+         *,
+         chat_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
+         self._counter += 1
++        prepared = self._builder.prepare(text, view_more_url=view_more_url)
+         message = TelegramOutboundMessage(
+             message_id=str(self._counter),
+             chat_id=chat_id,
+-            text=text,
++            text=prepared,
+             reply_markup=reply_markup,
+         )
+         self._sent.append(message)
+@@ -74,12 +81,14 @@
+         chat_id: str,
+         message_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
++        prepared = self._builder.prepare(text, view_more_url=view_more_url)
+         message = TelegramOutboundMessage(
+             message_id=message_id,
+             chat_id=chat_id,
+-            text=text,
++            text=prepared,
+             reply_markup=reply_markup,
+         )
+         self._edits.append(message)
+diff --git a/hospo_os/telegram/message_builder.py b/hospo_os/telegram/message_builder.py
+index 442f68da7a0b2a4c47122592a1245c6e796fb69d..92f93b46eba98c9e8934a78ae4f4ddaae58b9eec
+--- a/hospo_os/telegram/message_builder.py
++++ b/hospo_os/telegram/message_builder.py
+@@ -1,17 +1,22 @@
+ from __future__ import annotations
+ 
++import os
+ from dataclasses import dataclass
+-from typing import Iterable, List
++from typing import Iterable, List, Tuple
+ 
+ MAX_TELEGRAM_MESSAGE_LEN = 4096
++TRUNCATION_NOTICE = "... (truncated)"
++DEFAULT_VIEW_MORE_URL = os.environ.get("HOSPO_DASHBOARD_URL", "https://hospo-os.local/dashboard")
+ 
+ 
+ def escape_markdown(text: str) -> str:
+     """Escape MarkdownV2 special characters for Telegram."""
+-    special = r"_[]()~`>#+-=|{}.!"
++    special = r"_*[]()~`>#+-=|{}.!"
+     escaped = ""
+     for ch in text:
+-        if ch in special:
++        if ch == "\\":
++            escaped += "\\\\"
++        elif ch in special:
+             escaped += f"\\{ch}"
+         else:
+             escaped += ch
+@@ -23,11 +28,17 @@
+     text: str
+     page: int
+     total_pages: int
++    truncated: bool = False
+ 
+ 
+ class TelegramMessageBuilder:
+-    def __init__(self, max_len: int = MAX_TELEGRAM_MESSAGE_LEN) -> None:
++    def __init__(
++        self,
++        max_len: int = MAX_TELEGRAM_MESSAGE_LEN,
++        view_more_url: str | None = DEFAULT_VIEW_MORE_URL,
++    ) -> None:
+         self.max_len = max_len
++        self.view_more_url = view_more_url
+ 
+     def chunk_text(self, text: str) -> List[str]:
+         if len(text) <= self.max_len:
+@@ -62,16 +73,93 @@
+         items: Iterable[str],
+         page: int,
+         page_size: int,
++        *,
++        max_pages: int | None = None,
++        overflow_message: str | None = None,
++        view_more_url: str | None = None,
+     ) -> PaginatedMessage:
+-        pages = self.paginate(items, page_size)
++        items_list = list(items)
++        pages = self.paginate(items_list, page_size)
+         total_pages = max(1, len(pages))
++        if max_pages is not None:
++            total_pages = max(1, min(total_pages, max_pages))
+         page_index = max(0, min(page - 1, total_pages - 1))
+         page_items = pages[page_index] if pages else []
+         body = "\n".join(f"{idx + 1}. {item}" for idx, item in enumerate(page_items))
+         header = title
+         footer = f"Page {page_index + 1}/{total_pages}"
+-        text = "\n".join([header, body, footer]) if body else "\n".join([header, footer])
+-        if len(text) > self.max_len:
+-            chunks = self.chunk_text(text)
+-            text = chunks[0]
+-        return PaginatedMessage(text=text, page=page_index + 1, total_pages=total_pages)
++        lines = [header]
++        if body:
++            lines.append(body)
++        lines.append(footer)
++
++        overflow = len(items_list) > page_size * total_pages
++        if overflow_message and overflow:
++            lines.append(overflow_message)
++        elif overflow:
++            view_more_line = self.view_more_line(view_more_url=view_more_url)
++            if view_more_line:
++                lines.append(view_more_line)
++
++        text, truncated = self._prepare_with_metadata("\n".join(lines), view_more_url=view_more_url)
++        return PaginatedMessage(
++            text=text,
++            page=page_index + 1,
++            total_pages=total_pages,
++            truncated=truncated,
++        )
++
++    def view_more_line(
++        self, label: str = "View more", *, view_more_url: str | None = None
++    ) -> str | None:
++        resolved = self._resolve_view_more_url(view_more_url)
++        if not resolved:
++            return None
++        return f"{label}: {resolved}"
++
++    def prepare(self, text: str, *, view_more_url: str | None = None) -> str:
++        prepared, _truncated = self._prepare_with_metadata(text, view_more_url=view_more_url)
++        return prepared
++
++    def _resolve_view_more_url(self, view_more_url: str | None) -> str | None:
++        if view_more_url is not None:
++            return view_more_url
++        return self.view_more_url
++
++    def _prepare_with_metadata(
++        self, text: str, *, view_more_url: str | None = None
++    ) -> Tuple[str, bool]:
++        if len(text) <= self.max_len:
++            return text, False
++
++        resolved_link = self._resolve_view_more_url(view_more_url)
++        suffix_lines = [TRUNCATION_NOTICE]
++        if resolved_link and "View more:" not in text:
++            suffix_lines.append(f"View more: {resolved_link}")
++        suffix = "\n".join(suffix_lines)
++        reserved = len(suffix) + 1
++        if reserved >= self.max_len:
++            return suffix[: self.max_len], True
++        available = self.max_len - reserved
++        prefix = text[:available]
++        if "\n" in prefix:
++            trimmed = prefix.rsplit("\n", 1)[0]
++            if trimmed:
++                prefix = trimmed
++        prefix = prefix.rstrip()
++        if not prefix:
++            return suffix[: self.max_len], True
++        result = f"{prefix}\n{suffix}"
++        if len(result) > self.max_len:
++            result = result[: self.max_len]
++        return result, True
++
++
++_SHARED_BUILDER: TelegramMessageBuilder | None = None
++
++
++def shared_builder() -> TelegramMessageBuilder:
++    global _SHARED_BUILDER
++    if _SHARED_BUILDER is None:
++        _SHARED_BUILDER = TelegramMessageBuilder()
++    return _SHARED_BUILDER
+diff --git a/hospo_os/tests/test_action_hub_telegram_alerts.py b/hospo_os/tests/test_action_hub_telegram_alerts.py
+index 78d858e8a5699768b9f2b1b0f1bfff5d7f85ec92..c8a3e0ba232ff88537918b3e86d405424aef41fc
+--- a/hospo_os/tests/test_action_hub_telegram_alerts.py
++++ b/hospo_os/tests/test_action_hub_telegram_alerts.py
+@@ -334,7 +334,9 @@
+         secret_token="secret",
+     )
+     detail_message = telegram_client.list_edits()[-1]
+-    assign_button = [btn for row in detail_message.reply_markup for btn in row if btn.text == "Assign"][0]
++    assign_button = [
++        btn for row in detail_message.reply_markup for btn in row if btn.text == "Assign"
++    ][0]
+     handler.handle_update(
+         tenant_id="tenant-1",
+         site_id=None,
+@@ -437,7 +439,9 @@
+         secret_token="secret",
+     )
+     detail_message = telegram_client.list_edits()[-1]
+-    create_button = [btn for row in detail_message.reply_markup for btn in row if btn.text == "Create task"][0]
++    create_button = [
++        btn for row in detail_message.reply_markup for btn in row if btn.text == "Create task"
++    ][0]
+     handler.handle_update(
+         tenant_id="tenant-1",
+         site_id=None,
+
+
+thinking
+**Checking status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 58ms:
+ M .ralph/runs/run-20260128-040127-11524-iter-1.log
+file update:
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index ddb9da4c7517e4505476674cb3284a3dea708e15..b18c3875cf78a85f6c4fe8580f4861f0a341357a
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -13,7 +13,7 @@
+ from hospo_os.auth.rbac import normalize_role
+ from hospo_os.notifications.gate import NotificationPolicy, NotifierGate, QueuePolicy, QuietHours
+ from hospo_os.telegram.client import TelegramClient
+-from hospo_os.telegram.message_builder import TelegramMessageBuilder
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ OPEN_STATUSES = {"open", "in_progress", "blocked"}
+ SEVERITY_PRIORITY = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+@@ -92,7 +92,6 @@
+     if not tasks:
+         return []
+ 
+-    builder = TelegramMessageBuilder()
+     deliveries: list[DigestDelivery] = []
+ 
+     tasks_by_site: dict[str | None, list[Task]] = {}
+@@ -149,7 +148,7 @@
+                 continue
+             message = telegram_client.send_message(
+                 chat_id=chat_id,
+-                text=builder.chunk_text(text)[0],
++                text=text,
+             )
+             deliveries.append(
+                 DigestDelivery(
+@@ -208,7 +207,6 @@
+             )
+             return []
+ 
+-        builder = TelegramMessageBuilder()
+         bundles: dict[tuple[str, str, str], NotificationBundle] = {}
+         deliveries: list[SlaDelivery] = []
+ 
+@@ -304,7 +302,7 @@
+                 text = _build_sla_message(bundle, now_local)
+                 message = telegram_client.send_message(
+                     chat_id=bundle.target.chat_id,
+-                    text=builder.chunk_text(text)[0],
++                    text=text,
+                 )
+ 
+                 escalation_count = 0
+@@ -577,6 +575,9 @@
+     remaining = len(sorted_tasks) - len(listed)
+     if remaining > 0:
+         lines.append(f"… and {remaining} more")
++        view_more = shared_builder().view_more_line()
++        if view_more:
++            lines.append(view_more)
+     return "\n".join(lines)
+ 
+ 
+diff --git a/hospo_os/action_hub/telegram_alerts.py b/hospo_os/action_hub/telegram_alerts.py
+index fe5b173e0ac5ad5b3420a75fa7cce44b4ba52c9a..f33c91b02fe351b5e02ce021a0475b49a2fc4f2e
+--- a/hospo_os/action_hub/telegram_alerts.py
++++ b/hospo_os/action_hub/telegram_alerts.py
+@@ -2,7 +2,6 @@
+ 
+ from dataclasses import dataclass, replace
+ from datetime import datetime, timedelta, timezone
+-from math import ceil
+ from typing import Any, Callable, Mapping
+ from uuid import uuid4
+ 
+@@ -21,6 +20,7 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ ALERTS_OPEN_ACTION = "alerts_open"
+ ALERTS_PAGE_ACTION = "alerts_page"
+@@ -146,9 +146,7 @@
+         settings = alerts_inbox_settings_from_policy(
+             _safe_policy(self._policy_provider, tenant_id, resolved_site_id)
+         )
+-        alerts = _list_alerts_for_binding(
+-            self._alert_store.list_all(), tenant_id, binding
+-        )
++        alerts = _list_alerts_for_binding(self._alert_store.list_all(), tenant_id, binding)
+         badge = 0 if not settings.enabled else _badge_count(alerts, actor_id, settings)
+         text = build_home_panel_text(badge)
+         buttons = build_home_panel_buttons(badge)
+@@ -293,9 +291,7 @@
+         try:
+             self._identity_store.require_binding(tenant_id, target_id)
+         except UnboundUserError:
+-            self._telegram.send_message(
+-                chat_id=actor_id, text="That user is not onboarded."
+-            )
++            self._telegram.send_message(chat_id=actor_id, text="That user is not onboarded.")
+             return {"status": "invalid", "reason": "assignee_not_onboarded"}
+ 
+         self._assign_sessions.consume(tenant_id, actor_id)
+@@ -313,9 +309,7 @@
+             },
+         )
+         self._alert_store.update(updated)
+-        self._telegram.send_message(
+-            chat_id=actor_id, text=f"Alert assigned to {target_id}."
+-        )
++        self._telegram.send_message(chat_id=actor_id, text=f"Alert assigned to {target_id}.")
+         self._telegram.send_message(
+             chat_id=target_id, text="A new alert was assigned to you. Open Inbox."
+         )
+@@ -884,12 +878,8 @@
+         ),
+         assign_enabled=bool(inbox.get("assign_enabled", True)),
+         allow_dismiss_by_severity=allow_dismiss_by_severity,
+-        require_open_before_create_task=bool(
+-            inbox.get("require_open_before_create_task", True)
+-        ),
+-        default_snooze_hours=_safe_int(
+-            inbox.get("default_snooze_hours"), DEFAULT_SNOOZE_HOURS
+-        ),
++        require_open_before_create_task=bool(inbox.get("require_open_before_create_task", True)),
++        default_snooze_hours=_safe_int(inbox.get("default_snooze_hours"), DEFAULT_SNOOZE_HOURS),
+     )
+ 
+ 
+@@ -899,13 +889,14 @@
+     settings: AlertListSettings,
+     actor_id: str,
+ ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
++    builder = shared_builder()
+     total_alerts = len(alerts)
+-    total_pages = max(1, ceil(total_alerts / settings.page_size)) if total_alerts else 1
++    pages = builder.paginate(alerts, settings.page_size)
++    total_pages = max(1, len(pages)) if total_alerts else 1
+     total_pages = min(total_pages, settings.max_pages)
+     page = max(1, min(page, total_pages))
+     start = (page - 1) * settings.page_size
+-    end = start + settings.page_size
+-    page_alerts = alerts[start:end]
++    page_alerts = pages[page - 1] if pages else []
+ 
+     lines = [f"Alerts Inbox (page {page}/{total_pages})"]
+     if not page_alerts:
+@@ -914,11 +905,12 @@
+         for idx, alert in enumerate(page_alerts, start=start + 1):
+             status = _display_status(alert, actor_id)
+             updated = alert.data_updated_as_of.isoformat()
+-            lines.append(
+-                f"{idx}. [{alert.severity}] {alert.title} ({status}, updated {updated})"
+-            )
++            lines.append(f"{idx}. [{alert.severity}] {alert.title} ({status}, updated {updated})")
+     if total_alerts > settings.page_size * settings.max_pages:
+         lines.append("More alerts available. Review in the dashboard.")
++        view_more = builder.view_more_line()
++        if view_more:
++            lines.append(view_more)
+ 
+     buttons: list[list[TelegramInlineButton]] = []
+     for idx, alert in enumerate(page_alerts, start=start + 1):
+@@ -1085,7 +1077,11 @@
+             continue
+         if alert.site_id and site_ids and alert.site_id not in site_ids:
+             continue
+-        if alert.status in {ALERT_STATUS_SNOOZED, ALERT_STATUS_DISMISSED, ALERT_STATUS_TASK_CREATED}:
++        if alert.status in {
++            ALERT_STATUS_SNOOZED,
++            ALERT_STATUS_DISMISSED,
++            ALERT_STATUS_TASK_CREATED,
++        }:
+             continue
+         filtered.append(alert)
+     return sorted(filtered, key=lambda item: _alert_sort_key(item, binding.telegram_user_id))
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index f595a93de27b7b4dc70b4beb7d1b470e3ed2aa41..47beabfdea49a282a09857647a7c2d5607a08896
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -30,17 +30,17 @@
+     TaskMetaStore,
+     TaskStore,
+ )
+-from hospo_os.action_hub.telegram_confirmation import (
+-    DraftConfirmationService,
+-    DraftEditSessionStore,
+-    GroupAckSettings,
+-)
+ from hospo_os.action_hub.telegram_alerts import (
+     AlertAssignSessionStore,
+     HomePanelStore,
+     TelegramAlertsService,
+     TelegramHomePanelService,
+ )
++from hospo_os.action_hub.telegram_confirmation import (
++    DraftConfirmationService,
++    DraftEditSessionStore,
++    GroupAckSettings,
++)
+ from hospo_os.action_hub.telegram_tasks import TaskUpdateSessionStore, TelegramTaskService
+ from hospo_os.action_hub.telegram_triage import (
+     TelegramTriageService,
+diff --git a/hospo_os/action_hub/telegram_tasks.py b/hospo_os/action_hub/telegram_tasks.py
+index 59c072d22a6b43c81bfafd3477cfe1caa76d444b..29d36cf8b2b7ccbf13cafa086beea6c7ec32b92b
+--- a/hospo_os/action_hub/telegram_tasks.py
++++ b/hospo_os/action_hub/telegram_tasks.py
+@@ -2,7 +2,6 @@
+ 
+ from dataclasses import dataclass, replace
+ from datetime import datetime, timezone
+-from math import ceil
+ from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.tasks import Task, TaskStore
+@@ -10,6 +9,7 @@
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import normalize_role
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ TASK_UPDATE_ACTION = "task_update"
+ TASK_REASSIGN_ACTION = "task_reassign_request"
+@@ -618,13 +618,14 @@
+     page: int,
+     settings: TaskListSettings,
+ ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
++    builder = shared_builder()
+     total_tasks = len(tasks)
+-    total_pages = max(1, ceil(total_tasks / settings.page_size)) if total_tasks else 1
++    pages = builder.paginate(tasks, settings.page_size)
++    total_pages = max(1, len(pages)) if total_tasks else 1
+     total_pages = min(total_pages, settings.max_pages)
+     page = max(1, min(page, total_pages))
+     start = (page - 1) * settings.page_size
+-    end = start + settings.page_size
+-    page_tasks = tasks[start:end]
++    page_tasks = pages[page - 1] if pages else []
+ 
+     lines = [f"My Tasks (page {page}/{total_pages})"]
+     if not page_tasks:
+@@ -636,6 +637,9 @@
+             lines.append(f"{idx}. [{task.severity}] {task.title} (due {due}, status {status})")
+     if total_tasks > settings.page_size * settings.max_pages:
+         lines.append("More tasks available. Refine filters in the dashboard.")
++        view_more = builder.view_more_line()
++        if view_more:
++            lines.append(view_more)
+ 
+     buttons: list[list[TelegramInlineButton]] = []
+     for task in page_tasks:
+diff --git a/hospo_os/action_hub/telegram_triage.py b/hospo_os/action_hub/telegram_triage.py
+index 950bc5cd6ad9069b1fbab69bc47a72da080a0507..83e558ab750a99456482e4cd74ae36b27b709945
+--- a/hospo_os/action_hub/telegram_triage.py
++++ b/hospo_os/action_hub/telegram_triage.py
+@@ -2,7 +2,6 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from math import ceil
+ from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.candidates import (
+@@ -16,6 +15,7 @@
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import normalize_role
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ TRIAGE_ACCEPT_ACTION = "triage_accept"
+ TRIAGE_MERGE_ACTION = "triage_merge"
+@@ -807,13 +807,14 @@
+     page: int,
+     settings: TriageListSettings,
+ ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
++    builder = shared_builder()
+     total_candidates = len(candidates)
+-    total_pages = max(1, ceil(total_candidates / settings.page_size)) if total_candidates else 1
++    pages = builder.paginate(candidates, settings.page_size)
++    total_pages = max(1, len(pages)) if total_candidates else 1
+     total_pages = min(total_pages, settings.max_pages)
+     page = max(1, min(page, total_pages))
+     start = (page - 1) * settings.page_size
+-    end = start + settings.page_size
+-    page_candidates = candidates[start:end]
++    page_candidates = pages[page - 1] if pages else []
+ 
+     lines = [f"Candidate Triage (page {page}/{total_pages})"]
+     if not page_candidates:
+@@ -832,6 +833,9 @@
+                 lines.append(f"📎 {attachment_count} {label}")
+     if total_candidates > settings.page_size * settings.max_pages:
+         lines.append("More candidates available. Refine filters in the dashboard.")
++        view_more = builder.view_more_line()
++        if view_more:
++            lines.append(view_more)
+ 
+     buttons: list[list[TelegramInlineButton]] = []
+     for candidate in page_candidates:
+diff --git a/hospo_os/telegram/client.py b/hospo_os/telegram/client.py
+index 2e87ba9deceac2792a0b88c011857a81a718c9ab..928f01752d294d264cc3e0fcb0f0eeb5a4aed284
+--- a/hospo_os/telegram/client.py
++++ b/hospo_os/telegram/client.py
+@@ -3,6 +3,8 @@
+ from dataclasses import dataclass
+ from typing import List
+ 
++from hospo_os.telegram.message_builder import TelegramMessageBuilder, shared_builder
++
+ 
+ @dataclass(frozen=True)
+ class TelegramInlineButton:
+@@ -24,6 +26,7 @@
+         *,
+         chat_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
+         raise NotImplementedError
+@@ -34,6 +37,7 @@
+         chat_id: str,
+         message_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
+         raise NotImplementedError
+@@ -46,23 +50,26 @@
+ 
+ 
+ class InMemoryTelegramClient(TelegramClient):
+-    def __init__(self) -> None:
++    def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
+         self._sent: List[TelegramOutboundMessage] = []
+         self._edits: List[TelegramOutboundMessage] = []
+         self._counter = 0
++        self._builder = builder or shared_builder()
+ 
+     def send_message(
+         self,
+         *,
+         chat_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
+         self._counter += 1
++        prepared = self._builder.prepare(text, view_more_url=view_more_url)
+         message = TelegramOutboundMessage(
+             message_id=str(self._counter),
+             chat_id=chat_id,
+-            text=text,
++            text=prepared,
+             reply_markup=reply_markup,
+         )
+         self._sent.append(message)
+@@ -74,12 +81,14 @@
+         chat_id: str,
+         message_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
++        prepared = self._builder.prepare(text, view_more_url=view_more_url)
+         message = TelegramOutboundMessage(
+             message_id=message_id,
+             chat_id=chat_id,
+-            text=text,
++            text=prepared,
+             reply_markup=reply_markup,
+         )
+         self._edits.append(message)
+diff --git a/hospo_os/telegram/message_builder.py b/hospo_os/telegram/message_builder.py
+index 442f68da7a0b2a4c47122592a1245c6e796fb69d..92f93b46eba98c9e8934a78ae4f4ddaae58b9eec
+--- a/hospo_os/telegram/message_builder.py
++++ b/hospo_os/telegram/message_builder.py
+@@ -1,17 +1,22 @@
+ from __future__ import annotations
+ 
++import os
+ from dataclasses import dataclass
+-from typing import Iterable, List
++from typing import Iterable, List, Tuple
+ 
+ MAX_TELEGRAM_MESSAGE_LEN = 4096
++TRUNCATION_NOTICE = "... (truncated)"
++DEFAULT_VIEW_MORE_URL = os.environ.get("HOSPO_DASHBOARD_URL", "https://hospo-os.local/dashboard")
+ 
+ 
+ def escape_markdown(text: str) -> str:
+     """Escape MarkdownV2 special characters for Telegram."""
+-    special = r"_[]()~`>#+-=|{}.!"
++    special = r"_*[]()~`>#+-=|{}.!"
+     escaped = ""
+     for ch in text:
+-        if ch in special:
++        if ch == "\\":
++            escaped += "\\\\"
++        elif ch in special:
+             escaped += f"\\{ch}"
+         else:
+             escaped += ch
+@@ -23,11 +28,17 @@
+     text: str
+     page: int
+     total_pages: int
++    truncated: bool = False
+ 
+ 
+ class TelegramMessageBuilder:
+-    def __init__(self, max_len: int = MAX_TELEGRAM_MESSAGE_LEN) -> None:
++    def __init__(
++        self,
++        max_len: int = MAX_TELEGRAM_MESSAGE_LEN,
++        view_more_url: str | None = DEFAULT_VIEW_MORE_URL,
++    ) -> None:
+         self.max_len = max_len
++        self.view_more_url = view_more_url
+ 
+     def chunk_text(self, text: str) -> List[str]:
+         if len(text) <= self.max_len:
+@@ -62,16 +73,93 @@
+         items: Iterable[str],
+         page: int,
+         page_size: int,
++        *,
++        max_pages: int | None = None,
++        overflow_message: str | None = None,
++        view_more_url: str | None = None,
+     ) -> PaginatedMessage:
+-        pages = self.paginate(items, page_size)
++        items_list = list(items)
++        pages = self.paginate(items_list, page_size)
+         total_pages = max(1, len(pages))
++        if max_pages is not None:
++            total_pages = max(1, min(total_pages, max_pages))
+         page_index = max(0, min(page - 1, total_pages - 1))
+         page_items = pages[page_index] if pages else []
+         body = "\n".join(f"{idx + 1}. {item}" for idx, item in enumerate(page_items))
+         header = title
+         footer = f"Page {page_index + 1}/{total_pages}"
+-        text = "\n".join([header, body, footer]) if body else "\n".join([header, footer])
+-        if len(text) > self.max_len:
+-            chunks = self.chunk_text(text)
+-            text = chunks[0]
+-        return PaginatedMessage(text=text, page=page_index + 1, total_pages=total_pages)
++        lines = [header]
++        if body:
++            lines.append(body)
++        lines.append(footer)
++
++        overflow = len(items_list) > page_size * total_pages
++        if overflow_message and overflow:
++            lines.append(overflow_message)
++        elif overflow:
++            view_more_line = self.view_more_line(view_more_url=view_more_url)
++            if view_more_line:
++                lines.append(view_more_line)
++
++        text, truncated = self._prepare_with_metadata("\n".join(lines), view_more_url=view_more_url)
++        return PaginatedMessage(
++            text=text,
++            page=page_index + 1,
++            total_pages=total_pages,
++            truncated=truncated,
++        )
++
++    def view_more_line(
++        self, label: str = "View more", *, view_more_url: str | None = None
++    ) -> str | None:
++        resolved = self._resolve_view_more_url(view_more_url)
++        if not resolved:
++            return None
++        return f"{label}: {resolved}"
++
++    def prepare(self, text: str, *, view_more_url: str | None = None) -> str:
++        prepared, _truncated = self._prepare_with_metadata(text, view_more_url=view_more_url)
++        return prepared
++
++    def _resolve_view_more_url(self, view_more_url: str | None) -> str | None:
++        if view_more_url is not None:
++            return view_more_url
++        return self.view_more_url
++
++    def _prepare_with_metadata(
++        self, text: str, *, view_more_url: str | None = None
++    ) -> Tuple[str, bool]:
++        if len(text) <= self.max_len:
++            return text, False
++
++        resolved_link = self._resolve_view_more_url(view_more_url)
++        suffix_lines = [TRUNCATION_NOTICE]
++        if resolved_link and "View more:" not in text:
++            suffix_lines.append(f"View more: {resolved_link}")
++        suffix = "\n".join(suffix_lines)
++        reserved = len(suffix) + 1
++        if reserved >= self.max_len:
++            return suffix[: self.max_len], True
++        available = self.max_len - reserved
++        prefix = text[:available]
++        if "\n" in prefix:
++            trimmed = prefix.rsplit("\n", 1)[0]
++            if trimmed:
++                prefix = trimmed
++        prefix = prefix.rstrip()
++        if not prefix:
++            return suffix[: self.max_len], True
++        result = f"{prefix}\n{suffix}"
++        if len(result) > self.max_len:
++            result = result[: self.max_len]
++        return result, True
++
++
++_SHARED_BUILDER: TelegramMessageBuilder | None = None
++
++
++def shared_builder() -> TelegramMessageBuilder:
++    global _SHARED_BUILDER
++    if _SHARED_BUILDER is None:
++        _SHARED_BUILDER = TelegramMessageBuilder()
++    return _SHARED_BUILDER
+diff --git a/hospo_os/tests/test_action_hub_telegram_alerts.py b/hospo_os/tests/test_action_hub_telegram_alerts.py
+index 78d858e8a5699768b9f2b1b0f1bfff5d7f85ec92..c8a3e0ba232ff88537918b3e86d405424aef41fc
+--- a/hospo_os/tests/test_action_hub_telegram_alerts.py
++++ b/hospo_os/tests/test_action_hub_telegram_alerts.py
+@@ -334,7 +334,9 @@
+         secret_token="secret",
+     )
+     detail_message = telegram_client.list_edits()[-1]
+-    assign_button = [btn for row in detail_message.reply_markup for btn in row if btn.text == "Assign"][0]
++    assign_button = [
++        btn for row in detail_message.reply_markup for btn in row if btn.text == "Assign"
++    ][0]
+     handler.handle_update(
+         tenant_id="tenant-1",
+         site_id=None,
+@@ -437,7 +439,9 @@
+         secret_token="secret",
+     )
+     detail_message = telegram_client.list_edits()[-1]
+-    create_button = [btn for row in detail_message.reply_markup for btn in row if btn.text == "Create task"][0]
++    create_button = [
++        btn for row in detail_message.reply_markup for btn in row if btn.text == "Create task"
++    ][0]
+     handler.handle_update(
+         tenant_id="tenant-1",
+         site_id=None,
+
+
+
+thinking
+**Weighing final run log commit and progress entry update**
+
+I'm considering accepting the necessity of a final commit for the run log even though it causes repeated dirty states and whether to update the previously committed progress entry to reference this latest commit for consistency despite requiring another commit.
+thinking
+**Planning final commit and log capture sequence**
+
+I'm planning to run the required commit hash command now—accepting it will update the run log—then include those changes in a final run log commit and stop all further commands afterward, assuming a clean working tree without running git status again.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 76ms:
+fc7abd9 chore(ralph): update progress log
+file update:
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index ddb9da4c7517e4505476674cb3284a3dea708e15..b18c3875cf78a85f6c4fe8580f4861f0a341357a
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -13,7 +13,7 @@
+ from hospo_os.auth.rbac import normalize_role
+ from hospo_os.notifications.gate import NotificationPolicy, NotifierGate, QueuePolicy, QuietHours
+ from hospo_os.telegram.client import TelegramClient
+-from hospo_os.telegram.message_builder import TelegramMessageBuilder
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ OPEN_STATUSES = {"open", "in_progress", "blocked"}
+ SEVERITY_PRIORITY = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+@@ -92,7 +92,6 @@
+     if not tasks:
+         return []
+ 
+-    builder = TelegramMessageBuilder()
+     deliveries: list[DigestDelivery] = []
+ 
+     tasks_by_site: dict[str | None, list[Task]] = {}
+@@ -149,7 +148,7 @@
+                 continue
+             message = telegram_client.send_message(
+                 chat_id=chat_id,
+-                text=builder.chunk_text(text)[0],
++                text=text,
+             )
+             deliveries.append(
+                 DigestDelivery(
+@@ -208,7 +207,6 @@
+             )
+             return []
+ 
+-        builder = TelegramMessageBuilder()
+         bundles: dict[tuple[str, str, str], NotificationBundle] = {}
+         deliveries: list[SlaDelivery] = []
+ 
+@@ -304,7 +302,7 @@
+                 text = _build_sla_message(bundle, now_local)
+                 message = telegram_client.send_message(
+                     chat_id=bundle.target.chat_id,
+-                    text=builder.chunk_text(text)[0],
++                    text=text,
+                 )
+ 
+                 escalation_count = 0
+@@ -577,6 +575,9 @@
+     remaining = len(sorted_tasks) - len(listed)
+     if remaining > 0:
+         lines.append(f"… and {remaining} more")
++        view_more = shared_builder().view_more_line()
++        if view_more:
++            lines.append(view_more)
+     return "\n".join(lines)
+ 
+ 
+diff --git a/hospo_os/action_hub/telegram_alerts.py b/hospo_os/action_hub/telegram_alerts.py
+index fe5b173e0ac5ad5b3420a75fa7cce44b4ba52c9a..f33c91b02fe351b5e02ce021a0475b49a2fc4f2e
+--- a/hospo_os/action_hub/telegram_alerts.py
++++ b/hospo_os/action_hub/telegram_alerts.py
+@@ -2,7 +2,6 @@
+ 
+ from dataclasses import dataclass, replace
+ from datetime import datetime, timedelta, timezone
+-from math import ceil
+ from typing import Any, Callable, Mapping
+ from uuid import uuid4
+ 
+@@ -21,6 +20,7 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ ALERTS_OPEN_ACTION = "alerts_open"
+ ALERTS_PAGE_ACTION = "alerts_page"
+@@ -146,9 +146,7 @@
+         settings = alerts_inbox_settings_from_policy(
+             _safe_policy(self._policy_provider, tenant_id, resolved_site_id)
+         )
+-        alerts = _list_alerts_for_binding(
+-            self._alert_store.list_all(), tenant_id, binding
+-        )
++        alerts = _list_alerts_for_binding(self._alert_store.list_all(), tenant_id, binding)
+         badge = 0 if not settings.enabled else _badge_count(alerts, actor_id, settings)
+         text = build_home_panel_text(badge)
+         buttons = build_home_panel_buttons(badge)
+@@ -293,9 +291,7 @@
+         try:
+             self._identity_store.require_binding(tenant_id, target_id)
+         except UnboundUserError:
+-            self._telegram.send_message(
+-                chat_id=actor_id, text="That user is not onboarded."
+-            )
++            self._telegram.send_message(chat_id=actor_id, text="That user is not onboarded.")
+             return {"status": "invalid", "reason": "assignee_not_onboarded"}
+ 
+         self._assign_sessions.consume(tenant_id, actor_id)
+@@ -313,9 +309,7 @@
+             },
+         )
+         self._alert_store.update(updated)
+-        self._telegram.send_message(
+-            chat_id=actor_id, text=f"Alert assigned to {target_id}."
+-        )
++        self._telegram.send_message(chat_id=actor_id, text=f"Alert assigned to {target_id}.")
+         self._telegram.send_message(
+             chat_id=target_id, text="A new alert was assigned to you. Open Inbox."
+         )
+@@ -884,12 +878,8 @@
+         ),
+         assign_enabled=bool(inbox.get("assign_enabled", True)),
+         allow_dismiss_by_severity=allow_dismiss_by_severity,
+-        require_open_before_create_task=bool(
+-            inbox.get("require_open_before_create_task", True)
+-        ),
+-        default_snooze_hours=_safe_int(
+-            inbox.get("default_snooze_hours"), DEFAULT_SNOOZE_HOURS
+-        ),
++        require_open_before_create_task=bool(inbox.get("require_open_before_create_task", True)),
++        default_snooze_hours=_safe_int(inbox.get("default_snooze_hours"), DEFAULT_SNOOZE_HOURS),
+     )
+ 
+ 
+@@ -899,13 +889,14 @@
+     settings: AlertListSettings,
+     actor_id: str,
+ ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
++    builder = shared_builder()
+     total_alerts = len(alerts)
+-    total_pages = max(1, ceil(total_alerts / settings.page_size)) if total_alerts else 1
++    pages = builder.paginate(alerts, settings.page_size)
++    total_pages = max(1, len(pages)) if total_alerts else 1
+     total_pages = min(total_pages, settings.max_pages)
+     page = max(1, min(page, total_pages))
+     start = (page - 1) * settings.page_size
+-    end = start + settings.page_size
+-    page_alerts = alerts[start:end]
++    page_alerts = pages[page - 1] if pages else []
+ 
+     lines = [f"Alerts Inbox (page {page}/{total_pages})"]
+     if not page_alerts:
+@@ -914,11 +905,12 @@
+         for idx, alert in enumerate(page_alerts, start=start + 1):
+             status = _display_status(alert, actor_id)
+             updated = alert.data_updated_as_of.isoformat()
+-            lines.append(
+-                f"{idx}. [{alert.severity}] {alert.title} ({status}, updated {updated})"
+-            )
++            lines.append(f"{idx}. [{alert.severity}] {alert.title} ({status}, updated {updated})")
+     if total_alerts > settings.page_size * settings.max_pages:
+         lines.append("More alerts available. Review in the dashboard.")
++        view_more = builder.view_more_line()
++        if view_more:
++            lines.append(view_more)
+ 
+     buttons: list[list[TelegramInlineButton]] = []
+     for idx, alert in enumerate(page_alerts, start=start + 1):
+@@ -1085,7 +1077,11 @@
+             continue
+         if alert.site_id and site_ids and alert.site_id not in site_ids:
+             continue
+-        if alert.status in {ALERT_STATUS_SNOOZED, ALERT_STATUS_DISMISSED, ALERT_STATUS_TASK_CREATED}:
++        if alert.status in {
++            ALERT_STATUS_SNOOZED,
++            ALERT_STATUS_DISMISSED,
++            ALERT_STATUS_TASK_CREATED,
++        }:
+             continue
+         filtered.append(alert)
+     return sorted(filtered, key=lambda item: _alert_sort_key(item, binding.telegram_user_id))
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index f595a93de27b7b4dc70b4beb7d1b470e3ed2aa41..47beabfdea49a282a09857647a7c2d5607a08896
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -30,17 +30,17 @@
+     TaskMetaStore,
+     TaskStore,
+ )
+-from hospo_os.action_hub.telegram_confirmation import (
+-    DraftConfirmationService,
+-    DraftEditSessionStore,
+-    GroupAckSettings,
+-)
+ from hospo_os.action_hub.telegram_alerts import (
+     AlertAssignSessionStore,
+     HomePanelStore,
+     TelegramAlertsService,
+     TelegramHomePanelService,
+ )
++from hospo_os.action_hub.telegram_confirmation import (
++    DraftConfirmationService,
++    DraftEditSessionStore,
++    GroupAckSettings,
++)
+ from hospo_os.action_hub.telegram_tasks import TaskUpdateSessionStore, TelegramTaskService
+ from hospo_os.action_hub.telegram_triage import (
+     TelegramTriageService,
+diff --git a/hospo_os/action_hub/telegram_tasks.py b/hospo_os/action_hub/telegram_tasks.py
+index 59c072d22a6b43c81bfafd3477cfe1caa76d444b..29d36cf8b2b7ccbf13cafa086beea6c7ec32b92b
+--- a/hospo_os/action_hub/telegram_tasks.py
++++ b/hospo_os/action_hub/telegram_tasks.py
+@@ -2,7 +2,6 @@
+ 
+ from dataclasses import dataclass, replace
+ from datetime import datetime, timezone
+-from math import ceil
+ from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.tasks import Task, TaskStore
+@@ -10,6 +9,7 @@
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import normalize_role
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ TASK_UPDATE_ACTION = "task_update"
+ TASK_REASSIGN_ACTION = "task_reassign_request"
+@@ -618,13 +618,14 @@
+     page: int,
+     settings: TaskListSettings,
+ ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
++    builder = shared_builder()
+     total_tasks = len(tasks)
+-    total_pages = max(1, ceil(total_tasks / settings.page_size)) if total_tasks else 1
++    pages = builder.paginate(tasks, settings.page_size)
++    total_pages = max(1, len(pages)) if total_tasks else 1
+     total_pages = min(total_pages, settings.max_pages)
+     page = max(1, min(page, total_pages))
+     start = (page - 1) * settings.page_size
+-    end = start + settings.page_size
+-    page_tasks = tasks[start:end]
++    page_tasks = pages[page - 1] if pages else []
+ 
+     lines = [f"My Tasks (page {page}/{total_pages})"]
+     if not page_tasks:
+@@ -636,6 +637,9 @@
+             lines.append(f"{idx}. [{task.severity}] {task.title} (due {due}, status {status})")
+     if total_tasks > settings.page_size * settings.max_pages:
+         lines.append("More tasks available. Refine filters in the dashboard.")
++        view_more = builder.view_more_line()
++        if view_more:
++            lines.append(view_more)
+ 
+     buttons: list[list[TelegramInlineButton]] = []
+     for task in page_tasks:
+diff --git a/hospo_os/action_hub/telegram_triage.py b/hospo_os/action_hub/telegram_triage.py
+index 950bc5cd6ad9069b1fbab69bc47a72da080a0507..83e558ab750a99456482e4cd74ae36b27b709945
+--- a/hospo_os/action_hub/telegram_triage.py
++++ b/hospo_os/action_hub/telegram_triage.py
+@@ -2,7 +2,6 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from math import ceil
+ from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.candidates import (
+@@ -16,6 +15,7 @@
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import normalize_role
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
++from hospo_os.telegram.message_builder import shared_builder
+ 
+ TRIAGE_ACCEPT_ACTION = "triage_accept"
+ TRIAGE_MERGE_ACTION = "triage_merge"
+@@ -807,13 +807,14 @@
+     page: int,
+     settings: TriageListSettings,
+ ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
++    builder = shared_builder()
+     total_candidates = len(candidates)
+-    total_pages = max(1, ceil(total_candidates / settings.page_size)) if total_candidates else 1
++    pages = builder.paginate(candidates, settings.page_size)
++    total_pages = max(1, len(pages)) if total_candidates else 1
+     total_pages = min(total_pages, settings.max_pages)
+     page = max(1, min(page, total_pages))
+     start = (page - 1) * settings.page_size
+-    end = start + settings.page_size
+-    page_candidates = candidates[start:end]
++    page_candidates = pages[page - 1] if pages else []
+ 
+     lines = [f"Candidate Triage (page {page}/{total_pages})"]
+     if not page_candidates:
+@@ -832,6 +833,9 @@
+                 lines.append(f"📎 {attachment_count} {label}")
+     if total_candidates > settings.page_size * settings.max_pages:
+         lines.append("More candidates available. Refine filters in the dashboard.")
++        view_more = builder.view_more_line()
++        if view_more:
++            lines.append(view_more)
+ 
+     buttons: list[list[TelegramInlineButton]] = []
+     for candidate in page_candidates:
+diff --git a/hospo_os/telegram/client.py b/hospo_os/telegram/client.py
+index 2e87ba9deceac2792a0b88c011857a81a718c9ab..928f01752d294d264cc3e0fcb0f0eeb5a4aed284
+--- a/hospo_os/telegram/client.py
++++ b/hospo_os/telegram/client.py
+@@ -3,6 +3,8 @@
+ from dataclasses import dataclass
+ from typing import List
+ 
++from hospo_os.telegram.message_builder import TelegramMessageBuilder, shared_builder
++
+ 
+ @dataclass(frozen=True)
+ class TelegramInlineButton:
+@@ -24,6 +26,7 @@
+         *,
+         chat_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
+         raise NotImplementedError
+@@ -34,6 +37,7 @@
+         chat_id: str,
+         message_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
+         raise NotImplementedError
+@@ -46,23 +50,26 @@
+ 
+ 
+ class InMemoryTelegramClient(TelegramClient):
+-    def __init__(self) -> None:
++    def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
+         self._sent: List[TelegramOutboundMessage] = []
+         self._edits: List[TelegramOutboundMessage] = []
+         self._counter = 0
++        self._builder = builder or shared_builder()
+ 
+     def send_message(
+         self,
+         *,
+         chat_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
+         self._counter += 1
++        prepared = self._builder.prepare(text, view_more_url=view_more_url)
+         message = TelegramOutboundMessage(
+             message_id=str(self._counter),
+             chat_id=chat_id,
+-            text=text,
++            text=prepared,
+             reply_markup=reply_markup,
+         )
+         self._sent.append(message)
+@@ -74,12 +81,14 @@
+         chat_id: str,
+         message_id: str,
+         text: str,
++        view_more_url: str | None = None,
+         reply_markup: list[list[TelegramInlineButton]] | None = None,
+     ) -> TelegramOutboundMessage:
++        prepared = self._builder.prepare(text, view_more_url=view_more_url)
+         message = TelegramOutboundMessage(
+             message_id=message_id,
+             chat_id=chat_id,
+-            text=text,
++            text=prepared,
+             reply_markup=reply_markup,
+         )
+         self._edits.append(message)
+diff --git a/hospo_os/telegram/message_builder.py b/hospo_os/telegram/message_builder.py
+index 442f68da7a0b2a4c47122592a1245c6e796fb69d..92f93b46eba98c9e8934a78ae4f4ddaae58b9eec
+--- a/hospo_os/telegram/message_builder.py
++++ b/hospo_os/telegram/message_builder.py
+@@ -1,17 +1,22 @@
+ from __future__ import annotations
+ 
++import os
+ from dataclasses import dataclass
+-from typing import Iterable, List
++from typing import Iterable, List, Tuple
+ 
+ MAX_TELEGRAM_MESSAGE_LEN = 4096
++TRUNCATION_NOTICE = "... (truncated)"
++DEFAULT_VIEW_MORE_URL = os.environ.get("HOSPO_DASHBOARD_URL", "https://hospo-os.local/dashboard")
+ 
+ 
+ def escape_markdown(text: str) -> str:
+     """Escape MarkdownV2 special characters for Telegram."""
+-    special = r"_[]()~`>#+-=|{}.!"
++    special = r"_*[]()~`>#+-=|{}.!"
+     escaped = ""
+     for ch in text:
+-        if ch in special:
++        if ch == "\\":
++            escaped += "\\\\"
++        elif ch in special:
+             escaped += f"\\{ch}"
+         else:
+             escaped += ch
+@@ -23,11 +28,17 @@
+     text: str
+     page: int
+     total_pages: int
++    truncated: bool = False
+ 
+ 
+ class TelegramMessageBuilder:
+-    def __init__(self, max_len: int = MAX_TELEGRAM_MESSAGE_LEN) -> None:
++    def __init__(
++        self,
++        max_len: int = MAX_TELEGRAM_MESSAGE_LEN,
++        view_more_url: str | None = DEFAULT_VIEW_MORE_URL,
++    ) -> None:
+         self.max_len = max_len
++        self.view_more_url = view_more_url
+ 
+     def chunk_text(self, text: str) -> List[str]:
+         if len(text) <= self.max_len:
+@@ -62,16 +73,93 @@
+         items: Iterable[str],
+         page: int,
+         page_size: int,
++        *,
++        max_pages: int | None = None,
++        overflow_message: str | None = None,
++        view_more_url: str | None = None,
+     ) -> PaginatedMessage:
+-        pages = self.paginate(items, page_size)
++        items_list = list(items)
++        pages = self.paginate(items_list, page_size)
+         total_pages = max(1, len(pages))
++        if max_pages is not None:
++            total_pages = max(1, min(total_pages, max_pages))
+         page_index = max(0, min(page - 1, total_pages - 1))
+         page_items = pages[page_index] if pages else []
+         body = "\n".join(f"{idx + 1}. {item}" for idx, item in enumerate(page_items))
+         header = title
+         footer = f"Page {page_index + 1}/{total_pages}"
+-        text = "\n".join([header, body, footer]) if body else "\n".join([header, footer])
+-        if len(text) > self.max_len:
+-            chunks = self.chunk_text(text)
+-            text = chunks[0]
+-        return PaginatedMessage(text=text, page=page_index + 1, total_pages=total_pages)
++        lines = [header]
++        if body:
++            lines.append(body)
++        lines.append(footer)
++
++        overflow = len(items_list) > page_size * total_pages
++        if overflow_message and overflow:
++            lines.append(overflow_message)
++        elif overflow:
++            view_more_line = self.view_more_line(view_more_url=view_more_url)
++            if view_more_line:
++                lines.append(view_more_line)
++
++        text, truncated = self._prepare_with_metadata("\n".join(lines), view_more_url=view_more_url)
++        return PaginatedMessage(
++            text=text,
++            page=page_index + 1,
++            total_pages=total_pages,
++            truncated=truncated,
++        )
++
++    def view_more_line(
++        self, label: str = "View more", *, view_more_url: str | None = None
++    ) -> str | None:
++        resolved = self._resolve_view_more_url(view_more_url)
++        if not resolved:
++            return None
++        return f"{label}: {resolved}"
++
++    def prepare(self, text: str, *, view_more_url: str | None = None) -> str:
++        prepared, _truncated = self._prepare_with_metadata(text, view_more_url=view_more_url)
++        return prepared
++
++    def _resolve_view_more_url(self, view_more_url: str | None) -> str | None:
++        if view_more_url is not None:
++            return view_more_url
++        return self.view_more_url
++
++    def _prepare_with_metadata(
++        self, text: str, *, view_more_url: str | None = None
++    ) -> Tuple[str, bool]:
++        if len(text) <= self.max_len:
++            return text, False
++
++        resolved_link = self._resolve_view_more_url(view_more_url)
++        suffix_lines = [TRUNCATION_NOTICE]
++        if resolved_link and "View more:" not in text:
++            suffix_lines.append(f"View more: {resolved_link}")
++        suffix = "\n".join(suffix_lines)
++        reserved = len(suffix) + 1
++        if reserved >= self.max_len:
++            return suffix[: self.max_len], True
++        available = self.max_len - reserved
++        prefix = text[:available]
++        if "\n" in prefix:
++            trimmed = prefix.rsplit("\n", 1)[0]
++            if trimmed:
++                prefix = trimmed
++        prefix = prefix.rstrip()
++        if not prefix:
++            return suffix[: self.max_len], True
++        result = f"{prefix}\n{suffix}"
++        if len(result) > self.max_len:
++            result = result[: self.max_len]
++        return result, True
++
++
++_SHARED_BUILDER: TelegramMessageBuilder | None = None
++
++
++def shared_builder() -> TelegramMessageBuilder:
++    global _SHARED_BUILDER
++    if _SHARED_BUILDER is None:
++        _SHARED_BUILDER = TelegramMessageBuilder()
++    return _SHARED_BUILDER
+diff --git a/hospo_os/tests/test_action_hub_telegram_alerts.py b/hospo_os/tests/test_action_hub_telegram_alerts.py
+index 78d858e8a5699768b9f2b1b0f1bfff5d7f85ec92..c8a3e0ba232ff88537918b3e86d405424aef41fc
+--- a/hospo_os/tests/test_action_hub_telegram_alerts.py
++++ b/hospo_os/tests/test_action_hub_telegram_alerts.py
+@@ -334,7 +334,9 @@
+         secret_token="secret",
+     )
+     detail_message = telegram_client.list_edits()[-1]
+-    assign_button = [btn for row in detail_message.reply_markup for btn in row if btn.text == "Assign"][0]
++    assign_button = [
++        btn for row in detail_message.reply_markup for btn in row if btn.text == "Assign"
++    ][0]
+     handler.handle_update(
+         tenant_id="tenant-1",
+         site_id=None,
+@@ -437,7 +439,9 @@
+         secret_token="secret",
+     )
+     detail_message = telegram_client.list_edits()[-1]
+-    create_button = [btn for row in detail_message.reply_markup for btn in row if btn.text == "Create task"][0]
++    create_button = [
++        btn for row in detail_message.reply_markup for btn in row if btn.text == "Create task"
++    ][0]
+     handler.handle_update(
+         tenant_id="tenant-1",
+         site_id=None,
+
+
+thinking
+**Staging and committing run log**
+
+I'm preparing to stage the run log file and commit it with an update message despite similar prior commits, accepting possible repetition to avoid complicating the progress log updates.
+exec
+/bin/zsh -lc 'git add .ralph/runs/run-20260128-040127-11524-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
