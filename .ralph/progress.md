@@ -960,3 +960,30 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Resume tests must reflect required module completion before submission.
   - Keep module prompts from overriding primary status in DM flow responses.
 ---
+## [2026-01-28 09:27] - CE-008: Voice input for shift report modules: async STT + GCS persistence + typed fallback
+Thread: 
+Run: 20260128-085805-80570 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-085805-80570-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-085805-80570-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: a79efbb feat(cadence-engine): add voice note STT flow
+- Post-commit status: dirty (.ralph/runs/run-20260128-085805-80570-iter-1.log pending)
+- Verification:
+  - Command: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/cadence_engine/shift_report_flow.py
+  - hospo_os/cadence_engine/telegram_inbound.py
+  - hospo_os/cadence_engine/audio_access.py
+  - hospo_os/cadence_engine/voice_transcription.py
+  - hospo_os/tests/test_cadence_engine_shift_report_flow.py
+  - hospo_os/tests/test_cadence_engine_audio_access.py
+- What was implemented
+  - Voice note capture in shift report DM flow with async STT tracking, re-record limit, and typed fallback handling.
+  - Audio refs persisted as gs:// URIs with evidence bundle inclusion; signed URL helper uses tenant storage TTL.
+  - Fixture tests for voice submission, STT completion/failure fallback, re-record limiting, and signed URL TTL.
+- **Learnings for future iterations:**
+  - Ensure module selections include followups_actions to avoid cadence config fallback defaults.
+  - Preserve audio refs when replacing voice with typed fallback to keep evidence links.
+  - Ruff format is required after adding large flow updates.
+---
