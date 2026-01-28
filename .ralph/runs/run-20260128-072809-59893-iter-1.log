@@ -32471,4 +32471,3670 @@ thinking
 
 I'll stage and commit the run log changes now, then run `git status` to confirm the working tree is clean, trusting that git status won't trigger further log updates. This ensures compliance with the instruction to have no uncommitted changes after the final commit.
 exec
+/bin/zsh -lc 'git add /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-072809-59893-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 80ms:
+
+file update:
+diff --git a/hospo_os/cadence_engine/shift_report_prompter.py b/hospo_os/cadence_engine/shift_report_prompter.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a2243772e37117ed536a95e2731634dec839188
+--- /dev/null
++++ b/hospo_os/cadence_engine/shift_report_prompter.py
+@@ -0,0 +1,604 @@
++from __future__ import annotations
++
++from dataclasses import dataclass
++from datetime import date, datetime, time, timedelta, timezone
++from typing import Any, Callable, Iterable, Mapping
++from uuid import uuid4
++from zoneinfo import ZoneInfo
++
++from hospo_os.action_hub.config import get_effective_config
++from hospo_os.action_hub.messaging_bindings import ChatBinding, ChatBindingStore
++from hospo_os.cadence_engine.config import get_effective_cadence_config
++from hospo_os.telegram.client import TelegramClient
++
++DAY_INDEX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
++PROMPT_TYPE = "shift_report.claim_prompt"
++PROMPT_CHANNEL = "telegram_group"
++SITE_MANAGER_PURPOSES = ("site_managers", "site_managers_group")
++BOH_PURPOSES = ("boh_managers", "boh_managers_group")
++
++
++@dataclass(frozen=True)
++class ShiftServiceWindow:
++    service_name: str
++    days: tuple[int, ...]
++    start: time
++    end: time
++    enabled: bool
++
++
++@dataclass(frozen=True)
++class ShiftReportPromptPlan:
++    tenant_id: str
++    site_id: str
++    service_date: date
++    service_name: str
++    section_type: str
++    chat_id: str
++    chat_purpose: str
++    prompt_at_utc: datetime
++    prompt_at_local: datetime
++    window_start_local: time
++    window_end_local: time
++    deadline_utc: datetime
++    deadline_local: datetime
++
++
++@dataclass(frozen=True)
++class CadencePromptRecord:
++    tenant_id: str
++    prompt_id: str
++    site_id: str
++    prompt_type: str
++    channel: str
++    sent_at: datetime
++    provider_message_id: str
++    related_record_id: str
++    payload_json: dict[str, Any]
++
++
++class CadencePromptLogStore:
++    def create(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        raise NotImplementedError
++
++    def update(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        raise NotImplementedError
++
++    def list_all(self) -> list[CadencePromptRecord]:
++        raise NotImplementedError
++
++    def find_by_related_record(
++        self,
++        tenant_id: str,
++        related_record_id: str,
++        prompt_type: str,
++    ) -> CadencePromptRecord | None:
++        raise NotImplementedError
++
++
++class InMemoryCadencePromptLogStore(CadencePromptLogStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], CadencePromptRecord] = {}
++        self._related_index: dict[tuple[str, str, str], str] = {}
++
++    def create(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        key = (record.tenant_id, record.prompt_id)
++        self._records[key] = record
++        self._related_index[(record.tenant_id, record.prompt_type, record.related_record_id)] = (
++            record.prompt_id
++        )
++        return record
++
++    def update(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        key = (record.tenant_id, record.prompt_id)
++        self._records[key] = record
++        self._related_index[(record.tenant_id, record.prompt_type, record.related_record_id)] = (
++            record.prompt_id
++        )
++        return record
++
++    def list_all(self) -> list[CadencePromptRecord]:
++        return list(self._records.values())
++
++    def find_by_related_record(
++        self,
++        tenant_id: str,
++        related_record_id: str,
++        prompt_type: str,
++    ) -> CadencePromptRecord | None:
++        prompt_id = self._related_index.get((tenant_id, prompt_type, related_record_id))
++        if not prompt_id:
++            return None
++        return self._records.get((tenant_id, prompt_id))
++
++
++@dataclass(frozen=True)
++class PromptTarget:
++    chat_id: str
++    chat_purpose: str
++    section_type: str
++
++
++def run_shift_report_prompter(
++    *,
++    tenant_id: str,
++    site_id: str,
++    telegram_client: TelegramClient,
++    chat_bindings: ChatBindingStore,
++    prompt_log_store: CadencePromptLogStore,
++    cadence_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
++    effective_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
++    now_utc: datetime | None = None,
++    prompt_window_mins: int = 1,
++) -> list[CadencePromptRecord]:
++    now = now_utc or datetime.now(timezone.utc)
++    cadence_config = _resolve_cadence_config(tenant_id, site_id, cadence_config_provider)
++    if not _shift_reports_enabled(cadence_config):
++        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++        return []
++    effective_config = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
++    tz = _resolve_timezone(effective_config)
++    service_windows = _service_windows_from_config(effective_config)
++    if not service_windows:
++        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++        return []
++    shift_reports = (
++        cadence_config.get("shift_reports") if isinstance(cadence_config, Mapping) else {}
++    )
++    prompt_offset_mins = _int(shift_reports.get("prompt_offset_mins"), 45)
++    deadline_time_local = _parse_time(shift_reports.get("deadline_time_local"), time(2, 0))
++    template_mode = str(shift_reports.get("template_mode") or "single")
++    pin_enabled = bool(shift_reports.get("prompt_pin_enabled", False))
++
++    targets = _resolve_prompt_targets(chat_bindings, tenant_id, site_id, template_mode)
++    if not targets:
++        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++        return []
++
++    plans = _build_due_prompt_plans(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        now_utc=now,
++        tz=tz,
++        service_windows=service_windows,
++        prompt_offset_mins=prompt_offset_mins,
++        prompt_window_mins=prompt_window_mins,
++        deadline_time_local=deadline_time_local,
++        targets=targets,
++    )
++
++    deliveries: list[CadencePromptRecord] = []
++    for plan in plans:
++        related_record_id = _related_record_id(
++            site_id=plan.site_id,
++            service_date=plan.service_date,
++            service_name=plan.service_name,
++            section_type=plan.section_type,
++        )
++        existing = prompt_log_store.find_by_related_record(
++            tenant_id=tenant_id,
++            related_record_id=related_record_id,
++            prompt_type=PROMPT_TYPE,
++        )
++        if existing:
++            continue
++        text = _build_prompt_text(plan)
++        outbound = telegram_client.send_message(chat_id=plan.chat_id, text=text)
++        payload = _build_prompt_payload(plan, prompt_offset_mins, tz)
++        if pin_enabled:
++            if _try_pin(telegram_client, plan.chat_id, outbound.message_id):
++                payload["pinned"] = True
++                payload["pinned_at"] = now.isoformat()
++        record = CadencePromptRecord(
++            tenant_id=tenant_id,
++            prompt_id=str(uuid4()),
++            site_id=site_id,
++            prompt_type=PROMPT_TYPE,
++            channel=PROMPT_CHANNEL,
++            sent_at=now,
++            provider_message_id=outbound.message_id,
++            related_record_id=related_record_id,
++            payload_json=payload,
++        )
++        prompt_log_store.create(record)
++        deliveries.append(record)
++
++    _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++    return deliveries
++
++
++def unpin_shift_report_prompt(
++    *,
++    tenant_id: str,
++    site_id: str,
++    service_date: date,
++    service_name: str,
++    section_type: str,
++    prompt_log_store: CadencePromptLogStore,
++    telegram_client: TelegramClient,
++    now_utc: datetime | None = None,
++) -> bool:
++    now = now_utc or datetime.now(timezone.utc)
++    related_record_id = _related_record_id(
++        site_id=site_id,
++        service_date=service_date,
++        service_name=service_name,
++        section_type=section_type,
++    )
++    record = prompt_log_store.find_by_related_record(tenant_id, related_record_id, PROMPT_TYPE)
++    if not record:
++        return False
++    payload = dict(record.payload_json or {})
++    if not payload.get("pinned"):
++        return False
++    chat_id = payload.get("chat_id")
++    if not isinstance(chat_id, str):
++        return False
++    if not _try_unpin(telegram_client, chat_id, record.provider_message_id):
++        return False
++    payload["pinned"] = False
++    payload["unpinned_at"] = now.isoformat()
++    updated = CadencePromptRecord(
++        tenant_id=record.tenant_id,
++        prompt_id=record.prompt_id,
++        site_id=record.site_id,
++        prompt_type=record.prompt_type,
++        channel=record.channel,
++        sent_at=record.sent_at,
++        provider_message_id=record.provider_message_id,
++        related_record_id=record.related_record_id,
++        payload_json=payload,
++    )
++    prompt_log_store.update(updated)
++    return True
++
++
++def _resolve_cadence_config(
++    tenant_id: str,
++    site_id: str,
++    provider: Callable[[str, str], Mapping[str, Any]] | None,
++) -> Mapping[str, Any]:
++    if provider:
++        try:
++            return provider(tenant_id, site_id) or {}
++        except Exception:
++            return {}
++    return get_effective_cadence_config(tenant_id, site_id)
++
++
++def _resolve_effective_config(
++    tenant_id: str,
++    site_id: str,
++    provider: Callable[[str, str], Mapping[str, Any]] | None,
++) -> Mapping[str, Any]:
++    if provider:
++        try:
++            return provider(tenant_id, site_id) or {}
++        except Exception:
++            return {}
++    return get_effective_config(tenant_id, site_id)
++
++
++def _resolve_timezone(config: Mapping[str, Any]) -> ZoneInfo:
++    tz_name = config.get("timezone") if isinstance(config, Mapping) else None
++    if not tz_name:
++        return ZoneInfo("UTC")
++    try:
++        return ZoneInfo(str(tz_name))
++    except Exception:
++        return ZoneInfo("UTC")
++
++
++def _shift_reports_enabled(config: Mapping[str, Any]) -> bool:
++    if not isinstance(config, Mapping):
++        return False
++    if config.get("enabled") is False:
++        return False
++    shift_reports = config.get("shift_reports") if isinstance(config, Mapping) else None
++    if isinstance(shift_reports, Mapping) and shift_reports.get("enabled") is False:
++        return False
++    return True
++
++
++def _service_windows_from_config(config: Mapping[str, Any]) -> tuple[ShiftServiceWindow, ...]:
++    windows: list[ShiftServiceWindow] = []
++    raw = config.get("service_windows") if isinstance(config, Mapping) else None
++    if isinstance(raw, list):
++        for idx, item in enumerate(raw):
++            if not isinstance(item, Mapping):
++                continue
++            days_raw = item.get("days")
++            if not isinstance(days_raw, list):
++                continue
++            day_values = [DAY_INDEX.get(str(day).lower()) for day in days_raw]
++            day_values = [day for day in day_values if day is not None]
++            start = _parse_time(item.get("start"), time(0, 0))
++            end = _parse_time(item.get("end"), time(23, 59))
++            name = _service_name(item, idx)
++            enabled = _bool(item.get("enabled"), True)
++            windows.append(
++                ShiftServiceWindow(
++                    service_name=name,
++                    days=tuple(day_values),
++                    start=start,
++                    end=end,
++                    enabled=enabled,
++                )
++            )
++    return tuple(windows)
++
++
++def _service_name(item: Mapping[str, Any], idx: int) -> str:
++    for key in ("service_name", "name", "label"):
++        value = item.get(key)
++        if isinstance(value, str) and value.strip():
++            return value.strip()
++    return f"service_{idx + 1}"
++
++
++def _resolve_prompt_targets(
++    chat_bindings: ChatBindingStore,
++    tenant_id: str,
++    site_id: str,
++    template_mode: str,
++) -> tuple[PromptTarget, ...]:
++    site_binding = _find_binding(chat_bindings, tenant_id, site_id, SITE_MANAGER_PURPOSES)
++    if not site_binding:
++        return ()
++    if template_mode == "foh_boh_split":
++        boh_binding = _find_binding(chat_bindings, tenant_id, site_id, BOH_PURPOSES)
++        if boh_binding:
++            return (
++                PromptTarget(
++                    chat_id=site_binding.chat_id,
++                    chat_purpose=site_binding.chat_purpose,
++                    section_type="foh",
++                ),
++                PromptTarget(
++                    chat_id=boh_binding.chat_id,
++                    chat_purpose=boh_binding.chat_purpose,
++                    section_type="boh",
++                ),
++            )
++        return (
++            PromptTarget(
++                chat_id=site_binding.chat_id,
++                chat_purpose=site_binding.chat_purpose,
++                section_type="split",
++            ),
++        )
++    return (
++        PromptTarget(
++            chat_id=site_binding.chat_id,
++            chat_purpose=site_binding.chat_purpose,
++            section_type="single",
++        ),
++    )
++
++
++def _find_binding(
++    chat_bindings: ChatBindingStore,
++    tenant_id: str,
++    site_id: str,
++    purposes: Iterable[str],
++) -> ChatBinding | None:
++    purpose_set = {purpose.strip().lower() for purpose in purposes}
++    for binding in chat_bindings.list_all():
++        if binding.tenant_id != tenant_id:
++            continue
++        if binding.site_id != site_id:
++            continue
++        if binding.provider != "telegram":
++            continue
++        if binding.chat_purpose.lower() in purpose_set:
++            return binding
++    return None
++
++
++def _build_due_prompt_plans(
++    *,
++    tenant_id: str,
++    site_id: str,
++    now_utc: datetime,
++    tz: ZoneInfo,
++    service_windows: Iterable[ShiftServiceWindow],
++    prompt_offset_mins: int,
++    prompt_window_mins: int,
++    deadline_time_local: time,
++    targets: Iterable[PromptTarget],
++) -> list[ShiftReportPromptPlan]:
++    now_local = now_utc.astimezone(tz)
++    candidate_dates = {now_local.date(), (now_local - timedelta(days=1)).date()}
++    due: list[ShiftReportPromptPlan] = []
++    window_delta = timedelta(minutes=max(prompt_window_mins, 1))
++    for service_date in candidate_dates:
++        for window in service_windows:
++            if not window.enabled:
++                continue
++            if window.days and service_date.weekday() not in window.days:
++                continue
++            end_local = datetime.combine(service_date, window.end, tzinfo=tz)
++            if window.end <= window.start:
++                end_local += timedelta(days=1)
++            prompt_local = end_local - timedelta(minutes=prompt_offset_mins)
++            if now_local < prompt_local or now_local >= prompt_local + window_delta:
++                continue
++            deadline_local = _deadline_for_service(
++                service_date=service_date,
++                window=window,
++                deadline_time_local=deadline_time_local,
++                tz=tz,
++            )
++            for target in targets:
++                due.append(
++                    ShiftReportPromptPlan(
++                        tenant_id=tenant_id,
++                        site_id=site_id,
++                        service_date=service_date,
++                        service_name=window.service_name,
++                        section_type=target.section_type,
++                        chat_id=target.chat_id,
++                        chat_purpose=target.chat_purpose,
++                        prompt_at_utc=prompt_local.astimezone(timezone.utc),
++                        prompt_at_local=prompt_local,
++                        window_start_local=window.start,
++                        window_end_local=window.end,
++                        deadline_utc=deadline_local.astimezone(timezone.utc),
++                        deadline_local=deadline_local,
++                    )
++                )
++    return due
++
++
++def _deadline_for_service(
++    *,
++    service_date: date,
++    window: ShiftServiceWindow,
++    deadline_time_local: time,
++    tz: ZoneInfo,
++) -> datetime:
++    deadline_local = datetime.combine(service_date, deadline_time_local, tzinfo=tz)
++    if deadline_time_local <= window.start:
++        deadline_local += timedelta(days=1)
++    return deadline_local
++
++
++def _build_prompt_text(plan: ShiftReportPromptPlan) -> str:
++    section_label = {
++        "single": "Full report",
++        "split": "FOH/BOH sections",
++        "foh": "FOH section",
++        "boh": "BOH section",
++    }.get(plan.section_type, "Shift report")
++    service_label = plan.service_name
++    date_label = plan.service_date.isoformat()
++    return f"Shift report — {service_label} {date_label} ({section_label}). Please claim."
++
++
++def _build_prompt_payload(
++    plan: ShiftReportPromptPlan,
++    prompt_offset_mins: int,
++    tz: ZoneInfo,
++) -> dict[str, Any]:
++    return {
++        "site_id": plan.site_id,
++        "service_date": plan.service_date.isoformat(),
++        "service_name": plan.service_name,
++        "section_type": plan.section_type,
++        "chat_id": plan.chat_id,
++        "chat_purpose": plan.chat_purpose,
++        "prompt_offset_mins": prompt_offset_mins,
++        "prompt_at_local": plan.prompt_at_local.isoformat(),
++        "prompt_at_utc": plan.prompt_at_utc.isoformat(),
++        "window_start_local": plan.window_start_local.isoformat(),
++        "window_end_local": plan.window_end_local.isoformat(),
++        "deadline_local": plan.deadline_local.isoformat(),
++        "deadline_utc": plan.deadline_utc.isoformat(),
++        "timezone": str(tz),
++        "pinned": False,
++    }
++
++
++def _related_record_id(
++    *,
++    site_id: str,
++    service_date: date,
++    service_name: str,
++    section_type: str,
++) -> str:
++    return f"shift_report:{site_id}:{service_date.isoformat()}:{service_name}:{section_type}"
++
++
++def _try_pin(telegram_client: TelegramClient, chat_id: str, message_id: str) -> bool:
++    pin = getattr(telegram_client, "pin_message", None)
++    if not callable(pin):
++        return False
++    try:
++        return bool(pin(chat_id=chat_id, message_id=message_id))
++    except Exception:
++        return False
++
++
++def _try_unpin(telegram_client: TelegramClient, chat_id: str, message_id: str) -> bool:
++    unpin = getattr(telegram_client, "unpin_message", None)
++    if not callable(unpin):
++        return False
++    try:
++        return bool(unpin(chat_id=chat_id, message_id=message_id))
++    except Exception:
++        return False
++
++
++def _unpin_expired_prompts(
++    now_utc: datetime,
++    prompt_log_store: CadencePromptLogStore,
++    telegram_client: TelegramClient,
++) -> None:
++    for record in prompt_log_store.list_all():
++        if record.prompt_type != PROMPT_TYPE:
++            continue
++        payload = record.payload_json or {}
++        if not payload.get("pinned"):
++            continue
++        deadline_utc = _parse_datetime(payload.get("deadline_utc"))
++        if not deadline_utc:
++            continue
++        if now_utc < deadline_utc:
++            continue
++        chat_id = payload.get("chat_id")
++        if not isinstance(chat_id, str):
++            continue
++        if not _try_unpin(telegram_client, chat_id, record.provider_message_id):
++            continue
++        payload = dict(payload)
++        payload["pinned"] = False
++        payload["unpinned_at"] = now_utc.isoformat()
++        updated = CadencePromptRecord(
++            tenant_id=record.tenant_id,
++            prompt_id=record.prompt_id,
++            site_id=record.site_id,
++            prompt_type=record.prompt_type,
++            channel=record.channel,
++            sent_at=record.sent_at,
++            provider_message_id=record.provider_message_id,
++            related_record_id=record.related_record_id,
++            payload_json=payload,
++        )
++        prompt_log_store.update(updated)
++
++
++def _parse_datetime(value: Any) -> datetime | None:
++    if not value:
++        return None
++    try:
++        parsed = datetime.fromisoformat(str(value))
++    except ValueError:
++        return None
++    if parsed.tzinfo is None:
++        return parsed.replace(tzinfo=timezone.utc)
++    return parsed.astimezone(timezone.utc)
++
++
++def _parse_time(value: Any, default: time) -> time:
++    if isinstance(value, time):
++        return value
++    if isinstance(value, str):
++        try:
++            return time.fromisoformat(value)
++        except ValueError:
++            return default
++    return default
++
++
++def _bool(value: Any, default: bool) -> bool:
++    if isinstance(value, bool):
++        return value
++    return default
++
++
++def _int(value: Any, default: int) -> int:
++    if isinstance(value, int):
++        return value
++    if isinstance(value, str) and value.isdigit():
++        return int(value)
++    return default
+diff --git a/hospo_os/telegram/client.py b/hospo_os/telegram/client.py
+index 928f01752d294d264cc3e0fcb0f0eeb5a4aed284..ac250f56fa9280cda2be2d7a4fd686c285c37ba2
+--- a/hospo_os/telegram/client.py
++++ b/hospo_os/telegram/client.py
+@@ -48,11 +48,19 @@
+     def list_edits(self) -> list[TelegramOutboundMessage]:
+         raise NotImplementedError
+ 
++    def pin_message(self, *, chat_id: str, message_id: str) -> bool:
++        raise NotImplementedError
++
++    def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
++        raise NotImplementedError
++
+ 
+ class InMemoryTelegramClient(TelegramClient):
+     def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
+         self._sent: List[TelegramOutboundMessage] = []
+         self._edits: List[TelegramOutboundMessage] = []
++        self._pinned: list[tuple[str, str]] = []
++        self._unpinned: list[tuple[str, str]] = []
+         self._counter = 0
+         self._builder = builder or shared_builder()
+ 
+@@ -99,3 +107,17 @@
+ 
+     def list_edits(self) -> list[TelegramOutboundMessage]:
+         return list(self._edits)
++
++    def pin_message(self, *, chat_id: str, message_id: str) -> bool:
++        self._pinned.append((chat_id, message_id))
++        return True
++
++    def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
++        self._unpinned.append((chat_id, message_id))
++        return True
++
++    def list_pins(self) -> list[tuple[str, str]]:
++        return list(self._pinned)
++
++    def list_unpins(self) -> list[tuple[str, str]]:
++        return list(self._unpinned)
+diff --git a/hospo_os/tests/test_cadence_engine_shift_report_prompter.py b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c7cf13ab63bdc0eadf3bcca505bea33d59857c7e
+--- /dev/null
++++ b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+@@ -0,0 +1,248 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
++from hospo_os.cadence_engine.shift_report_prompter import (
++    InMemoryCadencePromptLogStore,
++    run_shift_report_prompter,
++)
++from hospo_os.telegram.client import InMemoryTelegramClient
++
++
++def _cadence_config(
++    *,
++    enabled: bool = True,
++    template_mode: str = "single",
++    prompt_pin_enabled: bool = False,
++) -> dict:
++    return {
++        "enabled": True,
++        "shift_reports": {
++            "enabled": enabled,
++            "prompt_offset_mins": 45,
++            "deadline_time_local": "02:00",
++            "template_mode": template_mode,
++            "prompt_pin_enabled": prompt_pin_enabled,
++        },
++    }
++
++
++def _effective_config(service_windows: list[dict]) -> dict:
++    return {"timezone": "UTC", "service_windows": service_windows}
++
++
++def test_shift_report_prompter_emits_lunch_and_dinner_prompts() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [
++                {"days": ["mon"], "start": "12:00", "end": "15:00", "service_name": "lunch"},
++                {"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"},
++            ]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config()
++
++    lunch_prompt_time = datetime(2026, 1, 26, 14, 15, tzinfo=timezone.utc)
++    run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=lunch_prompt_time,
++    )
++
++    dinner_prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=dinner_prompt_time,
++    )
++
++    sent = telegram.list_sent()
++    assert len(sent) == 2
++    assert all(message.chat_id == "-100" for message in sent)
++
++    records = prompt_store.list_all()
++    assert len(records) == 2
++    payloads = {record.payload_json["service_name"]: record.payload_json for record in records}
++    assert payloads["lunch"]["service_date"] == "2026-01-26"
++    assert payloads["dinner"]["service_date"] == "2026-01-26"
++
++
++def test_shift_report_prompter_respects_disabled_services() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [
++                {
++                    "days": ["mon"],
++                    "start": "12:00",
++                    "end": "15:00",
++                    "service_name": "lunch",
++                    "enabled": False,
++                },
++                {"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"},
++            ]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config()
++
++    lunch_prompt_time = datetime(2026, 1, 26, 14, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=lunch_prompt_time,
++    )
++    assert deliveries == []
++    assert telegram.list_sent() == []
++
++    dinner_prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=dinner_prompt_time,
++    )
++    assert len(deliveries) == 1
++    assert telegram.list_sent()[0].chat_id == "-100"
++
++
++def test_shift_report_prompter_routes_split_mode_groups() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-200",
++        site_id="site-1",
++        chat_purpose="boh_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [{"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"}]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(template_mode="foh_boh_split")
++
++    prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=prompt_time,
++    )
++
++    assert len(deliveries) == 2
++    chats = {message.chat_id for message in telegram.list_sent()}
++    assert chats == {"-100", "-200"}
++    section_types = {record.payload_json["section_type"] for record in deliveries}
++    assert section_types == {"foh", "boh"}
++
++
++def test_shift_report_prompter_pins_and_unpins_on_deadline() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [{"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"}]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(prompt_pin_enabled=True)
++
++    prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=prompt_time,
++    )
++    assert len(deliveries) == 1
++    assert telegram.list_pins() == [("-100", "1")]
++
++    after_deadline = datetime(2026, 1, 27, 3, 0, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=after_deadline,
++    )
++    assert deliveries == []
++    assert telegram.list_unpins() == [("-100", "1")]
+
+
+thinking
+**Committing sync run log update**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): sync run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 76ms:
+[main 562fd21] chore(ralph): sync run log
+ 1 file changed, 4595 insertions(+), 1 deletion(-)
+file update:
+diff --git a/hospo_os/cadence_engine/shift_report_prompter.py b/hospo_os/cadence_engine/shift_report_prompter.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a2243772e37117ed536a95e2731634dec839188
+--- /dev/null
++++ b/hospo_os/cadence_engine/shift_report_prompter.py
+@@ -0,0 +1,604 @@
++from __future__ import annotations
++
++from dataclasses import dataclass
++from datetime import date, datetime, time, timedelta, timezone
++from typing import Any, Callable, Iterable, Mapping
++from uuid import uuid4
++from zoneinfo import ZoneInfo
++
++from hospo_os.action_hub.config import get_effective_config
++from hospo_os.action_hub.messaging_bindings import ChatBinding, ChatBindingStore
++from hospo_os.cadence_engine.config import get_effective_cadence_config
++from hospo_os.telegram.client import TelegramClient
++
++DAY_INDEX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
++PROMPT_TYPE = "shift_report.claim_prompt"
++PROMPT_CHANNEL = "telegram_group"
++SITE_MANAGER_PURPOSES = ("site_managers", "site_managers_group")
++BOH_PURPOSES = ("boh_managers", "boh_managers_group")
++
++
++@dataclass(frozen=True)
++class ShiftServiceWindow:
++    service_name: str
++    days: tuple[int, ...]
++    start: time
++    end: time
++    enabled: bool
++
++
++@dataclass(frozen=True)
++class ShiftReportPromptPlan:
++    tenant_id: str
++    site_id: str
++    service_date: date
++    service_name: str
++    section_type: str
++    chat_id: str
++    chat_purpose: str
++    prompt_at_utc: datetime
++    prompt_at_local: datetime
++    window_start_local: time
++    window_end_local: time
++    deadline_utc: datetime
++    deadline_local: datetime
++
++
++@dataclass(frozen=True)
++class CadencePromptRecord:
++    tenant_id: str
++    prompt_id: str
++    site_id: str
++    prompt_type: str
++    channel: str
++    sent_at: datetime
++    provider_message_id: str
++    related_record_id: str
++    payload_json: dict[str, Any]
++
++
++class CadencePromptLogStore:
++    def create(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        raise NotImplementedError
++
++    def update(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        raise NotImplementedError
++
++    def list_all(self) -> list[CadencePromptRecord]:
++        raise NotImplementedError
++
++    def find_by_related_record(
++        self,
++        tenant_id: str,
++        related_record_id: str,
++        prompt_type: str,
++    ) -> CadencePromptRecord | None:
++        raise NotImplementedError
++
++
++class InMemoryCadencePromptLogStore(CadencePromptLogStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], CadencePromptRecord] = {}
++        self._related_index: dict[tuple[str, str, str], str] = {}
++
++    def create(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        key = (record.tenant_id, record.prompt_id)
++        self._records[key] = record
++        self._related_index[(record.tenant_id, record.prompt_type, record.related_record_id)] = (
++            record.prompt_id
++        )
++        return record
++
++    def update(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        key = (record.tenant_id, record.prompt_id)
++        self._records[key] = record
++        self._related_index[(record.tenant_id, record.prompt_type, record.related_record_id)] = (
++            record.prompt_id
++        )
++        return record
++
++    def list_all(self) -> list[CadencePromptRecord]:
++        return list(self._records.values())
++
++    def find_by_related_record(
++        self,
++        tenant_id: str,
++        related_record_id: str,
++        prompt_type: str,
++    ) -> CadencePromptRecord | None:
++        prompt_id = self._related_index.get((tenant_id, prompt_type, related_record_id))
++        if not prompt_id:
++            return None
++        return self._records.get((tenant_id, prompt_id))
++
++
++@dataclass(frozen=True)
++class PromptTarget:
++    chat_id: str
++    chat_purpose: str
++    section_type: str
++
++
++def run_shift_report_prompter(
++    *,
++    tenant_id: str,
++    site_id: str,
++    telegram_client: TelegramClient,
++    chat_bindings: ChatBindingStore,
++    prompt_log_store: CadencePromptLogStore,
++    cadence_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
++    effective_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
++    now_utc: datetime | None = None,
++    prompt_window_mins: int = 1,
++) -> list[CadencePromptRecord]:
++    now = now_utc or datetime.now(timezone.utc)
++    cadence_config = _resolve_cadence_config(tenant_id, site_id, cadence_config_provider)
++    if not _shift_reports_enabled(cadence_config):
++        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++        return []
++    effective_config = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
++    tz = _resolve_timezone(effective_config)
++    service_windows = _service_windows_from_config(effective_config)
++    if not service_windows:
++        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++        return []
++    shift_reports = (
++        cadence_config.get("shift_reports") if isinstance(cadence_config, Mapping) else {}
++    )
++    prompt_offset_mins = _int(shift_reports.get("prompt_offset_mins"), 45)
++    deadline_time_local = _parse_time(shift_reports.get("deadline_time_local"), time(2, 0))
++    template_mode = str(shift_reports.get("template_mode") or "single")
++    pin_enabled = bool(shift_reports.get("prompt_pin_enabled", False))
++
++    targets = _resolve_prompt_targets(chat_bindings, tenant_id, site_id, template_mode)
++    if not targets:
++        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++        return []
++
++    plans = _build_due_prompt_plans(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        now_utc=now,
++        tz=tz,
++        service_windows=service_windows,
++        prompt_offset_mins=prompt_offset_mins,
++        prompt_window_mins=prompt_window_mins,
++        deadline_time_local=deadline_time_local,
++        targets=targets,
++    )
++
++    deliveries: list[CadencePromptRecord] = []
++    for plan in plans:
++        related_record_id = _related_record_id(
++            site_id=plan.site_id,
++            service_date=plan.service_date,
++            service_name=plan.service_name,
++            section_type=plan.section_type,
++        )
++        existing = prompt_log_store.find_by_related_record(
++            tenant_id=tenant_id,
++            related_record_id=related_record_id,
++            prompt_type=PROMPT_TYPE,
++        )
++        if existing:
++            continue
++        text = _build_prompt_text(plan)
++        outbound = telegram_client.send_message(chat_id=plan.chat_id, text=text)
++        payload = _build_prompt_payload(plan, prompt_offset_mins, tz)
++        if pin_enabled:
++            if _try_pin(telegram_client, plan.chat_id, outbound.message_id):
++                payload["pinned"] = True
++                payload["pinned_at"] = now.isoformat()
++        record = CadencePromptRecord(
++            tenant_id=tenant_id,
++            prompt_id=str(uuid4()),
++            site_id=site_id,
++            prompt_type=PROMPT_TYPE,
++            channel=PROMPT_CHANNEL,
++            sent_at=now,
++            provider_message_id=outbound.message_id,
++            related_record_id=related_record_id,
++            payload_json=payload,
++        )
++        prompt_log_store.create(record)
++        deliveries.append(record)
++
++    _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++    return deliveries
++
++
++def unpin_shift_report_prompt(
++    *,
++    tenant_id: str,
++    site_id: str,
++    service_date: date,
++    service_name: str,
++    section_type: str,
++    prompt_log_store: CadencePromptLogStore,
++    telegram_client: TelegramClient,
++    now_utc: datetime | None = None,
++) -> bool:
++    now = now_utc or datetime.now(timezone.utc)
++    related_record_id = _related_record_id(
++        site_id=site_id,
++        service_date=service_date,
++        service_name=service_name,
++        section_type=section_type,
++    )
++    record = prompt_log_store.find_by_related_record(tenant_id, related_record_id, PROMPT_TYPE)
++    if not record:
++        return False
++    payload = dict(record.payload_json or {})
++    if not payload.get("pinned"):
++        return False
++    chat_id = payload.get("chat_id")
++    if not isinstance(chat_id, str):
++        return False
++    if not _try_unpin(telegram_client, chat_id, record.provider_message_id):
++        return False
++    payload["pinned"] = False
++    payload["unpinned_at"] = now.isoformat()
++    updated = CadencePromptRecord(
++        tenant_id=record.tenant_id,
++        prompt_id=record.prompt_id,
++        site_id=record.site_id,
++        prompt_type=record.prompt_type,
++        channel=record.channel,
++        sent_at=record.sent_at,
++        provider_message_id=record.provider_message_id,
++        related_record_id=record.related_record_id,
++        payload_json=payload,
++    )
++    prompt_log_store.update(updated)
++    return True
++
++
++def _resolve_cadence_config(
++    tenant_id: str,
++    site_id: str,
++    provider: Callable[[str, str], Mapping[str, Any]] | None,
++) -> Mapping[str, Any]:
++    if provider:
++        try:
++            return provider(tenant_id, site_id) or {}
++        except Exception:
++            return {}
++    return get_effective_cadence_config(tenant_id, site_id)
++
++
++def _resolve_effective_config(
++    tenant_id: str,
++    site_id: str,
++    provider: Callable[[str, str], Mapping[str, Any]] | None,
++) -> Mapping[str, Any]:
++    if provider:
++        try:
++            return provider(tenant_id, site_id) or {}
++        except Exception:
++            return {}
++    return get_effective_config(tenant_id, site_id)
++
++
++def _resolve_timezone(config: Mapping[str, Any]) -> ZoneInfo:
++    tz_name = config.get("timezone") if isinstance(config, Mapping) else None
++    if not tz_name:
++        return ZoneInfo("UTC")
++    try:
++        return ZoneInfo(str(tz_name))
++    except Exception:
++        return ZoneInfo("UTC")
++
++
++def _shift_reports_enabled(config: Mapping[str, Any]) -> bool:
++    if not isinstance(config, Mapping):
++        return False
++    if config.get("enabled") is False:
++        return False
++    shift_reports = config.get("shift_reports") if isinstance(config, Mapping) else None
++    if isinstance(shift_reports, Mapping) and shift_reports.get("enabled") is False:
++        return False
++    return True
++
++
++def _service_windows_from_config(config: Mapping[str, Any]) -> tuple[ShiftServiceWindow, ...]:
++    windows: list[ShiftServiceWindow] = []
++    raw = config.get("service_windows") if isinstance(config, Mapping) else None
++    if isinstance(raw, list):
++        for idx, item in enumerate(raw):
++            if not isinstance(item, Mapping):
++                continue
++            days_raw = item.get("days")
++            if not isinstance(days_raw, list):
++                continue
++            day_values = [DAY_INDEX.get(str(day).lower()) for day in days_raw]
++            day_values = [day for day in day_values if day is not None]
++            start = _parse_time(item.get("start"), time(0, 0))
++            end = _parse_time(item.get("end"), time(23, 59))
++            name = _service_name(item, idx)
++            enabled = _bool(item.get("enabled"), True)
++            windows.append(
++                ShiftServiceWindow(
++                    service_name=name,
++                    days=tuple(day_values),
++                    start=start,
++                    end=end,
++                    enabled=enabled,
++                )
++            )
++    return tuple(windows)
++
++
++def _service_name(item: Mapping[str, Any], idx: int) -> str:
++    for key in ("service_name", "name", "label"):
++        value = item.get(key)
++        if isinstance(value, str) and value.strip():
++            return value.strip()
++    return f"service_{idx + 1}"
++
++
++def _resolve_prompt_targets(
++    chat_bindings: ChatBindingStore,
++    tenant_id: str,
++    site_id: str,
++    template_mode: str,
++) -> tuple[PromptTarget, ...]:
++    site_binding = _find_binding(chat_bindings, tenant_id, site_id, SITE_MANAGER_PURPOSES)
++    if not site_binding:
++        return ()
++    if template_mode == "foh_boh_split":
++        boh_binding = _find_binding(chat_bindings, tenant_id, site_id, BOH_PURPOSES)
++        if boh_binding:
++            return (
++                PromptTarget(
++                    chat_id=site_binding.chat_id,
++                    chat_purpose=site_binding.chat_purpose,
++                    section_type="foh",
++                ),
++                PromptTarget(
++                    chat_id=boh_binding.chat_id,
++                    chat_purpose=boh_binding.chat_purpose,
++                    section_type="boh",
++                ),
++            )
++        return (
++            PromptTarget(
++                chat_id=site_binding.chat_id,
++                chat_purpose=site_binding.chat_purpose,
++                section_type="split",
++            ),
++        )
++    return (
++        PromptTarget(
++            chat_id=site_binding.chat_id,
++            chat_purpose=site_binding.chat_purpose,
++            section_type="single",
++        ),
++    )
++
++
++def _find_binding(
++    chat_bindings: ChatBindingStore,
++    tenant_id: str,
++    site_id: str,
++    purposes: Iterable[str],
++) -> ChatBinding | None:
++    purpose_set = {purpose.strip().lower() for purpose in purposes}
++    for binding in chat_bindings.list_all():
++        if binding.tenant_id != tenant_id:
++            continue
++        if binding.site_id != site_id:
++            continue
++        if binding.provider != "telegram":
++            continue
++        if binding.chat_purpose.lower() in purpose_set:
++            return binding
++    return None
++
++
++def _build_due_prompt_plans(
++    *,
++    tenant_id: str,
++    site_id: str,
++    now_utc: datetime,
++    tz: ZoneInfo,
++    service_windows: Iterable[ShiftServiceWindow],
++    prompt_offset_mins: int,
++    prompt_window_mins: int,
++    deadline_time_local: time,
++    targets: Iterable[PromptTarget],
++) -> list[ShiftReportPromptPlan]:
++    now_local = now_utc.astimezone(tz)
++    candidate_dates = {now_local.date(), (now_local - timedelta(days=1)).date()}
++    due: list[ShiftReportPromptPlan] = []
++    window_delta = timedelta(minutes=max(prompt_window_mins, 1))
++    for service_date in candidate_dates:
++        for window in service_windows:
++            if not window.enabled:
++                continue
++            if window.days and service_date.weekday() not in window.days:
++                continue
++            end_local = datetime.combine(service_date, window.end, tzinfo=tz)
++            if window.end <= window.start:
++                end_local += timedelta(days=1)
++            prompt_local = end_local - timedelta(minutes=prompt_offset_mins)
++            if now_local < prompt_local or now_local >= prompt_local + window_delta:
++                continue
++            deadline_local = _deadline_for_service(
++                service_date=service_date,
++                window=window,
++                deadline_time_local=deadline_time_local,
++                tz=tz,
++            )
++            for target in targets:
++                due.append(
++                    ShiftReportPromptPlan(
++                        tenant_id=tenant_id,
++                        site_id=site_id,
++                        service_date=service_date,
++                        service_name=window.service_name,
++                        section_type=target.section_type,
++                        chat_id=target.chat_id,
++                        chat_purpose=target.chat_purpose,
++                        prompt_at_utc=prompt_local.astimezone(timezone.utc),
++                        prompt_at_local=prompt_local,
++                        window_start_local=window.start,
++                        window_end_local=window.end,
++                        deadline_utc=deadline_local.astimezone(timezone.utc),
++                        deadline_local=deadline_local,
++                    )
++                )
++    return due
++
++
++def _deadline_for_service(
++    *,
++    service_date: date,
++    window: ShiftServiceWindow,
++    deadline_time_local: time,
++    tz: ZoneInfo,
++) -> datetime:
++    deadline_local = datetime.combine(service_date, deadline_time_local, tzinfo=tz)
++    if deadline_time_local <= window.start:
++        deadline_local += timedelta(days=1)
++    return deadline_local
++
++
++def _build_prompt_text(plan: ShiftReportPromptPlan) -> str:
++    section_label = {
++        "single": "Full report",
++        "split": "FOH/BOH sections",
++        "foh": "FOH section",
++        "boh": "BOH section",
++    }.get(plan.section_type, "Shift report")
++    service_label = plan.service_name
++    date_label = plan.service_date.isoformat()
++    return f"Shift report — {service_label} {date_label} ({section_label}). Please claim."
++
++
++def _build_prompt_payload(
++    plan: ShiftReportPromptPlan,
++    prompt_offset_mins: int,
++    tz: ZoneInfo,
++) -> dict[str, Any]:
++    return {
++        "site_id": plan.site_id,
++        "service_date": plan.service_date.isoformat(),
++        "service_name": plan.service_name,
++        "section_type": plan.section_type,
++        "chat_id": plan.chat_id,
++        "chat_purpose": plan.chat_purpose,
++        "prompt_offset_mins": prompt_offset_mins,
++        "prompt_at_local": plan.prompt_at_local.isoformat(),
++        "prompt_at_utc": plan.prompt_at_utc.isoformat(),
++        "window_start_local": plan.window_start_local.isoformat(),
++        "window_end_local": plan.window_end_local.isoformat(),
++        "deadline_local": plan.deadline_local.isoformat(),
++        "deadline_utc": plan.deadline_utc.isoformat(),
++        "timezone": str(tz),
++        "pinned": False,
++    }
++
++
++def _related_record_id(
++    *,
++    site_id: str,
++    service_date: date,
++    service_name: str,
++    section_type: str,
++) -> str:
++    return f"shift_report:{site_id}:{service_date.isoformat()}:{service_name}:{section_type}"
++
++
++def _try_pin(telegram_client: TelegramClient, chat_id: str, message_id: str) -> bool:
++    pin = getattr(telegram_client, "pin_message", None)
++    if not callable(pin):
++        return False
++    try:
++        return bool(pin(chat_id=chat_id, message_id=message_id))
++    except Exception:
++        return False
++
++
++def _try_unpin(telegram_client: TelegramClient, chat_id: str, message_id: str) -> bool:
++    unpin = getattr(telegram_client, "unpin_message", None)
++    if not callable(unpin):
++        return False
++    try:
++        return bool(unpin(chat_id=chat_id, message_id=message_id))
++    except Exception:
++        return False
++
++
++def _unpin_expired_prompts(
++    now_utc: datetime,
++    prompt_log_store: CadencePromptLogStore,
++    telegram_client: TelegramClient,
++) -> None:
++    for record in prompt_log_store.list_all():
++        if record.prompt_type != PROMPT_TYPE:
++            continue
++        payload = record.payload_json or {}
++        if not payload.get("pinned"):
++            continue
++        deadline_utc = _parse_datetime(payload.get("deadline_utc"))
++        if not deadline_utc:
++            continue
++        if now_utc < deadline_utc:
++            continue
++        chat_id = payload.get("chat_id")
++        if not isinstance(chat_id, str):
++            continue
++        if not _try_unpin(telegram_client, chat_id, record.provider_message_id):
++            continue
++        payload = dict(payload)
++        payload["pinned"] = False
++        payload["unpinned_at"] = now_utc.isoformat()
++        updated = CadencePromptRecord(
++            tenant_id=record.tenant_id,
++            prompt_id=record.prompt_id,
++            site_id=record.site_id,
++            prompt_type=record.prompt_type,
++            channel=record.channel,
++            sent_at=record.sent_at,
++            provider_message_id=record.provider_message_id,
++            related_record_id=record.related_record_id,
++            payload_json=payload,
++        )
++        prompt_log_store.update(updated)
++
++
++def _parse_datetime(value: Any) -> datetime | None:
++    if not value:
++        return None
++    try:
++        parsed = datetime.fromisoformat(str(value))
++    except ValueError:
++        return None
++    if parsed.tzinfo is None:
++        return parsed.replace(tzinfo=timezone.utc)
++    return parsed.astimezone(timezone.utc)
++
++
++def _parse_time(value: Any, default: time) -> time:
++    if isinstance(value, time):
++        return value
++    if isinstance(value, str):
++        try:
++            return time.fromisoformat(value)
++        except ValueError:
++            return default
++    return default
++
++
++def _bool(value: Any, default: bool) -> bool:
++    if isinstance(value, bool):
++        return value
++    return default
++
++
++def _int(value: Any, default: int) -> int:
++    if isinstance(value, int):
++        return value
++    if isinstance(value, str) and value.isdigit():
++        return int(value)
++    return default
+diff --git a/hospo_os/telegram/client.py b/hospo_os/telegram/client.py
+index 928f01752d294d264cc3e0fcb0f0eeb5a4aed284..ac250f56fa9280cda2be2d7a4fd686c285c37ba2
+--- a/hospo_os/telegram/client.py
++++ b/hospo_os/telegram/client.py
+@@ -48,11 +48,19 @@
+     def list_edits(self) -> list[TelegramOutboundMessage]:
+         raise NotImplementedError
+ 
++    def pin_message(self, *, chat_id: str, message_id: str) -> bool:
++        raise NotImplementedError
++
++    def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
++        raise NotImplementedError
++
+ 
+ class InMemoryTelegramClient(TelegramClient):
+     def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
+         self._sent: List[TelegramOutboundMessage] = []
+         self._edits: List[TelegramOutboundMessage] = []
++        self._pinned: list[tuple[str, str]] = []
++        self._unpinned: list[tuple[str, str]] = []
+         self._counter = 0
+         self._builder = builder or shared_builder()
+ 
+@@ -99,3 +107,17 @@
+ 
+     def list_edits(self) -> list[TelegramOutboundMessage]:
+         return list(self._edits)
++
++    def pin_message(self, *, chat_id: str, message_id: str) -> bool:
++        self._pinned.append((chat_id, message_id))
++        return True
++
++    def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
++        self._unpinned.append((chat_id, message_id))
++        return True
++
++    def list_pins(self) -> list[tuple[str, str]]:
++        return list(self._pinned)
++
++    def list_unpins(self) -> list[tuple[str, str]]:
++        return list(self._unpinned)
+diff --git a/hospo_os/tests/test_cadence_engine_shift_report_prompter.py b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c7cf13ab63bdc0eadf3bcca505bea33d59857c7e
+--- /dev/null
++++ b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+@@ -0,0 +1,248 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
++from hospo_os.cadence_engine.shift_report_prompter import (
++    InMemoryCadencePromptLogStore,
++    run_shift_report_prompter,
++)
++from hospo_os.telegram.client import InMemoryTelegramClient
++
++
++def _cadence_config(
++    *,
++    enabled: bool = True,
++    template_mode: str = "single",
++    prompt_pin_enabled: bool = False,
++) -> dict:
++    return {
++        "enabled": True,
++        "shift_reports": {
++            "enabled": enabled,
++            "prompt_offset_mins": 45,
++            "deadline_time_local": "02:00",
++            "template_mode": template_mode,
++            "prompt_pin_enabled": prompt_pin_enabled,
++        },
++    }
++
++
++def _effective_config(service_windows: list[dict]) -> dict:
++    return {"timezone": "UTC", "service_windows": service_windows}
++
++
++def test_shift_report_prompter_emits_lunch_and_dinner_prompts() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [
++                {"days": ["mon"], "start": "12:00", "end": "15:00", "service_name": "lunch"},
++                {"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"},
++            ]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config()
++
++    lunch_prompt_time = datetime(2026, 1, 26, 14, 15, tzinfo=timezone.utc)
++    run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=lunch_prompt_time,
++    )
++
++    dinner_prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=dinner_prompt_time,
++    )
++
++    sent = telegram.list_sent()
++    assert len(sent) == 2
++    assert all(message.chat_id == "-100" for message in sent)
++
++    records = prompt_store.list_all()
++    assert len(records) == 2
++    payloads = {record.payload_json["service_name"]: record.payload_json for record in records}
++    assert payloads["lunch"]["service_date"] == "2026-01-26"
++    assert payloads["dinner"]["service_date"] == "2026-01-26"
++
++
++def test_shift_report_prompter_respects_disabled_services() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [
++                {
++                    "days": ["mon"],
++                    "start": "12:00",
++                    "end": "15:00",
++                    "service_name": "lunch",
++                    "enabled": False,
++                },
++                {"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"},
++            ]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config()
++
++    lunch_prompt_time = datetime(2026, 1, 26, 14, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=lunch_prompt_time,
++    )
++    assert deliveries == []
++    assert telegram.list_sent() == []
++
++    dinner_prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=dinner_prompt_time,
++    )
++    assert len(deliveries) == 1
++    assert telegram.list_sent()[0].chat_id == "-100"
++
++
++def test_shift_report_prompter_routes_split_mode_groups() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-200",
++        site_id="site-1",
++        chat_purpose="boh_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [{"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"}]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(template_mode="foh_boh_split")
++
++    prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=prompt_time,
++    )
++
++    assert len(deliveries) == 2
++    chats = {message.chat_id for message in telegram.list_sent()}
++    assert chats == {"-100", "-200"}
++    section_types = {record.payload_json["section_type"] for record in deliveries}
++    assert section_types == {"foh", "boh"}
++
++
++def test_shift_report_prompter_pins_and_unpins_on_deadline() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [{"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"}]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(prompt_pin_enabled=True)
++
++    prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=prompt_time,
++    )
++    assert len(deliveries) == 1
++    assert telegram.list_pins() == [("-100", "1")]
++
++    after_deadline = datetime(2026, 1, 27, 3, 0, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=after_deadline,
++    )
++    assert deliveries == []
++    assert telegram.list_unpins() == [("-100", "1")]
+
+
+thinking
+**Recording final commit details**
+
+I'm capturing the final commit hash and subject with `git show -s HEAD` to fulfill the step requirement after the last commit.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 51ms:
+562fd21 chore(ralph): sync run log
+file update:
+diff --git a/hospo_os/cadence_engine/shift_report_prompter.py b/hospo_os/cadence_engine/shift_report_prompter.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a2243772e37117ed536a95e2731634dec839188
+--- /dev/null
++++ b/hospo_os/cadence_engine/shift_report_prompter.py
+@@ -0,0 +1,604 @@
++from __future__ import annotations
++
++from dataclasses import dataclass
++from datetime import date, datetime, time, timedelta, timezone
++from typing import Any, Callable, Iterable, Mapping
++from uuid import uuid4
++from zoneinfo import ZoneInfo
++
++from hospo_os.action_hub.config import get_effective_config
++from hospo_os.action_hub.messaging_bindings import ChatBinding, ChatBindingStore
++from hospo_os.cadence_engine.config import get_effective_cadence_config
++from hospo_os.telegram.client import TelegramClient
++
++DAY_INDEX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
++PROMPT_TYPE = "shift_report.claim_prompt"
++PROMPT_CHANNEL = "telegram_group"
++SITE_MANAGER_PURPOSES = ("site_managers", "site_managers_group")
++BOH_PURPOSES = ("boh_managers", "boh_managers_group")
++
++
++@dataclass(frozen=True)
++class ShiftServiceWindow:
++    service_name: str
++    days: tuple[int, ...]
++    start: time
++    end: time
++    enabled: bool
++
++
++@dataclass(frozen=True)
++class ShiftReportPromptPlan:
++    tenant_id: str
++    site_id: str
++    service_date: date
++    service_name: str
++    section_type: str
++    chat_id: str
++    chat_purpose: str
++    prompt_at_utc: datetime
++    prompt_at_local: datetime
++    window_start_local: time
++    window_end_local: time
++    deadline_utc: datetime
++    deadline_local: datetime
++
++
++@dataclass(frozen=True)
++class CadencePromptRecord:
++    tenant_id: str
++    prompt_id: str
++    site_id: str
++    prompt_type: str
++    channel: str
++    sent_at: datetime
++    provider_message_id: str
++    related_record_id: str
++    payload_json: dict[str, Any]
++
++
++class CadencePromptLogStore:
++    def create(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        raise NotImplementedError
++
++    def update(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        raise NotImplementedError
++
++    def list_all(self) -> list[CadencePromptRecord]:
++        raise NotImplementedError
++
++    def find_by_related_record(
++        self,
++        tenant_id: str,
++        related_record_id: str,
++        prompt_type: str,
++    ) -> CadencePromptRecord | None:
++        raise NotImplementedError
++
++
++class InMemoryCadencePromptLogStore(CadencePromptLogStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], CadencePromptRecord] = {}
++        self._related_index: dict[tuple[str, str, str], str] = {}
++
++    def create(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        key = (record.tenant_id, record.prompt_id)
++        self._records[key] = record
++        self._related_index[(record.tenant_id, record.prompt_type, record.related_record_id)] = (
++            record.prompt_id
++        )
++        return record
++
++    def update(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        key = (record.tenant_id, record.prompt_id)
++        self._records[key] = record
++        self._related_index[(record.tenant_id, record.prompt_type, record.related_record_id)] = (
++            record.prompt_id
++        )
++        return record
++
++    def list_all(self) -> list[CadencePromptRecord]:
++        return list(self._records.values())
++
++    def find_by_related_record(
++        self,
++        tenant_id: str,
++        related_record_id: str,
++        prompt_type: str,
++    ) -> CadencePromptRecord | None:
++        prompt_id = self._related_index.get((tenant_id, prompt_type, related_record_id))
++        if not prompt_id:
++            return None
++        return self._records.get((tenant_id, prompt_id))
++
++
++@dataclass(frozen=True)
++class PromptTarget:
++    chat_id: str
++    chat_purpose: str
++    section_type: str
++
++
++def run_shift_report_prompter(
++    *,
++    tenant_id: str,
++    site_id: str,
++    telegram_client: TelegramClient,
++    chat_bindings: ChatBindingStore,
++    prompt_log_store: CadencePromptLogStore,
++    cadence_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
++    effective_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
++    now_utc: datetime | None = None,
++    prompt_window_mins: int = 1,
++) -> list[CadencePromptRecord]:
++    now = now_utc or datetime.now(timezone.utc)
++    cadence_config = _resolve_cadence_config(tenant_id, site_id, cadence_config_provider)
++    if not _shift_reports_enabled(cadence_config):
++        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++        return []
++    effective_config = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
++    tz = _resolve_timezone(effective_config)
++    service_windows = _service_windows_from_config(effective_config)
++    if not service_windows:
++        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++        return []
++    shift_reports = (
++        cadence_config.get("shift_reports") if isinstance(cadence_config, Mapping) else {}
++    )
++    prompt_offset_mins = _int(shift_reports.get("prompt_offset_mins"), 45)
++    deadline_time_local = _parse_time(shift_reports.get("deadline_time_local"), time(2, 0))
++    template_mode = str(shift_reports.get("template_mode") or "single")
++    pin_enabled = bool(shift_reports.get("prompt_pin_enabled", False))
++
++    targets = _resolve_prompt_targets(chat_bindings, tenant_id, site_id, template_mode)
++    if not targets:
++        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++        return []
++
++    plans = _build_due_prompt_plans(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        now_utc=now,
++        tz=tz,
++        service_windows=service_windows,
++        prompt_offset_mins=prompt_offset_mins,
++        prompt_window_mins=prompt_window_mins,
++        deadline_time_local=deadline_time_local,
++        targets=targets,
++    )
++
++    deliveries: list[CadencePromptRecord] = []
++    for plan in plans:
++        related_record_id = _related_record_id(
++            site_id=plan.site_id,
++            service_date=plan.service_date,
++            service_name=plan.service_name,
++            section_type=plan.section_type,
++        )
++        existing = prompt_log_store.find_by_related_record(
++            tenant_id=tenant_id,
++            related_record_id=related_record_id,
++            prompt_type=PROMPT_TYPE,
++        )
++        if existing:
++            continue
++        text = _build_prompt_text(plan)
++        outbound = telegram_client.send_message(chat_id=plan.chat_id, text=text)
++        payload = _build_prompt_payload(plan, prompt_offset_mins, tz)
++        if pin_enabled:
++            if _try_pin(telegram_client, plan.chat_id, outbound.message_id):
++                payload["pinned"] = True
++                payload["pinned_at"] = now.isoformat()
++        record = CadencePromptRecord(
++            tenant_id=tenant_id,
++            prompt_id=str(uuid4()),
++            site_id=site_id,
++            prompt_type=PROMPT_TYPE,
++            channel=PROMPT_CHANNEL,
++            sent_at=now,
++            provider_message_id=outbound.message_id,
++            related_record_id=related_record_id,
++            payload_json=payload,
++        )
++        prompt_log_store.create(record)
++        deliveries.append(record)
++
++    _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++    return deliveries
++
++
++def unpin_shift_report_prompt(
++    *,
++    tenant_id: str,
++    site_id: str,
++    service_date: date,
++    service_name: str,
++    section_type: str,
++    prompt_log_store: CadencePromptLogStore,
++    telegram_client: TelegramClient,
++    now_utc: datetime | None = None,
++) -> bool:
++    now = now_utc or datetime.now(timezone.utc)
++    related_record_id = _related_record_id(
++        site_id=site_id,
++        service_date=service_date,
++        service_name=service_name,
++        section_type=section_type,
++    )
++    record = prompt_log_store.find_by_related_record(tenant_id, related_record_id, PROMPT_TYPE)
++    if not record:
++        return False
++    payload = dict(record.payload_json or {})
++    if not payload.get("pinned"):
++        return False
++    chat_id = payload.get("chat_id")
++    if not isinstance(chat_id, str):
++        return False
++    if not _try_unpin(telegram_client, chat_id, record.provider_message_id):
++        return False
++    payload["pinned"] = False
++    payload["unpinned_at"] = now.isoformat()
++    updated = CadencePromptRecord(
++        tenant_id=record.tenant_id,
++        prompt_id=record.prompt_id,
++        site_id=record.site_id,
++        prompt_type=record.prompt_type,
++        channel=record.channel,
++        sent_at=record.sent_at,
++        provider_message_id=record.provider_message_id,
++        related_record_id=record.related_record_id,
++        payload_json=payload,
++    )
++    prompt_log_store.update(updated)
++    return True
++
++
++def _resolve_cadence_config(
++    tenant_id: str,
++    site_id: str,
++    provider: Callable[[str, str], Mapping[str, Any]] | None,
++) -> Mapping[str, Any]:
++    if provider:
++        try:
++            return provider(tenant_id, site_id) or {}
++        except Exception:
++            return {}
++    return get_effective_cadence_config(tenant_id, site_id)
++
++
++def _resolve_effective_config(
++    tenant_id: str,
++    site_id: str,
++    provider: Callable[[str, str], Mapping[str, Any]] | None,
++) -> Mapping[str, Any]:
++    if provider:
++        try:
++            return provider(tenant_id, site_id) or {}
++        except Exception:
++            return {}
++    return get_effective_config(tenant_id, site_id)
++
++
++def _resolve_timezone(config: Mapping[str, Any]) -> ZoneInfo:
++    tz_name = config.get("timezone") if isinstance(config, Mapping) else None
++    if not tz_name:
++        return ZoneInfo("UTC")
++    try:
++        return ZoneInfo(str(tz_name))
++    except Exception:
++        return ZoneInfo("UTC")
++
++
++def _shift_reports_enabled(config: Mapping[str, Any]) -> bool:
++    if not isinstance(config, Mapping):
++        return False
++    if config.get("enabled") is False:
++        return False
++    shift_reports = config.get("shift_reports") if isinstance(config, Mapping) else None
++    if isinstance(shift_reports, Mapping) and shift_reports.get("enabled") is False:
++        return False
++    return True
++
++
++def _service_windows_from_config(config: Mapping[str, Any]) -> tuple[ShiftServiceWindow, ...]:
++    windows: list[ShiftServiceWindow] = []
++    raw = config.get("service_windows") if isinstance(config, Mapping) else None
++    if isinstance(raw, list):
++        for idx, item in enumerate(raw):
++            if not isinstance(item, Mapping):
++                continue
++            days_raw = item.get("days")
++            if not isinstance(days_raw, list):
++                continue
++            day_values = [DAY_INDEX.get(str(day).lower()) for day in days_raw]
++            day_values = [day for day in day_values if day is not None]
++            start = _parse_time(item.get("start"), time(0, 0))
++            end = _parse_time(item.get("end"), time(23, 59))
++            name = _service_name(item, idx)
++            enabled = _bool(item.get("enabled"), True)
++            windows.append(
++                ShiftServiceWindow(
++                    service_name=name,
++                    days=tuple(day_values),
++                    start=start,
++                    end=end,
++                    enabled=enabled,
++                )
++            )
++    return tuple(windows)
++
++
++def _service_name(item: Mapping[str, Any], idx: int) -> str:
++    for key in ("service_name", "name", "label"):
++        value = item.get(key)
++        if isinstance(value, str) and value.strip():
++            return value.strip()
++    return f"service_{idx + 1}"
++
++
++def _resolve_prompt_targets(
++    chat_bindings: ChatBindingStore,
++    tenant_id: str,
++    site_id: str,
++    template_mode: str,
++) -> tuple[PromptTarget, ...]:
++    site_binding = _find_binding(chat_bindings, tenant_id, site_id, SITE_MANAGER_PURPOSES)
++    if not site_binding:
++        return ()
++    if template_mode == "foh_boh_split":
++        boh_binding = _find_binding(chat_bindings, tenant_id, site_id, BOH_PURPOSES)
++        if boh_binding:
++            return (
++                PromptTarget(
++                    chat_id=site_binding.chat_id,
++                    chat_purpose=site_binding.chat_purpose,
++                    section_type="foh",
++                ),
++                PromptTarget(
++                    chat_id=boh_binding.chat_id,
++                    chat_purpose=boh_binding.chat_purpose,
++                    section_type="boh",
++                ),
++            )
++        return (
++            PromptTarget(
++                chat_id=site_binding.chat_id,
++                chat_purpose=site_binding.chat_purpose,
++                section_type="split",
++            ),
++        )
++    return (
++        PromptTarget(
++            chat_id=site_binding.chat_id,
++            chat_purpose=site_binding.chat_purpose,
++            section_type="single",
++        ),
++    )
++
++
++def _find_binding(
++    chat_bindings: ChatBindingStore,
++    tenant_id: str,
++    site_id: str,
++    purposes: Iterable[str],
++) -> ChatBinding | None:
++    purpose_set = {purpose.strip().lower() for purpose in purposes}
++    for binding in chat_bindings.list_all():
++        if binding.tenant_id != tenant_id:
++            continue
++        if binding.site_id != site_id:
++            continue
++        if binding.provider != "telegram":
++            continue
++        if binding.chat_purpose.lower() in purpose_set:
++            return binding
++    return None
++
++
++def _build_due_prompt_plans(
++    *,
++    tenant_id: str,
++    site_id: str,
++    now_utc: datetime,
++    tz: ZoneInfo,
++    service_windows: Iterable[ShiftServiceWindow],
++    prompt_offset_mins: int,
++    prompt_window_mins: int,
++    deadline_time_local: time,
++    targets: Iterable[PromptTarget],
++) -> list[ShiftReportPromptPlan]:
++    now_local = now_utc.astimezone(tz)
++    candidate_dates = {now_local.date(), (now_local - timedelta(days=1)).date()}
++    due: list[ShiftReportPromptPlan] = []
++    window_delta = timedelta(minutes=max(prompt_window_mins, 1))
++    for service_date in candidate_dates:
++        for window in service_windows:
++            if not window.enabled:
++                continue
++            if window.days and service_date.weekday() not in window.days:
++                continue
++            end_local = datetime.combine(service_date, window.end, tzinfo=tz)
++            if window.end <= window.start:
++                end_local += timedelta(days=1)
++            prompt_local = end_local - timedelta(minutes=prompt_offset_mins)
++            if now_local < prompt_local or now_local >= prompt_local + window_delta:
++                continue
++            deadline_local = _deadline_for_service(
++                service_date=service_date,
++                window=window,
++                deadline_time_local=deadline_time_local,
++                tz=tz,
++            )
++            for target in targets:
++                due.append(
++                    ShiftReportPromptPlan(
++                        tenant_id=tenant_id,
++                        site_id=site_id,
++                        service_date=service_date,
++                        service_name=window.service_name,
++                        section_type=target.section_type,
++                        chat_id=target.chat_id,
++                        chat_purpose=target.chat_purpose,
++                        prompt_at_utc=prompt_local.astimezone(timezone.utc),
++                        prompt_at_local=prompt_local,
++                        window_start_local=window.start,
++                        window_end_local=window.end,
++                        deadline_utc=deadline_local.astimezone(timezone.utc),
++                        deadline_local=deadline_local,
++                    )
++                )
++    return due
++
++
++def _deadline_for_service(
++    *,
++    service_date: date,
++    window: ShiftServiceWindow,
++    deadline_time_local: time,
++    tz: ZoneInfo,
++) -> datetime:
++    deadline_local = datetime.combine(service_date, deadline_time_local, tzinfo=tz)
++    if deadline_time_local <= window.start:
++        deadline_local += timedelta(days=1)
++    return deadline_local
++
++
++def _build_prompt_text(plan: ShiftReportPromptPlan) -> str:
++    section_label = {
++        "single": "Full report",
++        "split": "FOH/BOH sections",
++        "foh": "FOH section",
++        "boh": "BOH section",
++    }.get(plan.section_type, "Shift report")
++    service_label = plan.service_name
++    date_label = plan.service_date.isoformat()
++    return f"Shift report — {service_label} {date_label} ({section_label}). Please claim."
++
++
++def _build_prompt_payload(
++    plan: ShiftReportPromptPlan,
++    prompt_offset_mins: int,
++    tz: ZoneInfo,
++) -> dict[str, Any]:
++    return {
++        "site_id": plan.site_id,
++        "service_date": plan.service_date.isoformat(),
++        "service_name": plan.service_name,
++        "section_type": plan.section_type,
++        "chat_id": plan.chat_id,
++        "chat_purpose": plan.chat_purpose,
++        "prompt_offset_mins": prompt_offset_mins,
++        "prompt_at_local": plan.prompt_at_local.isoformat(),
++        "prompt_at_utc": plan.prompt_at_utc.isoformat(),
++        "window_start_local": plan.window_start_local.isoformat(),
++        "window_end_local": plan.window_end_local.isoformat(),
++        "deadline_local": plan.deadline_local.isoformat(),
++        "deadline_utc": plan.deadline_utc.isoformat(),
++        "timezone": str(tz),
++        "pinned": False,
++    }
++
++
++def _related_record_id(
++    *,
++    site_id: str,
++    service_date: date,
++    service_name: str,
++    section_type: str,
++) -> str:
++    return f"shift_report:{site_id}:{service_date.isoformat()}:{service_name}:{section_type}"
++
++
++def _try_pin(telegram_client: TelegramClient, chat_id: str, message_id: str) -> bool:
++    pin = getattr(telegram_client, "pin_message", None)
++    if not callable(pin):
++        return False
++    try:
++        return bool(pin(chat_id=chat_id, message_id=message_id))
++    except Exception:
++        return False
++
++
++def _try_unpin(telegram_client: TelegramClient, chat_id: str, message_id: str) -> bool:
++    unpin = getattr(telegram_client, "unpin_message", None)
++    if not callable(unpin):
++        return False
++    try:
++        return bool(unpin(chat_id=chat_id, message_id=message_id))
++    except Exception:
++        return False
++
++
++def _unpin_expired_prompts(
++    now_utc: datetime,
++    prompt_log_store: CadencePromptLogStore,
++    telegram_client: TelegramClient,
++) -> None:
++    for record in prompt_log_store.list_all():
++        if record.prompt_type != PROMPT_TYPE:
++            continue
++        payload = record.payload_json or {}
++        if not payload.get("pinned"):
++            continue
++        deadline_utc = _parse_datetime(payload.get("deadline_utc"))
++        if not deadline_utc:
++            continue
++        if now_utc < deadline_utc:
++            continue
++        chat_id = payload.get("chat_id")
++        if not isinstance(chat_id, str):
++            continue
++        if not _try_unpin(telegram_client, chat_id, record.provider_message_id):
++            continue
++        payload = dict(payload)
++        payload["pinned"] = False
++        payload["unpinned_at"] = now_utc.isoformat()
++        updated = CadencePromptRecord(
++            tenant_id=record.tenant_id,
++            prompt_id=record.prompt_id,
++            site_id=record.site_id,
++            prompt_type=record.prompt_type,
++            channel=record.channel,
++            sent_at=record.sent_at,
++            provider_message_id=record.provider_message_id,
++            related_record_id=record.related_record_id,
++            payload_json=payload,
++        )
++        prompt_log_store.update(updated)
++
++
++def _parse_datetime(value: Any) -> datetime | None:
++    if not value:
++        return None
++    try:
++        parsed = datetime.fromisoformat(str(value))
++    except ValueError:
++        return None
++    if parsed.tzinfo is None:
++        return parsed.replace(tzinfo=timezone.utc)
++    return parsed.astimezone(timezone.utc)
++
++
++def _parse_time(value: Any, default: time) -> time:
++    if isinstance(value, time):
++        return value
++    if isinstance(value, str):
++        try:
++            return time.fromisoformat(value)
++        except ValueError:
++            return default
++    return default
++
++
++def _bool(value: Any, default: bool) -> bool:
++    if isinstance(value, bool):
++        return value
++    return default
++
++
++def _int(value: Any, default: int) -> int:
++    if isinstance(value, int):
++        return value
++    if isinstance(value, str) and value.isdigit():
++        return int(value)
++    return default
+diff --git a/hospo_os/telegram/client.py b/hospo_os/telegram/client.py
+index 928f01752d294d264cc3e0fcb0f0eeb5a4aed284..ac250f56fa9280cda2be2d7a4fd686c285c37ba2
+--- a/hospo_os/telegram/client.py
++++ b/hospo_os/telegram/client.py
+@@ -48,11 +48,19 @@
+     def list_edits(self) -> list[TelegramOutboundMessage]:
+         raise NotImplementedError
+ 
++    def pin_message(self, *, chat_id: str, message_id: str) -> bool:
++        raise NotImplementedError
++
++    def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
++        raise NotImplementedError
++
+ 
+ class InMemoryTelegramClient(TelegramClient):
+     def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
+         self._sent: List[TelegramOutboundMessage] = []
+         self._edits: List[TelegramOutboundMessage] = []
++        self._pinned: list[tuple[str, str]] = []
++        self._unpinned: list[tuple[str, str]] = []
+         self._counter = 0
+         self._builder = builder or shared_builder()
+ 
+@@ -99,3 +107,17 @@
+ 
+     def list_edits(self) -> list[TelegramOutboundMessage]:
+         return list(self._edits)
++
++    def pin_message(self, *, chat_id: str, message_id: str) -> bool:
++        self._pinned.append((chat_id, message_id))
++        return True
++
++    def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
++        self._unpinned.append((chat_id, message_id))
++        return True
++
++    def list_pins(self) -> list[tuple[str, str]]:
++        return list(self._pinned)
++
++    def list_unpins(self) -> list[tuple[str, str]]:
++        return list(self._unpinned)
+diff --git a/hospo_os/tests/test_cadence_engine_shift_report_prompter.py b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c7cf13ab63bdc0eadf3bcca505bea33d59857c7e
+--- /dev/null
++++ b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+@@ -0,0 +1,248 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
++from hospo_os.cadence_engine.shift_report_prompter import (
++    InMemoryCadencePromptLogStore,
++    run_shift_report_prompter,
++)
++from hospo_os.telegram.client import InMemoryTelegramClient
++
++
++def _cadence_config(
++    *,
++    enabled: bool = True,
++    template_mode: str = "single",
++    prompt_pin_enabled: bool = False,
++) -> dict:
++    return {
++        "enabled": True,
++        "shift_reports": {
++            "enabled": enabled,
++            "prompt_offset_mins": 45,
++            "deadline_time_local": "02:00",
++            "template_mode": template_mode,
++            "prompt_pin_enabled": prompt_pin_enabled,
++        },
++    }
++
++
++def _effective_config(service_windows: list[dict]) -> dict:
++    return {"timezone": "UTC", "service_windows": service_windows}
++
++
++def test_shift_report_prompter_emits_lunch_and_dinner_prompts() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [
++                {"days": ["mon"], "start": "12:00", "end": "15:00", "service_name": "lunch"},
++                {"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"},
++            ]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config()
++
++    lunch_prompt_time = datetime(2026, 1, 26, 14, 15, tzinfo=timezone.utc)
++    run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=lunch_prompt_time,
++    )
++
++    dinner_prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=dinner_prompt_time,
++    )
++
++    sent = telegram.list_sent()
++    assert len(sent) == 2
++    assert all(message.chat_id == "-100" for message in sent)
++
++    records = prompt_store.list_all()
++    assert len(records) == 2
++    payloads = {record.payload_json["service_name"]: record.payload_json for record in records}
++    assert payloads["lunch"]["service_date"] == "2026-01-26"
++    assert payloads["dinner"]["service_date"] == "2026-01-26"
++
++
++def test_shift_report_prompter_respects_disabled_services() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [
++                {
++                    "days": ["mon"],
++                    "start": "12:00",
++                    "end": "15:00",
++                    "service_name": "lunch",
++                    "enabled": False,
++                },
++                {"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"},
++            ]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config()
++
++    lunch_prompt_time = datetime(2026, 1, 26, 14, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=lunch_prompt_time,
++    )
++    assert deliveries == []
++    assert telegram.list_sent() == []
++
++    dinner_prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=dinner_prompt_time,
++    )
++    assert len(deliveries) == 1
++    assert telegram.list_sent()[0].chat_id == "-100"
++
++
++def test_shift_report_prompter_routes_split_mode_groups() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-200",
++        site_id="site-1",
++        chat_purpose="boh_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [{"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"}]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(template_mode="foh_boh_split")
++
++    prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=prompt_time,
++    )
++
++    assert len(deliveries) == 2
++    chats = {message.chat_id for message in telegram.list_sent()}
++    assert chats == {"-100", "-200"}
++    section_types = {record.payload_json["section_type"] for record in deliveries}
++    assert section_types == {"foh", "boh"}
++
++
++def test_shift_report_prompter_pins_and_unpins_on_deadline() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [{"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"}]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(prompt_pin_enabled=True)
++
++    prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=prompt_time,
++    )
++    assert len(deliveries) == 1
++    assert telegram.list_pins() == [("-100", "1")]
++
++    after_deadline = datetime(2026, 1, 27, 3, 0, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=after_deadline,
++    )
++    assert deliveries == []
++    assert telegram.list_unpins() == [("-100", "1")]
+
+
+thinking
+**Checking clean git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 56ms:
+ M .ralph/runs/run-20260128-072809-59893-iter-1.log
+file update:
+diff --git a/hospo_os/cadence_engine/shift_report_prompter.py b/hospo_os/cadence_engine/shift_report_prompter.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a2243772e37117ed536a95e2731634dec839188
+--- /dev/null
++++ b/hospo_os/cadence_engine/shift_report_prompter.py
+@@ -0,0 +1,604 @@
++from __future__ import annotations
++
++from dataclasses import dataclass
++from datetime import date, datetime, time, timedelta, timezone
++from typing import Any, Callable, Iterable, Mapping
++from uuid import uuid4
++from zoneinfo import ZoneInfo
++
++from hospo_os.action_hub.config import get_effective_config
++from hospo_os.action_hub.messaging_bindings import ChatBinding, ChatBindingStore
++from hospo_os.cadence_engine.config import get_effective_cadence_config
++from hospo_os.telegram.client import TelegramClient
++
++DAY_INDEX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
++PROMPT_TYPE = "shift_report.claim_prompt"
++PROMPT_CHANNEL = "telegram_group"
++SITE_MANAGER_PURPOSES = ("site_managers", "site_managers_group")
++BOH_PURPOSES = ("boh_managers", "boh_managers_group")
++
++
++@dataclass(frozen=True)
++class ShiftServiceWindow:
++    service_name: str
++    days: tuple[int, ...]
++    start: time
++    end: time
++    enabled: bool
++
++
++@dataclass(frozen=True)
++class ShiftReportPromptPlan:
++    tenant_id: str
++    site_id: str
++    service_date: date
++    service_name: str
++    section_type: str
++    chat_id: str
++    chat_purpose: str
++    prompt_at_utc: datetime
++    prompt_at_local: datetime
++    window_start_local: time
++    window_end_local: time
++    deadline_utc: datetime
++    deadline_local: datetime
++
++
++@dataclass(frozen=True)
++class CadencePromptRecord:
++    tenant_id: str
++    prompt_id: str
++    site_id: str
++    prompt_type: str
++    channel: str
++    sent_at: datetime
++    provider_message_id: str
++    related_record_id: str
++    payload_json: dict[str, Any]
++
++
++class CadencePromptLogStore:
++    def create(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        raise NotImplementedError
++
++    def update(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        raise NotImplementedError
++
++    def list_all(self) -> list[CadencePromptRecord]:
++        raise NotImplementedError
++
++    def find_by_related_record(
++        self,
++        tenant_id: str,
++        related_record_id: str,
++        prompt_type: str,
++    ) -> CadencePromptRecord | None:
++        raise NotImplementedError
++
++
++class InMemoryCadencePromptLogStore(CadencePromptLogStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], CadencePromptRecord] = {}
++        self._related_index: dict[tuple[str, str, str], str] = {}
++
++    def create(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        key = (record.tenant_id, record.prompt_id)
++        self._records[key] = record
++        self._related_index[(record.tenant_id, record.prompt_type, record.related_record_id)] = (
++            record.prompt_id
++        )
++        return record
++
++    def update(self, record: CadencePromptRecord) -> CadencePromptRecord:
++        key = (record.tenant_id, record.prompt_id)
++        self._records[key] = record
++        self._related_index[(record.tenant_id, record.prompt_type, record.related_record_id)] = (
++            record.prompt_id
++        )
++        return record
++
++    def list_all(self) -> list[CadencePromptRecord]:
++        return list(self._records.values())
++
++    def find_by_related_record(
++        self,
++        tenant_id: str,
++        related_record_id: str,
++        prompt_type: str,
++    ) -> CadencePromptRecord | None:
++        prompt_id = self._related_index.get((tenant_id, prompt_type, related_record_id))
++        if not prompt_id:
++            return None
++        return self._records.get((tenant_id, prompt_id))
++
++
++@dataclass(frozen=True)
++class PromptTarget:
++    chat_id: str
++    chat_purpose: str
++    section_type: str
++
++
++def run_shift_report_prompter(
++    *,
++    tenant_id: str,
++    site_id: str,
++    telegram_client: TelegramClient,
++    chat_bindings: ChatBindingStore,
++    prompt_log_store: CadencePromptLogStore,
++    cadence_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
++    effective_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
++    now_utc: datetime | None = None,
++    prompt_window_mins: int = 1,
++) -> list[CadencePromptRecord]:
++    now = now_utc or datetime.now(timezone.utc)
++    cadence_config = _resolve_cadence_config(tenant_id, site_id, cadence_config_provider)
++    if not _shift_reports_enabled(cadence_config):
++        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++        return []
++    effective_config = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
++    tz = _resolve_timezone(effective_config)
++    service_windows = _service_windows_from_config(effective_config)
++    if not service_windows:
++        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++        return []
++    shift_reports = (
++        cadence_config.get("shift_reports") if isinstance(cadence_config, Mapping) else {}
++    )
++    prompt_offset_mins = _int(shift_reports.get("prompt_offset_mins"), 45)
++    deadline_time_local = _parse_time(shift_reports.get("deadline_time_local"), time(2, 0))
++    template_mode = str(shift_reports.get("template_mode") or "single")
++    pin_enabled = bool(shift_reports.get("prompt_pin_enabled", False))
++
++    targets = _resolve_prompt_targets(chat_bindings, tenant_id, site_id, template_mode)
++    if not targets:
++        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++        return []
++
++    plans = _build_due_prompt_plans(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        now_utc=now,
++        tz=tz,
++        service_windows=service_windows,
++        prompt_offset_mins=prompt_offset_mins,
++        prompt_window_mins=prompt_window_mins,
++        deadline_time_local=deadline_time_local,
++        targets=targets,
++    )
++
++    deliveries: list[CadencePromptRecord] = []
++    for plan in plans:
++        related_record_id = _related_record_id(
++            site_id=plan.site_id,
++            service_date=plan.service_date,
++            service_name=plan.service_name,
++            section_type=plan.section_type,
++        )
++        existing = prompt_log_store.find_by_related_record(
++            tenant_id=tenant_id,
++            related_record_id=related_record_id,
++            prompt_type=PROMPT_TYPE,
++        )
++        if existing:
++            continue
++        text = _build_prompt_text(plan)
++        outbound = telegram_client.send_message(chat_id=plan.chat_id, text=text)
++        payload = _build_prompt_payload(plan, prompt_offset_mins, tz)
++        if pin_enabled:
++            if _try_pin(telegram_client, plan.chat_id, outbound.message_id):
++                payload["pinned"] = True
++                payload["pinned_at"] = now.isoformat()
++        record = CadencePromptRecord(
++            tenant_id=tenant_id,
++            prompt_id=str(uuid4()),
++            site_id=site_id,
++            prompt_type=PROMPT_TYPE,
++            channel=PROMPT_CHANNEL,
++            sent_at=now,
++            provider_message_id=outbound.message_id,
++            related_record_id=related_record_id,
++            payload_json=payload,
++        )
++        prompt_log_store.create(record)
++        deliveries.append(record)
++
++    _unpin_expired_prompts(now, prompt_log_store, telegram_client)
++    return deliveries
++
++
++def unpin_shift_report_prompt(
++    *,
++    tenant_id: str,
++    site_id: str,
++    service_date: date,
++    service_name: str,
++    section_type: str,
++    prompt_log_store: CadencePromptLogStore,
++    telegram_client: TelegramClient,
++    now_utc: datetime | None = None,
++) -> bool:
++    now = now_utc or datetime.now(timezone.utc)
++    related_record_id = _related_record_id(
++        site_id=site_id,
++        service_date=service_date,
++        service_name=service_name,
++        section_type=section_type,
++    )
++    record = prompt_log_store.find_by_related_record(tenant_id, related_record_id, PROMPT_TYPE)
++    if not record:
++        return False
++    payload = dict(record.payload_json or {})
++    if not payload.get("pinned"):
++        return False
++    chat_id = payload.get("chat_id")
++    if not isinstance(chat_id, str):
++        return False
++    if not _try_unpin(telegram_client, chat_id, record.provider_message_id):
++        return False
++    payload["pinned"] = False
++    payload["unpinned_at"] = now.isoformat()
++    updated = CadencePromptRecord(
++        tenant_id=record.tenant_id,
++        prompt_id=record.prompt_id,
++        site_id=record.site_id,
++        prompt_type=record.prompt_type,
++        channel=record.channel,
++        sent_at=record.sent_at,
++        provider_message_id=record.provider_message_id,
++        related_record_id=record.related_record_id,
++        payload_json=payload,
++    )
++    prompt_log_store.update(updated)
++    return True
++
++
++def _resolve_cadence_config(
++    tenant_id: str,
++    site_id: str,
++    provider: Callable[[str, str], Mapping[str, Any]] | None,
++) -> Mapping[str, Any]:
++    if provider:
++        try:
++            return provider(tenant_id, site_id) or {}
++        except Exception:
++            return {}
++    return get_effective_cadence_config(tenant_id, site_id)
++
++
++def _resolve_effective_config(
++    tenant_id: str,
++    site_id: str,
++    provider: Callable[[str, str], Mapping[str, Any]] | None,
++) -> Mapping[str, Any]:
++    if provider:
++        try:
++            return provider(tenant_id, site_id) or {}
++        except Exception:
++            return {}
++    return get_effective_config(tenant_id, site_id)
++
++
++def _resolve_timezone(config: Mapping[str, Any]) -> ZoneInfo:
++    tz_name = config.get("timezone") if isinstance(config, Mapping) else None
++    if not tz_name:
++        return ZoneInfo("UTC")
++    try:
++        return ZoneInfo(str(tz_name))
++    except Exception:
++        return ZoneInfo("UTC")
++
++
++def _shift_reports_enabled(config: Mapping[str, Any]) -> bool:
++    if not isinstance(config, Mapping):
++        return False
++    if config.get("enabled") is False:
++        return False
++    shift_reports = config.get("shift_reports") if isinstance(config, Mapping) else None
++    if isinstance(shift_reports, Mapping) and shift_reports.get("enabled") is False:
++        return False
++    return True
++
++
++def _service_windows_from_config(config: Mapping[str, Any]) -> tuple[ShiftServiceWindow, ...]:
++    windows: list[ShiftServiceWindow] = []
++    raw = config.get("service_windows") if isinstance(config, Mapping) else None
++    if isinstance(raw, list):
++        for idx, item in enumerate(raw):
++            if not isinstance(item, Mapping):
++                continue
++            days_raw = item.get("days")
++            if not isinstance(days_raw, list):
++                continue
++            day_values = [DAY_INDEX.get(str(day).lower()) for day in days_raw]
++            day_values = [day for day in day_values if day is not None]
++            start = _parse_time(item.get("start"), time(0, 0))
++            end = _parse_time(item.get("end"), time(23, 59))
++            name = _service_name(item, idx)
++            enabled = _bool(item.get("enabled"), True)
++            windows.append(
++                ShiftServiceWindow(
++                    service_name=name,
++                    days=tuple(day_values),
++                    start=start,
++                    end=end,
++                    enabled=enabled,
++                )
++            )
++    return tuple(windows)
++
++
++def _service_name(item: Mapping[str, Any], idx: int) -> str:
++    for key in ("service_name", "name", "label"):
++        value = item.get(key)
++        if isinstance(value, str) and value.strip():
++            return value.strip()
++    return f"service_{idx + 1}"
++
++
++def _resolve_prompt_targets(
++    chat_bindings: ChatBindingStore,
++    tenant_id: str,
++    site_id: str,
++    template_mode: str,
++) -> tuple[PromptTarget, ...]:
++    site_binding = _find_binding(chat_bindings, tenant_id, site_id, SITE_MANAGER_PURPOSES)
++    if not site_binding:
++        return ()
++    if template_mode == "foh_boh_split":
++        boh_binding = _find_binding(chat_bindings, tenant_id, site_id, BOH_PURPOSES)
++        if boh_binding:
++            return (
++                PromptTarget(
++                    chat_id=site_binding.chat_id,
++                    chat_purpose=site_binding.chat_purpose,
++                    section_type="foh",
++                ),
++                PromptTarget(
++                    chat_id=boh_binding.chat_id,
++                    chat_purpose=boh_binding.chat_purpose,
++                    section_type="boh",
++                ),
++            )
++        return (
++            PromptTarget(
++                chat_id=site_binding.chat_id,
++                chat_purpose=site_binding.chat_purpose,
++                section_type="split",
++            ),
++        )
++    return (
++        PromptTarget(
++            chat_id=site_binding.chat_id,
++            chat_purpose=site_binding.chat_purpose,
++            section_type="single",
++        ),
++    )
++
++
++def _find_binding(
++    chat_bindings: ChatBindingStore,
++    tenant_id: str,
++    site_id: str,
++    purposes: Iterable[str],
++) -> ChatBinding | None:
++    purpose_set = {purpose.strip().lower() for purpose in purposes}
++    for binding in chat_bindings.list_all():
++        if binding.tenant_id != tenant_id:
++            continue
++        if binding.site_id != site_id:
++            continue
++        if binding.provider != "telegram":
++            continue
++        if binding.chat_purpose.lower() in purpose_set:
++            return binding
++    return None
++
++
++def _build_due_prompt_plans(
++    *,
++    tenant_id: str,
++    site_id: str,
++    now_utc: datetime,
++    tz: ZoneInfo,
++    service_windows: Iterable[ShiftServiceWindow],
++    prompt_offset_mins: int,
++    prompt_window_mins: int,
++    deadline_time_local: time,
++    targets: Iterable[PromptTarget],
++) -> list[ShiftReportPromptPlan]:
++    now_local = now_utc.astimezone(tz)
++    candidate_dates = {now_local.date(), (now_local - timedelta(days=1)).date()}
++    due: list[ShiftReportPromptPlan] = []
++    window_delta = timedelta(minutes=max(prompt_window_mins, 1))
++    for service_date in candidate_dates:
++        for window in service_windows:
++            if not window.enabled:
++                continue
++            if window.days and service_date.weekday() not in window.days:
++                continue
++            end_local = datetime.combine(service_date, window.end, tzinfo=tz)
++            if window.end <= window.start:
++                end_local += timedelta(days=1)
++            prompt_local = end_local - timedelta(minutes=prompt_offset_mins)
++            if now_local < prompt_local or now_local >= prompt_local + window_delta:
++                continue
++            deadline_local = _deadline_for_service(
++                service_date=service_date,
++                window=window,
++                deadline_time_local=deadline_time_local,
++                tz=tz,
++            )
++            for target in targets:
++                due.append(
++                    ShiftReportPromptPlan(
++                        tenant_id=tenant_id,
++                        site_id=site_id,
++                        service_date=service_date,
++                        service_name=window.service_name,
++                        section_type=target.section_type,
++                        chat_id=target.chat_id,
++                        chat_purpose=target.chat_purpose,
++                        prompt_at_utc=prompt_local.astimezone(timezone.utc),
++                        prompt_at_local=prompt_local,
++                        window_start_local=window.start,
++                        window_end_local=window.end,
++                        deadline_utc=deadline_local.astimezone(timezone.utc),
++                        deadline_local=deadline_local,
++                    )
++                )
++    return due
++
++
++def _deadline_for_service(
++    *,
++    service_date: date,
++    window: ShiftServiceWindow,
++    deadline_time_local: time,
++    tz: ZoneInfo,
++) -> datetime:
++    deadline_local = datetime.combine(service_date, deadline_time_local, tzinfo=tz)
++    if deadline_time_local <= window.start:
++        deadline_local += timedelta(days=1)
++    return deadline_local
++
++
++def _build_prompt_text(plan: ShiftReportPromptPlan) -> str:
++    section_label = {
++        "single": "Full report",
++        "split": "FOH/BOH sections",
++        "foh": "FOH section",
++        "boh": "BOH section",
++    }.get(plan.section_type, "Shift report")
++    service_label = plan.service_name
++    date_label = plan.service_date.isoformat()
++    return f"Shift report — {service_label} {date_label} ({section_label}). Please claim."
++
++
++def _build_prompt_payload(
++    plan: ShiftReportPromptPlan,
++    prompt_offset_mins: int,
++    tz: ZoneInfo,
++) -> dict[str, Any]:
++    return {
++        "site_id": plan.site_id,
++        "service_date": plan.service_date.isoformat(),
++        "service_name": plan.service_name,
++        "section_type": plan.section_type,
++        "chat_id": plan.chat_id,
++        "chat_purpose": plan.chat_purpose,
++        "prompt_offset_mins": prompt_offset_mins,
++        "prompt_at_local": plan.prompt_at_local.isoformat(),
++        "prompt_at_utc": plan.prompt_at_utc.isoformat(),
++        "window_start_local": plan.window_start_local.isoformat(),
++        "window_end_local": plan.window_end_local.isoformat(),
++        "deadline_local": plan.deadline_local.isoformat(),
++        "deadline_utc": plan.deadline_utc.isoformat(),
++        "timezone": str(tz),
++        "pinned": False,
++    }
++
++
++def _related_record_id(
++    *,
++    site_id: str,
++    service_date: date,
++    service_name: str,
++    section_type: str,
++) -> str:
++    return f"shift_report:{site_id}:{service_date.isoformat()}:{service_name}:{section_type}"
++
++
++def _try_pin(telegram_client: TelegramClient, chat_id: str, message_id: str) -> bool:
++    pin = getattr(telegram_client, "pin_message", None)
++    if not callable(pin):
++        return False
++    try:
++        return bool(pin(chat_id=chat_id, message_id=message_id))
++    except Exception:
++        return False
++
++
++def _try_unpin(telegram_client: TelegramClient, chat_id: str, message_id: str) -> bool:
++    unpin = getattr(telegram_client, "unpin_message", None)
++    if not callable(unpin):
++        return False
++    try:
++        return bool(unpin(chat_id=chat_id, message_id=message_id))
++    except Exception:
++        return False
++
++
++def _unpin_expired_prompts(
++    now_utc: datetime,
++    prompt_log_store: CadencePromptLogStore,
++    telegram_client: TelegramClient,
++) -> None:
++    for record in prompt_log_store.list_all():
++        if record.prompt_type != PROMPT_TYPE:
++            continue
++        payload = record.payload_json or {}
++        if not payload.get("pinned"):
++            continue
++        deadline_utc = _parse_datetime(payload.get("deadline_utc"))
++        if not deadline_utc:
++            continue
++        if now_utc < deadline_utc:
++            continue
++        chat_id = payload.get("chat_id")
++        if not isinstance(chat_id, str):
++            continue
++        if not _try_unpin(telegram_client, chat_id, record.provider_message_id):
++            continue
++        payload = dict(payload)
++        payload["pinned"] = False
++        payload["unpinned_at"] = now_utc.isoformat()
++        updated = CadencePromptRecord(
++            tenant_id=record.tenant_id,
++            prompt_id=record.prompt_id,
++            site_id=record.site_id,
++            prompt_type=record.prompt_type,
++            channel=record.channel,
++            sent_at=record.sent_at,
++            provider_message_id=record.provider_message_id,
++            related_record_id=record.related_record_id,
++            payload_json=payload,
++        )
++        prompt_log_store.update(updated)
++
++
++def _parse_datetime(value: Any) -> datetime | None:
++    if not value:
++        return None
++    try:
++        parsed = datetime.fromisoformat(str(value))
++    except ValueError:
++        return None
++    if parsed.tzinfo is None:
++        return parsed.replace(tzinfo=timezone.utc)
++    return parsed.astimezone(timezone.utc)
++
++
++def _parse_time(value: Any, default: time) -> time:
++    if isinstance(value, time):
++        return value
++    if isinstance(value, str):
++        try:
++            return time.fromisoformat(value)
++        except ValueError:
++            return default
++    return default
++
++
++def _bool(value: Any, default: bool) -> bool:
++    if isinstance(value, bool):
++        return value
++    return default
++
++
++def _int(value: Any, default: int) -> int:
++    if isinstance(value, int):
++        return value
++    if isinstance(value, str) and value.isdigit():
++        return int(value)
++    return default
+diff --git a/hospo_os/telegram/client.py b/hospo_os/telegram/client.py
+index 928f01752d294d264cc3e0fcb0f0eeb5a4aed284..ac250f56fa9280cda2be2d7a4fd686c285c37ba2
+--- a/hospo_os/telegram/client.py
++++ b/hospo_os/telegram/client.py
+@@ -48,11 +48,19 @@
+     def list_edits(self) -> list[TelegramOutboundMessage]:
+         raise NotImplementedError
+ 
++    def pin_message(self, *, chat_id: str, message_id: str) -> bool:
++        raise NotImplementedError
++
++    def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
++        raise NotImplementedError
++
+ 
+ class InMemoryTelegramClient(TelegramClient):
+     def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
+         self._sent: List[TelegramOutboundMessage] = []
+         self._edits: List[TelegramOutboundMessage] = []
++        self._pinned: list[tuple[str, str]] = []
++        self._unpinned: list[tuple[str, str]] = []
+         self._counter = 0
+         self._builder = builder or shared_builder()
+ 
+@@ -99,3 +107,17 @@
+ 
+     def list_edits(self) -> list[TelegramOutboundMessage]:
+         return list(self._edits)
++
++    def pin_message(self, *, chat_id: str, message_id: str) -> bool:
++        self._pinned.append((chat_id, message_id))
++        return True
++
++    def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
++        self._unpinned.append((chat_id, message_id))
++        return True
++
++    def list_pins(self) -> list[tuple[str, str]]:
++        return list(self._pinned)
++
++    def list_unpins(self) -> list[tuple[str, str]]:
++        return list(self._unpinned)
+diff --git a/hospo_os/tests/test_cadence_engine_shift_report_prompter.py b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c7cf13ab63bdc0eadf3bcca505bea33d59857c7e
+--- /dev/null
++++ b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+@@ -0,0 +1,248 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
++from hospo_os.cadence_engine.shift_report_prompter import (
++    InMemoryCadencePromptLogStore,
++    run_shift_report_prompter,
++)
++from hospo_os.telegram.client import InMemoryTelegramClient
++
++
++def _cadence_config(
++    *,
++    enabled: bool = True,
++    template_mode: str = "single",
++    prompt_pin_enabled: bool = False,
++) -> dict:
++    return {
++        "enabled": True,
++        "shift_reports": {
++            "enabled": enabled,
++            "prompt_offset_mins": 45,
++            "deadline_time_local": "02:00",
++            "template_mode": template_mode,
++            "prompt_pin_enabled": prompt_pin_enabled,
++        },
++    }
++
++
++def _effective_config(service_windows: list[dict]) -> dict:
++    return {"timezone": "UTC", "service_windows": service_windows}
++
++
++def test_shift_report_prompter_emits_lunch_and_dinner_prompts() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [
++                {"days": ["mon"], "start": "12:00", "end": "15:00", "service_name": "lunch"},
++                {"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"},
++            ]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config()
++
++    lunch_prompt_time = datetime(2026, 1, 26, 14, 15, tzinfo=timezone.utc)
++    run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=lunch_prompt_time,
++    )
++
++    dinner_prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=dinner_prompt_time,
++    )
++
++    sent = telegram.list_sent()
++    assert len(sent) == 2
++    assert all(message.chat_id == "-100" for message in sent)
++
++    records = prompt_store.list_all()
++    assert len(records) == 2
++    payloads = {record.payload_json["service_name"]: record.payload_json for record in records}
++    assert payloads["lunch"]["service_date"] == "2026-01-26"
++    assert payloads["dinner"]["service_date"] == "2026-01-26"
++
++
++def test_shift_report_prompter_respects_disabled_services() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [
++                {
++                    "days": ["mon"],
++                    "start": "12:00",
++                    "end": "15:00",
++                    "service_name": "lunch",
++                    "enabled": False,
++                },
++                {"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"},
++            ]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config()
++
++    lunch_prompt_time = datetime(2026, 1, 26, 14, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=lunch_prompt_time,
++    )
++    assert deliveries == []
++    assert telegram.list_sent() == []
++
++    dinner_prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=dinner_prompt_time,
++    )
++    assert len(deliveries) == 1
++    assert telegram.list_sent()[0].chat_id == "-100"
++
++
++def test_shift_report_prompter_routes_split_mode_groups() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-200",
++        site_id="site-1",
++        chat_purpose="boh_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [{"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"}]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(template_mode="foh_boh_split")
++
++    prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=prompt_time,
++    )
++
++    assert len(deliveries) == 2
++    chats = {message.chat_id for message in telegram.list_sent()}
++    assert chats == {"-100", "-200"}
++    section_types = {record.payload_json["section_type"] for record in deliveries}
++    assert section_types == {"foh", "boh"}
++
++
++def test_shift_report_prompter_pins_and_unpins_on_deadline() -> None:
++    prompt_store = InMemoryCadencePromptLogStore()
++    telegram = InMemoryTelegramClient()
++    bindings = InMemoryChatBindingStore()
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++
++    def effective_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _effective_config(
++            [{"days": ["mon"], "start": "18:00", "end": "22:00", "service_name": "dinner"}]
++        )
++
++    def cadence_config_provider(_tenant_id: str, _site_id: str) -> dict:
++        return _cadence_config(prompt_pin_enabled=True)
++
++    prompt_time = datetime(2026, 1, 26, 21, 15, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=prompt_time,
++    )
++    assert len(deliveries) == 1
++    assert telegram.list_pins() == [("-100", "1")]
++
++    after_deadline = datetime(2026, 1, 27, 3, 0, tzinfo=timezone.utc)
++    deliveries = run_shift_report_prompter(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        telegram_client=telegram,
++        chat_bindings=bindings,
++        prompt_log_store=prompt_store,
++        cadence_config_provider=cadence_config_provider,
++        effective_config_provider=effective_config_provider,
++        now_utc=after_deadline,
++    )
++    assert deliveries == []
++    assert telegram.list_unpins() == [("-100", "1")]
+
+
+
+thinking
+**Noticing run log auto-updates blocking clean git status**
+
+The run log is likely auto-modified after every command, so running any git command after commit causes it to appear dirty again, making it impossible to have a clean `git status --porcelain` after commit.
+thinking
+**Planning iterative commits to handle run log updates**
+
+I’m planning to stage and commit run log changes repeatedly after commands that modify it (like git show), then avoid further commands to achieve a clean working tree. I'll run git status after final commit to confirm cleanliness, repeating commits if needed.
+exec
 /bin/zsh -lc 'git add /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-072809-59893-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
