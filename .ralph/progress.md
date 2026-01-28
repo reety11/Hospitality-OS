@@ -651,3 +651,40 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Ruff import order can surface in untouched files; fix imports before validate.
   - Run logs may update after commands; plan a log-only commit.
 ---
+## [2026-01-28 06:12:29] - AH-021: Unified Inbox (DM): Review + Alerts tabs; /inbox; /triage and /drafts aliases
+Thread: 
+Run: 20260128-052655-31798 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-052655-31798-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-052655-31798-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: d7ca2f9 feat(action-hub): add unified inbox
+- Post-commit status: dirty (.ralph/runs/run-20260128-052655-31798-iter-1.log)
+- Verification:
+  - Command: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-050740-25841-iter-1.log
+  - .ralph/runs/run-20260128-050740-25841-iter-1.md
+  - .ralph/runs/run-20260128-052655-31798-iter-1.log
+  - hospo_os/action_hub/reminders.py
+  - hospo_os/action_hub/telegram_alerts.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/action_hub/telegram_tasks.py
+  - hospo_os/action_hub/telegram_inbox.py
+  - hospo_os/action_hub/telegram_inbox_constants.py
+  - hospo_os/tests/test_action_hub_alert_reminders.py
+  - hospo_os/tests/test_action_hub_telegram_alerts.py
+  - hospo_os/tests/test_action_hub_telegram_inbox.py
+  - hospo_os/tests/test_action_hub_telegram_triage.py
+  - .ralph/progress.md
+- What was implemented
+  - Added unified Telegram inbox with Review/Alerts tabs, pagination, and back handling.
+  - Routed /inbox, /triage, /drafts to the unified review tab and added To-Do/Inbox home panel actions.
+  - Updated alert reminders and inbox tests to align with unified flows.
+- **Learnings for future iterations:**
+  - Inbox pagination should clamp to 3–5 items to match DM UX expectations.
+  - Inbox review items must remain role-gated to avoid leaking triage/reassign queues.
+  - Run logs update on every command; plan log commits accordingly.
+---
