@@ -1345,3 +1345,38 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: run logs update during iterations and must be committed.
   - Useful context: merge_statement enforces logical primary keys for retries.
 ---
+## [2026-01-28 14:38:56] - ONB-004: Onboarding run state machine + API endpoints (provider-led)
+Thread: 
+Run: 20260128-142315-38074 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-142315-38074-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-142315-38074-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 0ff6c2c feat(onboarding): add run state machine api
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-142315-38074-1.md
+  - .ralph/.tmp/story-20260128-142315-38074-1.json
+  - .ralph/.tmp/story-20260128-142315-38074-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-141200-36180-iter-1.log
+  - .ralph/runs/run-20260128-141200-36180-iter-1.md
+  - .ralph/runs/run-20260128-142315-38074-iter-1.log
+  - AGENTS.md
+  - hospo_os/app.py
+  - hospo_os/onboarding/state_machine.py
+  - ralph/prd_onboarding_v0.1.2_loop.json
+- What was implemented
+  - Added onboarding run state machine with step tracking, gate artifacts, and audit logging.
+  - Exposed provider-led onboarding endpoints for run lifecycle, tenant/site creation, config drafts, gate runs, and activation.
+  - Implemented PRD idempotency keys for onboarding runs and gate runs.
+- **Learnings for future iterations:**
+  - Patterns discovered: guard run-linked mutations by asserting onboarding run presence early.
+  - Gotchas encountered: run logs update after commits, expect a log-only follow-up commit.
+  - Useful context: validate.sh runs ruff + full pytest for broad regression coverage.
+---
