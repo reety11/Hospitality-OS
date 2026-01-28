@@ -855,3 +855,37 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Run logs continue to update after commands; plan for a final log commit to keep the tree clean.
   - Ruff format must run on new modules before validate.
 ---
+## [2026-01-28 07:47:56] - CE-005: Shift report scheduler: service-window-aware prompter + (optional) pin/unpin behaviour
+Thread: 
+Run: 20260128-072809-59893 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-072809-59893-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-072809-59893-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 3579c29 feat(cadence): add shift report prompter
+- Post-commit status: dirty (.ralph/runs/run-20260128-072809-59893-iter-1.log)
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-072809-59893-1.md
+  - .ralph/.tmp/story-20260128-072809-59893-1.json
+  - .ralph/.tmp/story-20260128-072809-59893-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-070740-56648-iter-1.log
+  - .ralph/runs/run-20260128-070740-56648-iter-1.md
+  - .ralph/runs/run-20260128-072809-59893-iter-1.log
+  - .ralph/runs/run-20260128-072809-59893-iter-1.md
+  - hospo_os/cadence_engine/shift_report_prompter.py
+  - hospo_os/telegram/client.py
+  - hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+- What was implemented
+  - Added a shift report prompter job that computes service-window prompts, routes to site/BOH groups, and logs cadence prompt records with shift identifiers.
+  - Implemented prompt log storage plus pin/unpin handling, including deadline-based unpin.
+  - Added contract tests covering lunch/dinner windows, disabled services, split-group routing, and pin/unpin behavior.
+- **Learnings for future iterations:**
+  - Run logs continue to update after commits; plan a final log-only commit.
+  - Split mode routing depends on consistent chat_purpose naming in bindings.
+---
