@@ -434,3 +434,36 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Service-window gating can suppress digests in tests; override windows in fixtures when validating digest sends.
   - Run log files continue updating after commands; check status before final commit.
 ---
+## [2026-01-28 03:27:05] - AH-014: Observability + 'prove it works' metrics endpoint
+Thread: 
+Run: 20260128-030933-2326 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-030933-2326-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-030933-2326-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 957676c feat(action-hub): add metrics endpoint
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-024434-97468-iter-1.log
+  - .ralph/runs/run-20260128-024434-97468-iter-1.md
+  - .ralph/runs/run-20260128-030933-2326-iter-1.log
+  - .ralph/.tmp/prompt-20260128-030933-2326-1.md
+  - .ralph/.tmp/story-20260128-030933-2326-1.json
+  - .ralph/.tmp/story-20260128-030933-2326-1.md
+  - hospo_os/action_hub/metrics.py
+  - hospo_os/action_hub/monitoring.py
+  - hospo_os/action_hub/reminders.py
+  - hospo_os/app.py
+  - hospo_os/tests/test_action_hub_metrics.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Added Action Hub metrics endpoint with task completion, median time-to-complete, overdue counts, candidate backlog, and noise metrics by site/role.
+  - Added monitoring alert detection for repeated SLA scan and webhook ingest failures, plus logging hooks for those failures.
+  - Added tests covering metrics rollups and monitoring alerts.
+- **Learnings for future iterations:**
+  - Run logs can update after commit; plan a final log/progress commit to keep the tree clean.
+---
