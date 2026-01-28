@@ -1380,3 +1380,40 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: run logs update after commits, expect a log-only follow-up commit.
   - Useful context: validate.sh runs ruff + full pytest for broad regression coverage.
 ---
+## [2026-01-28 15:10:34] - ONB-005: Telegram identity binding: /start invite token flow + mapping persistence
+Thread: 
+Run: 20260128-144413-41674 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-144413-41674-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-144413-41674-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 05cc484 feat(onboarding): add telegram invite start flow
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-144413-41674-1.md
+  - .ralph/.tmp/story-20260128-144413-41674-1.json
+  - .ralph/.tmp/story-20260128-144413-41674-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-142315-38074-iter-1.log
+  - .ralph/runs/run-20260128-142315-38074-iter-1.md
+  - .ralph/runs/run-20260128-144413-41674-iter-1.log
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/auth/identity.py
+  - hospo_os/cadence_engine/telegram_inbound.py
+  - hospo_os/onboarding/telegram_onboarding.py
+  - hospo_os/telegram/client.py
+  - hospo_os/tests/test_onboarding_telegram_start.py
+  - ralph/prd_onboarding_v0.1.2_loop.json
+- What was implemented
+  - Added Telegram /start onboarding service that validates invite tokens, binds users, emits invite/onboarded events, and sends group invite links with confirmation callbacks.
+  - Extended identity storage with invite expiry, single-use enforcement, and idempotent claims; added invite and binding lookup helpers.
+  - Introduced Telegram client invite-link creation and contract tests for start payload parsing, expiry, and single-use enforcement.
+- **Learnings for future iterations:**
+  - Patterns discovered: guard /start in webhook handlers before downstream command routing to block unauthorized flows.
+  - Gotchas encountered: ruff format checks require formatting after signature changes.
+  - Useful context: validate.sh runs ruff + full pytest.
+---
