@@ -467,3 +467,37 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - **Learnings for future iterations:**
   - Run logs can update after commit; plan a final log/progress commit to keep the tree clean.
 ---
+## [2026-01-28 03:56:38] - AH-016: Alerts Inbox (DM) for agent-generated alerts
+Thread: 
+Run: 20260128-033034-6636 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-033034-6636-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-033034-6636-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 49cd0f7 feat(action-hub): add alerts inbox dm flow
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_action_hub_telegram_alerts.py -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-033034-6636-1.md
+  - .ralph/.tmp/story-20260128-033034-6636-1.json
+  - .ralph/.tmp/story-20260128-033034-6636-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-030933-2326-iter-1.log
+  - .ralph/runs/run-20260128-030933-2326-iter-1.md
+  - .ralph/runs/run-20260128-033034-6636-iter-1.log
+  - hospo_os/action_hub/alerts.py
+  - hospo_os/action_hub/telegram_alerts.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/tests/test_action_hub_telegram_alerts.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Added alert model/store and Telegram alerts inbox list/detail flows with home panel badge counts, pagination, and Open/Back handling.
+  - Implemented alert actions (create task, snooze, dismiss, assign) with audit logging and task linkage.
+  - Added tests covering inbox badge counts, list/detail behavior, assignment routing, and task creation from alerts.
+- **Learnings for future iterations:**
+  - Alerts list ordering is by data_updated_as_of; tests should assert presence, not fixed order.
+  - Home panel is a safe fallback response for unrecognized DM text.
+  - Run logs can change after commit; plan a final log-only commit.
+---
