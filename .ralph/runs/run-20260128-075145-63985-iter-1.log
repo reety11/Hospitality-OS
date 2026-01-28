@@ -46735,4 +46735,2074 @@ index cb795cc59292d9fc4af241c84217d48334373c5e..002c0e1c9b1c089e5fcb8df336099834
 thinking
 **Staging files for second commit**
 exec
-/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260128-075145-63985-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260128-075145-63985-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 73ms:
+
+file update:
+diff --git a/hospo_os/cadence_engine/shift_report_flow.py b/hospo_os/cadence_engine/shift_report_flow.py
+index b9f61a269408865d1430b5a77c8df73eeed22f60..90066f44a7235184361ca1e97324a3d1370c1d50
+--- a/hospo_os/cadence_engine/shift_report_flow.py
++++ b/hospo_os/cadence_engine/shift_report_flow.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import date, datetime, timedelta, timezone
+-from typing import Any, Callable, Iterable, Mapping
++from typing import Any, Callable, Mapping
+ from urllib.parse import quote, unquote
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+@@ -97,7 +97,12 @@
+     def create(self, section: ShiftReportSection) -> ShiftReportSection:
+         raise NotImplementedError
+ 
+-    def get(self, tenant_id: str, shift_report_id: str, section_id: str) -> ShiftReportSection | None:
++    def get(
++        self,
++        tenant_id: str,
++        shift_report_id: str,
++        section_id: str,
++    ) -> ShiftReportSection | None:
+         raise NotImplementedError
+ 
+     def update(self, section: ShiftReportSection) -> ShiftReportSection:
+@@ -106,7 +111,11 @@
+     def list_all(self) -> list[ShiftReportSection]:
+         raise NotImplementedError
+ 
+-    def list_by_shift_report(self, tenant_id: str, shift_report_id: str) -> list[ShiftReportSection]:
++    def list_by_shift_report(
++        self,
++        tenant_id: str,
++        shift_report_id: str,
++    ) -> list[ShiftReportSection]:
+         raise NotImplementedError
+ 
+     def find_active_by_user(self, tenant_id: str, user_id: str) -> ShiftReportSection | None:
+@@ -157,7 +166,12 @@
+         self._sections[key] = section
+         return section
+ 
+-    def get(self, tenant_id: str, shift_report_id: str, section_id: str) -> ShiftReportSection | None:
++    def get(
++        self,
++        tenant_id: str,
++        shift_report_id: str,
++        section_id: str,
++    ) -> ShiftReportSection | None:
+         return self._sections.get((tenant_id, shift_report_id, section_id))
+ 
+     def update(self, section: ShiftReportSection) -> ShiftReportSection:
+@@ -167,7 +181,11 @@
+     def list_all(self) -> list[ShiftReportSection]:
+         return list(self._sections.values())
+ 
+-    def list_by_shift_report(self, tenant_id: str, shift_report_id: str) -> list[ShiftReportSection]:
++    def list_by_shift_report(
++        self,
++        tenant_id: str,
++        shift_report_id: str,
++    ) -> list[ShiftReportSection]:
+         return [
+             section
+             for section in self._sections.values()
+@@ -188,7 +206,9 @@
+             return None
+         candidates.sort(
+             key=lambda section: (
+-                section.started_at or section.claimed_at or datetime.min.replace(tzinfo=timezone.utc)
++                section.started_at
++                or section.claimed_at
++                or datetime.min.replace(tzinfo=timezone.utc)
+             ),
+             reverse=True,
+         )
+@@ -261,10 +281,17 @@
+             return {"status": "denied", "reason": "site_scope"}
+ 
+         now_utc = _ensure_utc(now)
+-        shift_report_id = build_shift_report_id(resolved_site, claim.service_date, claim.service_name)
++        shift_report_id = build_shift_report_id(
++            resolved_site,
++            claim.service_date,
++            claim.service_name,
++        )
+         template_mode = self._resolve_template_mode(tenant_id, resolved_site)
+ 
+         report = self._report_store.get(tenant_id, shift_report_id)
++        if report and report.submitted_at:
++            self._send_dm(actor_id, "This shift report has already been submitted.")
++            return {"status": "already_submitted", "shift_report_id": shift_report_id}
+         if not report:
+             report = ShiftReportInstance(
+                 tenant_id=tenant_id,
+@@ -377,11 +404,21 @@
+         session = self._session_store.peek(tenant_id, actor_id)
+         section = None
+         if session:
+-            section = self._section_store.get(tenant_id, session.shift_report_id, session.section_id)
++            section = self._section_store.get(
++                tenant_id,
++                session.shift_report_id,
++                session.section_id,
++            )
+         if not section:
+             section = self._section_store.find_active_by_user(tenant_id, binding.hospo_user_id)
+             if section:
+-                self._ensure_session(actor_id, tenant_id, section.shift_report_id, section.section_id, now_utc)
++                self._ensure_session(
++                    actor_id,
++                    tenant_id,
++                    section.shift_report_id,
++                    section.section_id,
++                    now_utc,
++                )
+ 
+         if not section:
+             self._send_dm(actor_id, "No active shift report claim found.")
+@@ -450,7 +487,10 @@
+                 continue
+             updated = self._reopen_section_claim(section, now_utc)
+             reopened += 1
+-            self._send_group_message(updated.prompt_chat_id, "Shift report claim expired — please claim if you can.")
++            self._send_group_message(
++                updated.prompt_chat_id,
++                "Shift report claim expired — please claim if you can.",
++            )
+             self._log_audit(
+                 tenant_id=tenant_id,
+                 site_id=report.site_id,
+@@ -602,7 +642,10 @@
+         return {"status": "submitted", "shift_report_id": report.shift_report_id}
+ 
+     def _resolve_template_mode(self, tenant_id: str, site_id: str) -> str:
+-        config = self._cadence_config_provider(tenant_id, site_id)
++        try:
++            config = self._cadence_config_provider(tenant_id, site_id)
++        except Exception:
++            return "single"
+         shift_reports = config.get("shift_reports") if isinstance(config, Mapping) else None
+         if isinstance(shift_reports, Mapping):
+             value = shift_reports.get("template_mode")
+@@ -611,7 +654,10 @@
+         return "single"
+ 
+     def _resolve_claim_hold_mins(self, tenant_id: str, site_id: str) -> int:
+-        config = self._cadence_config_provider(tenant_id, site_id)
++        try:
++            config = self._cadence_config_provider(tenant_id, site_id)
++        except Exception:
++            return DEFAULT_CLAIM_HOLD_MINS
+         shift_reports = config.get("shift_reports") if isinstance(config, Mapping) else None
+         if isinstance(shift_reports, Mapping):
+             raw = shift_reports.get("claim_hold_mins")
+@@ -621,7 +667,11 @@
+                 return int(raw)
+         return DEFAULT_CLAIM_HOLD_MINS
+ 
+-    def _reopen_section_claim(self, section: ShiftReportSection, now: datetime) -> ShiftReportSection:
++    def _reopen_section_claim(
++        self,
++        section: ShiftReportSection,
++        now: datetime,
++    ) -> ShiftReportSection:
+         updated = ShiftReportSection(
+             tenant_id=section.tenant_id,
+             shift_report_id=section.shift_report_id,
+@@ -828,4 +878,7 @@
+         "boh": "BOH section",
+     }.get(section_type, "shift report")
+     date_label = report.service_date.isoformat()
+-    return f"You've claimed the {label} for {report.service_name} on {date_label}. Reply START when ready."
++    return (
++        f"You've claimed the {label} for {report.service_name} on {date_label}. "
++        "Reply START when ready."
++    )
+diff --git a/hospo_os/cadence_engine/shift_report_prompter.py b/hospo_os/cadence_engine/shift_report_prompter.py
+index 5a2243772e37117ed536a95e2731634dec839188..4a96db314b6edaac78feaefb9cd1222d8be2fc86
+--- a/hospo_os/cadence_engine/shift_report_prompter.py
++++ b/hospo_os/cadence_engine/shift_report_prompter.py
+@@ -9,6 +9,7 @@
+ from hospo_os.action_hub.config import get_effective_config
+ from hospo_os.action_hub.messaging_bindings import ChatBinding, ChatBindingStore
+ from hospo_os.cadence_engine.config import get_effective_cadence_config
++from hospo_os.cadence_engine.shift_report_flow import build_shift_report_claim_buttons
+ from hospo_os.telegram.client import TelegramClient
+ 
+ DAY_INDEX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+@@ -183,7 +184,17 @@
+         if existing:
+             continue
+         text = _build_prompt_text(plan)
+-        outbound = telegram_client.send_message(chat_id=plan.chat_id, text=text)
++        buttons = build_shift_report_claim_buttons(
++            site_id=plan.site_id,
++            service_date=plan.service_date,
++            service_name=plan.service_name,
++            section_type=plan.section_type,
++        )
++        outbound = telegram_client.send_message(
++            chat_id=plan.chat_id,
++            text=text,
++            reply_markup=buttons,
++        )
+         payload = _build_prompt_payload(plan, prompt_offset_mins, tz)
+         if pin_enabled:
+             if _try_pin(telegram_client, plan.chat_id, outbound.message_id):
+diff --git a/hospo_os/cadence_engine/telegram_inbound.py b/hospo_os/cadence_engine/telegram_inbound.py
+index c7767fe4735ab06779d745341705a531b05372d2..d22e204c5d335e54b8fefdb0759010fa631a097e
+--- a/hospo_os/cadence_engine/telegram_inbound.py
++++ b/hospo_os/cadence_engine/telegram_inbound.py
+@@ -15,6 +15,12 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
++from hospo_os.cadence_engine.shift_report_flow import (
++    InMemoryShiftReportSectionStore,
++    InMemoryShiftReportSessionStore,
++    InMemoryShiftReportStore,
++    ShiftReportFlowService,
++)
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
+@@ -22,6 +28,7 @@
+     build_telegram_update_key,
+ )
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+     TelegramApiFileClient,
+     TelegramFileClient,
+@@ -321,6 +328,8 @@
+         chat_bindings: ChatBindingStore,
+         audit_log: AuditLogStore,
+         telegram_file_client: TelegramFileClient | None = None,
++        telegram_client: TelegramClient | None = None,
++        shift_report_flow: ShiftReportFlowService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -330,6 +339,8 @@
+         self._chat_bindings = chat_bindings
+         self._audit_log = audit_log
+         self._telegram_files = telegram_file_client
++        self._telegram_client = telegram_client
++        self._shift_report_flow = shift_report_flow
+ 
+     def handle_update(
+         self,
+@@ -362,6 +373,7 @@
+             )
+ 
+         command_result: dict[str, Any] | None = None
++        dm_result: dict[str, Any] | None = None
+         resolved_site_id = site_id
+         chat_type: str | None = None
+         chat_id: str | None = None
+@@ -402,6 +414,13 @@
+                 update_id=update_id,
+                 message=message,
+             )
++            if text and chat_type == "private" and from_id and self._shift_report_flow is not None:
++                dm_result = self._shift_report_flow.handle_dm_message(
++                    tenant_id=tenant_id,
++                    actor_id=from_id,
++                    site_id=resolved_site_id,
++                    text=text,
++                )
+ 
+         messages = normalise_update(
+             tenant_id=tenant_id,
+@@ -431,6 +450,8 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        if dm_result:
++            response["shift_report_dm"] = dm_result
+         return response
+ 
+     def _handle_callback_update(
+@@ -522,6 +543,16 @@
+             if self._idempotency.check_and_record(message_key):
+                 recorded = self._source_messages.record(message_record)
+ 
++        shift_report_result: dict[str, Any] | None = None
++        if isinstance(data, str) and self._shift_report_flow is not None and actor_id:
++            shift_report_result = self._shift_report_flow.handle_claim_callback(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                callback_data=data,
++            )
++
+         return {
+             "ok": True,
+             "update_id": update_id,
+@@ -531,6 +562,7 @@
+                 "chat_id": chat_id,
+                 "site_id": resolved_site_id,
+             },
++            "shift_report": shift_report_result,
+         }
+ 
+     def _validate_secret(self, secret_token: str | None) -> None:
+@@ -869,13 +901,26 @@
+     telegram_files: TelegramFileClient | None = None
+     if bot_token:
+         telegram_files = TelegramApiFileClient(bot_token)
++    identity_store = IdentityStore()
++    audit_log = InMemoryAuditLogStore()
++    telegram_client = InMemoryTelegramClient()
++    shift_report_flow = ShiftReportFlowService(
++        report_store=InMemoryShiftReportStore(),
++        section_store=InMemoryShiftReportSectionStore(),
++        session_store=InMemoryShiftReportSessionStore(),
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        audit_log=audit_log,
++    )
+     return CadenceTelegramWebhookHandler(
+         settings=settings,
+         gcs=InMemoryGcsClient(),
+         idempotency=IdempotencyStore(),
+         source_messages=InMemorySourceMessageStore(),
+-        identity_store=IdentityStore(),
++        identity_store=identity_store,
+         chat_bindings=InMemoryChatBindingStore(),
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log,
+         telegram_file_client=telegram_files,
++        telegram_client=telegram_client,
++        shift_report_flow=shift_report_flow,
+     )
+diff --git a/hospo_os/tests/test_cadence_engine_shift_report_flow.py b/hospo_os/tests/test_cadence_engine_shift_report_flow.py
+index bce2465b7cebabb28160d6b296827dba5d9b3ec1..09a3537b85f4f8de5a6984e142bf50a748347f7b
+--- a/hospo_os/tests/test_cadence_engine_shift_report_flow.py
++++ b/hospo_os/tests/test_cadence_engine_shift_report_flow.py
+@@ -1,6 +1,6 @@
+ from __future__ import annotations
+ 
+-from datetime import date, datetime, timedelta, timezone
++from datetime import date, datetime, timezone
+ 
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+@@ -9,7 +9,6 @@
+     InMemoryShiftReportSessionStore,
+     InMemoryShiftReportStore,
+     ShiftReportFlowService,
+-    ShiftReportSection,
+     build_shift_report_claim_callback,
+     build_shift_report_id,
+ )
+@@ -179,6 +178,55 @@
+     assert report.submitted_at is not None
+ 
+ 
++def test_shift_report_claim_idempotent_for_same_actor() -> None:
++    identity = IdentityStore()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
++    telegram = InMemoryTelegramClient()
++    report_store = InMemoryShiftReportStore()
++    section_store = InMemoryShiftReportSectionStore()
++    flow = _build_flow(
++        identity=identity,
++        telegram=telegram,
++        report_store=report_store,
++        section_store=section_store,
++    )
++
++    callback_data = build_shift_report_claim_callback(
++        site_id="site-1",
++        service_date=date(2026, 1, 26),
++        service_name="dinner",
++        section_type="single",
++    )
++    first = flow.handle_claim_callback(
++        tenant_id="tenant-1",
++        site_id=None,
++        actor_id="42",
++        chat_id="-100",
++        callback_data=callback_data,
++        now=datetime(2026, 1, 26, 22, 30, tzinfo=timezone.utc),
++    )
++    second = flow.handle_claim_callback(
++        tenant_id="tenant-1",
++        site_id=None,
++        actor_id="42",
++        chat_id="-100",
++        callback_data=callback_data,
++        now=datetime(2026, 1, 26, 22, 31, tzinfo=timezone.utc),
++    )
++
++    assert first["status"] == "claimed"
++    assert second["status"] in {"already_claimed", "claimed"}
++    assert len(report_store.list_all()) == 1
++    assert len(section_store.list_all()) == 1
++
++
+ def test_claim_hold_reopens_once_without_spam() -> None:
+     identity = IdentityStore()
+     _seed_identity(
+@@ -202,11 +250,37 @@
+     )
+ 
+     report_id = build_shift_report_id("site-1", date(2026, 1, 26), "dinner")
+-    report_store.create(
+-        flow._report_store.create(
+-            flow._report_store.create  # type: ignore[attr-defined]
+-        )
++    flow.handle_claim_callback(
++        tenant_id="tenant-1",
++        site_id=None,
++        actor_id="42",
++        chat_id="-100",
++        callback_data=build_shift_report_claim_callback(
++            site_id="site-1",
++            service_date=date(2026, 1, 26),
++            service_name="dinner",
++            section_type="single",
++        ),
++        now=datetime(2026, 1, 26, 22, 0, tzinfo=timezone.utc),
+     )
+-    report_store.create(
+-        flow._report_store.create  # type: ignore[attr-defined]
++
++    reopened = flow.reopen_expired_claims(
++        tenant_id="tenant-1",
++        now=datetime(2026, 1, 26, 23, 5, tzinfo=timezone.utc),
++    )
++    assert reopened == 1
++    section = section_store.list_all()[0]
++    assert section.shift_report_id == report_id
++    assert section.status == "open"
++    assert section.claimed_by_user_id is None
++    assert section.claim_hold_notified_at is not None
++
++    reopened_again = flow.reopen_expired_claims(
++        tenant_id="tenant-1",
++        now=datetime(2026, 1, 26, 23, 10, tzinfo=timezone.utc),
+     )
++    assert reopened_again == 0
++
++    messages = telegram.list_sent()
++    expired_messages = [msg for msg in messages if "claim expired" in msg.text.lower()]
++    assert len(expired_messages) == 1
+diff --git a/hospo_os/tests/test_cadence_engine_shift_report_prompter.py b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+index c7cf13ab63bdc0eadf3bcca505bea33d59857c7e..4327ffa4bde3973daf690a1aef2631b7e9c307ae
+--- a/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
++++ b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+@@ -83,6 +83,9 @@
+     sent = telegram.list_sent()
+     assert len(sent) == 2
+     assert all(message.chat_id == "-100" for message in sent)
++    assert all(message.reply_markup for message in sent)
++    callback_data = [btn.callback_data for row in sent[0].reply_markup or [] for btn in row]
++    assert any(item.startswith("shift_report_claim|") for item in callback_data)
+ 
+     records = prompt_store.list_all()
+     assert len(records) == 2
+@@ -196,6 +199,7 @@
+     assert chats == {"-100", "-200"}
+     section_types = {record.payload_json["section_type"] for record in deliveries}
+     assert section_types == {"foh", "boh"}
++    assert all(message.reply_markup for message in telegram.list_sent())
+ 
+ 
+ def test_shift_report_prompter_pins_and_unpins_on_deadline() -> None:
+diff --git a/hospo_os/tests/test_cadence_engine_telegram_inbound.py b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+index cb795cc59292d9fc4af241c84217d48334373c5e..002c0e1c9b1c089e5fcb8df336099834b17cffcd
+--- a/hospo_os/tests/test_cadence_engine_telegram_inbound.py
++++ b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ import json
+-from datetime import datetime, timezone
++from datetime import date, datetime, timezone
+ 
+ from fastapi.testclient import TestClient
+ 
+@@ -10,6 +10,13 @@
+ from hospo_os.app import create_app
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore
++from hospo_os.cadence_engine.shift_report_flow import (
++    InMemoryShiftReportSectionStore,
++    InMemoryShiftReportSessionStore,
++    InMemoryShiftReportStore,
++    ShiftReportFlowService,
++    build_shift_report_claim_callback,
++)
+ from hospo_os.cadence_engine.telegram_inbound import (
+     CadenceTelegramWebhookHandler,
+     CadenceTelegramWebhookSettings,
+@@ -17,6 +24,7 @@
+ )
+ from hospo_os.idempotency.store import IdempotencyStore
+ from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient
+ from hospo_os.telegram.files import InMemoryTelegramFileClient
+ 
+ 
+@@ -62,6 +70,7 @@
+ def _build_client(
+     *,
+     telegram_files: InMemoryTelegramFileClient | None = None,
++    shift_report_flow: ShiftReportFlowService | None = None,
+ ) -> tuple[
+     TestClient,
+     InMemoryGcsClient,
+@@ -69,6 +78,7 @@
+     IdentityStore,
+     InMemoryChatBindingStore,
+     InMemoryAuditLogStore,
++    InMemoryTelegramClient,
+ ]:
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+@@ -76,6 +86,15 @@
+     identity = IdentityStore()
+     bindings = InMemoryChatBindingStore()
+     audit_log = InMemoryAuditLogStore()
++    telegram = InMemoryTelegramClient()
++    shift_report_flow = shift_report_flow or ShiftReportFlowService(
++        report_store=InMemoryShiftReportStore(),
++        section_store=InMemoryShiftReportSectionStore(),
++        session_store=InMemoryShiftReportSessionStore(),
++        telegram_client=telegram,
++        identity_store=identity,
++        audit_log=audit_log,
++    )
+     handler = CadenceTelegramWebhookHandler(
+         settings=CadenceTelegramWebhookSettings(
+             secret_token="secret",
+@@ -88,9 +107,11 @@
+         chat_bindings=bindings,
+         audit_log=audit_log,
+         telegram_file_client=telegram_files,
++        telegram_client=telegram,
++        shift_report_flow=shift_report_flow,
+     )
+     app = create_app(cadence_telegram_handler=handler)
+-    return TestClient(app), gcs, store, identity, bindings, audit_log
++    return TestClient(app), gcs, store, identity, bindings, audit_log, telegram
+ 
+ 
+ def _seed_identity(
+@@ -113,7 +134,7 @@
+ 
+ 
+ def test_cadence_telegram_webhook_happy_path_private_chat() -> None:
+-    client, gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update = _telegram_update(123, 999, text="Ping", chat_type="private")
+ 
+     response = client.post(
+@@ -147,7 +168,7 @@
+ 
+ 
+ def test_cadence_telegram_webhook_dedupes_update_id() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update = _telegram_update(100, 500, chat_type="private")
+ 
+     first = client.post(
+@@ -170,7 +191,7 @@
+ 
+ 
+ def test_cadence_telegram_webhook_dedupes_provider_message_id() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update_one = _telegram_update(201, 700, chat_type="private")
+     update_two = _telegram_update(202, 700, text="Replay", chat_type="private")
+ 
+@@ -194,7 +215,7 @@
+ 
+ def test_cadence_telegram_voice_note_downloads_and_metadata() -> None:
+     telegram_files = InMemoryTelegramFileClient({"voice-1": b"voice-bytes"})
+-    client, gcs, store, _identity, _bindings, _audit_log = _build_client(
++    client, gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client(
+         telegram_files=telegram_files
+     )
+     update = {
+@@ -239,7 +260,7 @@
+ 
+ 
+ def test_bind_command_creates_chat_binding() -> None:
+-    client, _gcs, store, identity, bindings, audit_log = _build_client()
++    client, _gcs, store, identity, bindings, audit_log, _telegram = _build_client()
+     _seed_identity(
+         identity,
+         tenant_id="tenant-1",
+@@ -276,7 +297,7 @@
+ 
+ 
+ def test_unbound_group_chat_does_not_set_site_id() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update = _telegram_update(403, 903, text="hello")
+ 
+     response = client.post(
+@@ -293,7 +314,7 @@
+ 
+ 
+ def test_callback_query_unbound_group_ignored() -> None:
+-    client, _gcs, store, _identity, _bindings, audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, audit_log, _telegram = _build_client()
+     update = _telegram_callback_update(900, "cb-1")
+ 
+     response = client.post(
+@@ -312,7 +333,7 @@
+ 
+ 
+ def test_callback_query_private_chat_records_message() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update = _telegram_callback_update(901, "cb-2", chat_type="private", chat_id=42)
+ 
+     response = client.post(
+@@ -332,3 +353,45 @@
+     assert message.message_kind == "callback_query"
+     assert message.message_text == "claim:shift-1"
+     assert message.site_id == "site-1"
++
++
++def test_shift_report_claim_callback_starts_dm_flow() -> None:
++    client, _gcs, _store, identity, bindings, _audit_log, telegram = _build_client()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++    claim_data = build_shift_report_claim_callback(
++        site_id="site-1",
++        service_date=date(2026, 1, 26),
++        service_name="dinner",
++        section_type="single",
++    )
++    update = _telegram_callback_update(902, "cb-claim", data=claim_data)
++
++    response = client.post(
++        "/integrations/telegram/cadence/webhook",
++        params={"tenant_id": "tenant-1"},
++        headers={"x-telegram-bot-api-secret-token": "secret"},
++        json=update,
++    )
++
++    assert response.status_code == 200
++    payload = response.json()
++    assert payload["shift_report"]["status"] == "claimed"
++
++    dm_messages = [msg for msg in telegram.list_sent() if msg.chat_id == "42"]
++    assert len(dm_messages) == 1
++    assert "Reply START" in dm_messages[0].text
+
+
+thinking
+**Preparing commit message**
+
+I'm drafting a commit message to log CE-006 run with a concise header and an optional body for context.
+exec
+/bin/zsh -lc 'git commit -m "chore(progress): log CE-006 run"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 77ms:
+[main 82002bc] chore(progress): log CE-006 run
+ 3 files changed, 6281 insertions(+), 1 deletion(-)
+file update:
+diff --git a/hospo_os/cadence_engine/shift_report_flow.py b/hospo_os/cadence_engine/shift_report_flow.py
+index b9f61a269408865d1430b5a77c8df73eeed22f60..90066f44a7235184361ca1e97324a3d1370c1d50
+--- a/hospo_os/cadence_engine/shift_report_flow.py
++++ b/hospo_os/cadence_engine/shift_report_flow.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import date, datetime, timedelta, timezone
+-from typing import Any, Callable, Iterable, Mapping
++from typing import Any, Callable, Mapping
+ from urllib.parse import quote, unquote
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+@@ -97,7 +97,12 @@
+     def create(self, section: ShiftReportSection) -> ShiftReportSection:
+         raise NotImplementedError
+ 
+-    def get(self, tenant_id: str, shift_report_id: str, section_id: str) -> ShiftReportSection | None:
++    def get(
++        self,
++        tenant_id: str,
++        shift_report_id: str,
++        section_id: str,
++    ) -> ShiftReportSection | None:
+         raise NotImplementedError
+ 
+     def update(self, section: ShiftReportSection) -> ShiftReportSection:
+@@ -106,7 +111,11 @@
+     def list_all(self) -> list[ShiftReportSection]:
+         raise NotImplementedError
+ 
+-    def list_by_shift_report(self, tenant_id: str, shift_report_id: str) -> list[ShiftReportSection]:
++    def list_by_shift_report(
++        self,
++        tenant_id: str,
++        shift_report_id: str,
++    ) -> list[ShiftReportSection]:
+         raise NotImplementedError
+ 
+     def find_active_by_user(self, tenant_id: str, user_id: str) -> ShiftReportSection | None:
+@@ -157,7 +166,12 @@
+         self._sections[key] = section
+         return section
+ 
+-    def get(self, tenant_id: str, shift_report_id: str, section_id: str) -> ShiftReportSection | None:
++    def get(
++        self,
++        tenant_id: str,
++        shift_report_id: str,
++        section_id: str,
++    ) -> ShiftReportSection | None:
+         return self._sections.get((tenant_id, shift_report_id, section_id))
+ 
+     def update(self, section: ShiftReportSection) -> ShiftReportSection:
+@@ -167,7 +181,11 @@
+     def list_all(self) -> list[ShiftReportSection]:
+         return list(self._sections.values())
+ 
+-    def list_by_shift_report(self, tenant_id: str, shift_report_id: str) -> list[ShiftReportSection]:
++    def list_by_shift_report(
++        self,
++        tenant_id: str,
++        shift_report_id: str,
++    ) -> list[ShiftReportSection]:
+         return [
+             section
+             for section in self._sections.values()
+@@ -188,7 +206,9 @@
+             return None
+         candidates.sort(
+             key=lambda section: (
+-                section.started_at or section.claimed_at or datetime.min.replace(tzinfo=timezone.utc)
++                section.started_at
++                or section.claimed_at
++                or datetime.min.replace(tzinfo=timezone.utc)
+             ),
+             reverse=True,
+         )
+@@ -261,10 +281,17 @@
+             return {"status": "denied", "reason": "site_scope"}
+ 
+         now_utc = _ensure_utc(now)
+-        shift_report_id = build_shift_report_id(resolved_site, claim.service_date, claim.service_name)
++        shift_report_id = build_shift_report_id(
++            resolved_site,
++            claim.service_date,
++            claim.service_name,
++        )
+         template_mode = self._resolve_template_mode(tenant_id, resolved_site)
+ 
+         report = self._report_store.get(tenant_id, shift_report_id)
++        if report and report.submitted_at:
++            self._send_dm(actor_id, "This shift report has already been submitted.")
++            return {"status": "already_submitted", "shift_report_id": shift_report_id}
+         if not report:
+             report = ShiftReportInstance(
+                 tenant_id=tenant_id,
+@@ -377,11 +404,21 @@
+         session = self._session_store.peek(tenant_id, actor_id)
+         section = None
+         if session:
+-            section = self._section_store.get(tenant_id, session.shift_report_id, session.section_id)
++            section = self._section_store.get(
++                tenant_id,
++                session.shift_report_id,
++                session.section_id,
++            )
+         if not section:
+             section = self._section_store.find_active_by_user(tenant_id, binding.hospo_user_id)
+             if section:
+-                self._ensure_session(actor_id, tenant_id, section.shift_report_id, section.section_id, now_utc)
++                self._ensure_session(
++                    actor_id,
++                    tenant_id,
++                    section.shift_report_id,
++                    section.section_id,
++                    now_utc,
++                )
+ 
+         if not section:
+             self._send_dm(actor_id, "No active shift report claim found.")
+@@ -450,7 +487,10 @@
+                 continue
+             updated = self._reopen_section_claim(section, now_utc)
+             reopened += 1
+-            self._send_group_message(updated.prompt_chat_id, "Shift report claim expired — please claim if you can.")
++            self._send_group_message(
++                updated.prompt_chat_id,
++                "Shift report claim expired — please claim if you can.",
++            )
+             self._log_audit(
+                 tenant_id=tenant_id,
+                 site_id=report.site_id,
+@@ -602,7 +642,10 @@
+         return {"status": "submitted", "shift_report_id": report.shift_report_id}
+ 
+     def _resolve_template_mode(self, tenant_id: str, site_id: str) -> str:
+-        config = self._cadence_config_provider(tenant_id, site_id)
++        try:
++            config = self._cadence_config_provider(tenant_id, site_id)
++        except Exception:
++            return "single"
+         shift_reports = config.get("shift_reports") if isinstance(config, Mapping) else None
+         if isinstance(shift_reports, Mapping):
+             value = shift_reports.get("template_mode")
+@@ -611,7 +654,10 @@
+         return "single"
+ 
+     def _resolve_claim_hold_mins(self, tenant_id: str, site_id: str) -> int:
+-        config = self._cadence_config_provider(tenant_id, site_id)
++        try:
++            config = self._cadence_config_provider(tenant_id, site_id)
++        except Exception:
++            return DEFAULT_CLAIM_HOLD_MINS
+         shift_reports = config.get("shift_reports") if isinstance(config, Mapping) else None
+         if isinstance(shift_reports, Mapping):
+             raw = shift_reports.get("claim_hold_mins")
+@@ -621,7 +667,11 @@
+                 return int(raw)
+         return DEFAULT_CLAIM_HOLD_MINS
+ 
+-    def _reopen_section_claim(self, section: ShiftReportSection, now: datetime) -> ShiftReportSection:
++    def _reopen_section_claim(
++        self,
++        section: ShiftReportSection,
++        now: datetime,
++    ) -> ShiftReportSection:
+         updated = ShiftReportSection(
+             tenant_id=section.tenant_id,
+             shift_report_id=section.shift_report_id,
+@@ -828,4 +878,7 @@
+         "boh": "BOH section",
+     }.get(section_type, "shift report")
+     date_label = report.service_date.isoformat()
+-    return f"You've claimed the {label} for {report.service_name} on {date_label}. Reply START when ready."
++    return (
++        f"You've claimed the {label} for {report.service_name} on {date_label}. "
++        "Reply START when ready."
++    )
+diff --git a/hospo_os/cadence_engine/shift_report_prompter.py b/hospo_os/cadence_engine/shift_report_prompter.py
+index 5a2243772e37117ed536a95e2731634dec839188..4a96db314b6edaac78feaefb9cd1222d8be2fc86
+--- a/hospo_os/cadence_engine/shift_report_prompter.py
++++ b/hospo_os/cadence_engine/shift_report_prompter.py
+@@ -9,6 +9,7 @@
+ from hospo_os.action_hub.config import get_effective_config
+ from hospo_os.action_hub.messaging_bindings import ChatBinding, ChatBindingStore
+ from hospo_os.cadence_engine.config import get_effective_cadence_config
++from hospo_os.cadence_engine.shift_report_flow import build_shift_report_claim_buttons
+ from hospo_os.telegram.client import TelegramClient
+ 
+ DAY_INDEX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+@@ -183,7 +184,17 @@
+         if existing:
+             continue
+         text = _build_prompt_text(plan)
+-        outbound = telegram_client.send_message(chat_id=plan.chat_id, text=text)
++        buttons = build_shift_report_claim_buttons(
++            site_id=plan.site_id,
++            service_date=plan.service_date,
++            service_name=plan.service_name,
++            section_type=plan.section_type,
++        )
++        outbound = telegram_client.send_message(
++            chat_id=plan.chat_id,
++            text=text,
++            reply_markup=buttons,
++        )
+         payload = _build_prompt_payload(plan, prompt_offset_mins, tz)
+         if pin_enabled:
+             if _try_pin(telegram_client, plan.chat_id, outbound.message_id):
+diff --git a/hospo_os/cadence_engine/telegram_inbound.py b/hospo_os/cadence_engine/telegram_inbound.py
+index c7767fe4735ab06779d745341705a531b05372d2..d22e204c5d335e54b8fefdb0759010fa631a097e
+--- a/hospo_os/cadence_engine/telegram_inbound.py
++++ b/hospo_os/cadence_engine/telegram_inbound.py
+@@ -15,6 +15,12 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
++from hospo_os.cadence_engine.shift_report_flow import (
++    InMemoryShiftReportSectionStore,
++    InMemoryShiftReportSessionStore,
++    InMemoryShiftReportStore,
++    ShiftReportFlowService,
++)
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
+@@ -22,6 +28,7 @@
+     build_telegram_update_key,
+ )
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+     TelegramApiFileClient,
+     TelegramFileClient,
+@@ -321,6 +328,8 @@
+         chat_bindings: ChatBindingStore,
+         audit_log: AuditLogStore,
+         telegram_file_client: TelegramFileClient | None = None,
++        telegram_client: TelegramClient | None = None,
++        shift_report_flow: ShiftReportFlowService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -330,6 +339,8 @@
+         self._chat_bindings = chat_bindings
+         self._audit_log = audit_log
+         self._telegram_files = telegram_file_client
++        self._telegram_client = telegram_client
++        self._shift_report_flow = shift_report_flow
+ 
+     def handle_update(
+         self,
+@@ -362,6 +373,7 @@
+             )
+ 
+         command_result: dict[str, Any] | None = None
++        dm_result: dict[str, Any] | None = None
+         resolved_site_id = site_id
+         chat_type: str | None = None
+         chat_id: str | None = None
+@@ -402,6 +414,13 @@
+                 update_id=update_id,
+                 message=message,
+             )
++            if text and chat_type == "private" and from_id and self._shift_report_flow is not None:
++                dm_result = self._shift_report_flow.handle_dm_message(
++                    tenant_id=tenant_id,
++                    actor_id=from_id,
++                    site_id=resolved_site_id,
++                    text=text,
++                )
+ 
+         messages = normalise_update(
+             tenant_id=tenant_id,
+@@ -431,6 +450,8 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        if dm_result:
++            response["shift_report_dm"] = dm_result
+         return response
+ 
+     def _handle_callback_update(
+@@ -522,6 +543,16 @@
+             if self._idempotency.check_and_record(message_key):
+                 recorded = self._source_messages.record(message_record)
+ 
++        shift_report_result: dict[str, Any] | None = None
++        if isinstance(data, str) and self._shift_report_flow is not None and actor_id:
++            shift_report_result = self._shift_report_flow.handle_claim_callback(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                callback_data=data,
++            )
++
+         return {
+             "ok": True,
+             "update_id": update_id,
+@@ -531,6 +562,7 @@
+                 "chat_id": chat_id,
+                 "site_id": resolved_site_id,
+             },
++            "shift_report": shift_report_result,
+         }
+ 
+     def _validate_secret(self, secret_token: str | None) -> None:
+@@ -869,13 +901,26 @@
+     telegram_files: TelegramFileClient | None = None
+     if bot_token:
+         telegram_files = TelegramApiFileClient(bot_token)
++    identity_store = IdentityStore()
++    audit_log = InMemoryAuditLogStore()
++    telegram_client = InMemoryTelegramClient()
++    shift_report_flow = ShiftReportFlowService(
++        report_store=InMemoryShiftReportStore(),
++        section_store=InMemoryShiftReportSectionStore(),
++        session_store=InMemoryShiftReportSessionStore(),
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        audit_log=audit_log,
++    )
+     return CadenceTelegramWebhookHandler(
+         settings=settings,
+         gcs=InMemoryGcsClient(),
+         idempotency=IdempotencyStore(),
+         source_messages=InMemorySourceMessageStore(),
+-        identity_store=IdentityStore(),
++        identity_store=identity_store,
+         chat_bindings=InMemoryChatBindingStore(),
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log,
+         telegram_file_client=telegram_files,
++        telegram_client=telegram_client,
++        shift_report_flow=shift_report_flow,
+     )
+diff --git a/hospo_os/tests/test_cadence_engine_shift_report_flow.py b/hospo_os/tests/test_cadence_engine_shift_report_flow.py
+index bce2465b7cebabb28160d6b296827dba5d9b3ec1..09a3537b85f4f8de5a6984e142bf50a748347f7b
+--- a/hospo_os/tests/test_cadence_engine_shift_report_flow.py
++++ b/hospo_os/tests/test_cadence_engine_shift_report_flow.py
+@@ -1,6 +1,6 @@
+ from __future__ import annotations
+ 
+-from datetime import date, datetime, timedelta, timezone
++from datetime import date, datetime, timezone
+ 
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+@@ -9,7 +9,6 @@
+     InMemoryShiftReportSessionStore,
+     InMemoryShiftReportStore,
+     ShiftReportFlowService,
+-    ShiftReportSection,
+     build_shift_report_claim_callback,
+     build_shift_report_id,
+ )
+@@ -179,6 +178,55 @@
+     assert report.submitted_at is not None
+ 
+ 
++def test_shift_report_claim_idempotent_for_same_actor() -> None:
++    identity = IdentityStore()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
++    telegram = InMemoryTelegramClient()
++    report_store = InMemoryShiftReportStore()
++    section_store = InMemoryShiftReportSectionStore()
++    flow = _build_flow(
++        identity=identity,
++        telegram=telegram,
++        report_store=report_store,
++        section_store=section_store,
++    )
++
++    callback_data = build_shift_report_claim_callback(
++        site_id="site-1",
++        service_date=date(2026, 1, 26),
++        service_name="dinner",
++        section_type="single",
++    )
++    first = flow.handle_claim_callback(
++        tenant_id="tenant-1",
++        site_id=None,
++        actor_id="42",
++        chat_id="-100",
++        callback_data=callback_data,
++        now=datetime(2026, 1, 26, 22, 30, tzinfo=timezone.utc),
++    )
++    second = flow.handle_claim_callback(
++        tenant_id="tenant-1",
++        site_id=None,
++        actor_id="42",
++        chat_id="-100",
++        callback_data=callback_data,
++        now=datetime(2026, 1, 26, 22, 31, tzinfo=timezone.utc),
++    )
++
++    assert first["status"] == "claimed"
++    assert second["status"] in {"already_claimed", "claimed"}
++    assert len(report_store.list_all()) == 1
++    assert len(section_store.list_all()) == 1
++
++
+ def test_claim_hold_reopens_once_without_spam() -> None:
+     identity = IdentityStore()
+     _seed_identity(
+@@ -202,11 +250,37 @@
+     )
+ 
+     report_id = build_shift_report_id("site-1", date(2026, 1, 26), "dinner")
+-    report_store.create(
+-        flow._report_store.create(
+-            flow._report_store.create  # type: ignore[attr-defined]
+-        )
++    flow.handle_claim_callback(
++        tenant_id="tenant-1",
++        site_id=None,
++        actor_id="42",
++        chat_id="-100",
++        callback_data=build_shift_report_claim_callback(
++            site_id="site-1",
++            service_date=date(2026, 1, 26),
++            service_name="dinner",
++            section_type="single",
++        ),
++        now=datetime(2026, 1, 26, 22, 0, tzinfo=timezone.utc),
+     )
+-    report_store.create(
+-        flow._report_store.create  # type: ignore[attr-defined]
++
++    reopened = flow.reopen_expired_claims(
++        tenant_id="tenant-1",
++        now=datetime(2026, 1, 26, 23, 5, tzinfo=timezone.utc),
++    )
++    assert reopened == 1
++    section = section_store.list_all()[0]
++    assert section.shift_report_id == report_id
++    assert section.status == "open"
++    assert section.claimed_by_user_id is None
++    assert section.claim_hold_notified_at is not None
++
++    reopened_again = flow.reopen_expired_claims(
++        tenant_id="tenant-1",
++        now=datetime(2026, 1, 26, 23, 10, tzinfo=timezone.utc),
+     )
++    assert reopened_again == 0
++
++    messages = telegram.list_sent()
++    expired_messages = [msg for msg in messages if "claim expired" in msg.text.lower()]
++    assert len(expired_messages) == 1
+diff --git a/hospo_os/tests/test_cadence_engine_shift_report_prompter.py b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+index c7cf13ab63bdc0eadf3bcca505bea33d59857c7e..4327ffa4bde3973daf690a1aef2631b7e9c307ae
+--- a/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
++++ b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+@@ -83,6 +83,9 @@
+     sent = telegram.list_sent()
+     assert len(sent) == 2
+     assert all(message.chat_id == "-100" for message in sent)
++    assert all(message.reply_markup for message in sent)
++    callback_data = [btn.callback_data for row in sent[0].reply_markup or [] for btn in row]
++    assert any(item.startswith("shift_report_claim|") for item in callback_data)
+ 
+     records = prompt_store.list_all()
+     assert len(records) == 2
+@@ -196,6 +199,7 @@
+     assert chats == {"-100", "-200"}
+     section_types = {record.payload_json["section_type"] for record in deliveries}
+     assert section_types == {"foh", "boh"}
++    assert all(message.reply_markup for message in telegram.list_sent())
+ 
+ 
+ def test_shift_report_prompter_pins_and_unpins_on_deadline() -> None:
+diff --git a/hospo_os/tests/test_cadence_engine_telegram_inbound.py b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+index cb795cc59292d9fc4af241c84217d48334373c5e..002c0e1c9b1c089e5fcb8df336099834b17cffcd
+--- a/hospo_os/tests/test_cadence_engine_telegram_inbound.py
++++ b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ import json
+-from datetime import datetime, timezone
++from datetime import date, datetime, timezone
+ 
+ from fastapi.testclient import TestClient
+ 
+@@ -10,6 +10,13 @@
+ from hospo_os.app import create_app
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore
++from hospo_os.cadence_engine.shift_report_flow import (
++    InMemoryShiftReportSectionStore,
++    InMemoryShiftReportSessionStore,
++    InMemoryShiftReportStore,
++    ShiftReportFlowService,
++    build_shift_report_claim_callback,
++)
+ from hospo_os.cadence_engine.telegram_inbound import (
+     CadenceTelegramWebhookHandler,
+     CadenceTelegramWebhookSettings,
+@@ -17,6 +24,7 @@
+ )
+ from hospo_os.idempotency.store import IdempotencyStore
+ from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient
+ from hospo_os.telegram.files import InMemoryTelegramFileClient
+ 
+ 
+@@ -62,6 +70,7 @@
+ def _build_client(
+     *,
+     telegram_files: InMemoryTelegramFileClient | None = None,
++    shift_report_flow: ShiftReportFlowService | None = None,
+ ) -> tuple[
+     TestClient,
+     InMemoryGcsClient,
+@@ -69,6 +78,7 @@
+     IdentityStore,
+     InMemoryChatBindingStore,
+     InMemoryAuditLogStore,
++    InMemoryTelegramClient,
+ ]:
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+@@ -76,6 +86,15 @@
+     identity = IdentityStore()
+     bindings = InMemoryChatBindingStore()
+     audit_log = InMemoryAuditLogStore()
++    telegram = InMemoryTelegramClient()
++    shift_report_flow = shift_report_flow or ShiftReportFlowService(
++        report_store=InMemoryShiftReportStore(),
++        section_store=InMemoryShiftReportSectionStore(),
++        session_store=InMemoryShiftReportSessionStore(),
++        telegram_client=telegram,
++        identity_store=identity,
++        audit_log=audit_log,
++    )
+     handler = CadenceTelegramWebhookHandler(
+         settings=CadenceTelegramWebhookSettings(
+             secret_token="secret",
+@@ -88,9 +107,11 @@
+         chat_bindings=bindings,
+         audit_log=audit_log,
+         telegram_file_client=telegram_files,
++        telegram_client=telegram,
++        shift_report_flow=shift_report_flow,
+     )
+     app = create_app(cadence_telegram_handler=handler)
+-    return TestClient(app), gcs, store, identity, bindings, audit_log
++    return TestClient(app), gcs, store, identity, bindings, audit_log, telegram
+ 
+ 
+ def _seed_identity(
+@@ -113,7 +134,7 @@
+ 
+ 
+ def test_cadence_telegram_webhook_happy_path_private_chat() -> None:
+-    client, gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update = _telegram_update(123, 999, text="Ping", chat_type="private")
+ 
+     response = client.post(
+@@ -147,7 +168,7 @@
+ 
+ 
+ def test_cadence_telegram_webhook_dedupes_update_id() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update = _telegram_update(100, 500, chat_type="private")
+ 
+     first = client.post(
+@@ -170,7 +191,7 @@
+ 
+ 
+ def test_cadence_telegram_webhook_dedupes_provider_message_id() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update_one = _telegram_update(201, 700, chat_type="private")
+     update_two = _telegram_update(202, 700, text="Replay", chat_type="private")
+ 
+@@ -194,7 +215,7 @@
+ 
+ def test_cadence_telegram_voice_note_downloads_and_metadata() -> None:
+     telegram_files = InMemoryTelegramFileClient({"voice-1": b"voice-bytes"})
+-    client, gcs, store, _identity, _bindings, _audit_log = _build_client(
++    client, gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client(
+         telegram_files=telegram_files
+     )
+     update = {
+@@ -239,7 +260,7 @@
+ 
+ 
+ def test_bind_command_creates_chat_binding() -> None:
+-    client, _gcs, store, identity, bindings, audit_log = _build_client()
++    client, _gcs, store, identity, bindings, audit_log, _telegram = _build_client()
+     _seed_identity(
+         identity,
+         tenant_id="tenant-1",
+@@ -276,7 +297,7 @@
+ 
+ 
+ def test_unbound_group_chat_does_not_set_site_id() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update = _telegram_update(403, 903, text="hello")
+ 
+     response = client.post(
+@@ -293,7 +314,7 @@
+ 
+ 
+ def test_callback_query_unbound_group_ignored() -> None:
+-    client, _gcs, store, _identity, _bindings, audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, audit_log, _telegram = _build_client()
+     update = _telegram_callback_update(900, "cb-1")
+ 
+     response = client.post(
+@@ -312,7 +333,7 @@
+ 
+ 
+ def test_callback_query_private_chat_records_message() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update = _telegram_callback_update(901, "cb-2", chat_type="private", chat_id=42)
+ 
+     response = client.post(
+@@ -332,3 +353,45 @@
+     assert message.message_kind == "callback_query"
+     assert message.message_text == "claim:shift-1"
+     assert message.site_id == "site-1"
++
++
++def test_shift_report_claim_callback_starts_dm_flow() -> None:
++    client, _gcs, _store, identity, bindings, _audit_log, telegram = _build_client()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++    claim_data = build_shift_report_claim_callback(
++        site_id="site-1",
++        service_date=date(2026, 1, 26),
++        service_name="dinner",
++        section_type="single",
++    )
++    update = _telegram_callback_update(902, "cb-claim", data=claim_data)
++
++    response = client.post(
++        "/integrations/telegram/cadence/webhook",
++        params={"tenant_id": "tenant-1"},
++        headers={"x-telegram-bot-api-secret-token": "secret"},
++        json=update,
++    )
++
++    assert response.status_code == 200
++    payload = response.json()
++    assert payload["shift_report"]["status"] == "claimed"
++
++    dm_messages = [msg for msg in telegram.list_sent() if msg.chat_id == "42"]
++    assert len(dm_messages) == 1
++    assert "Reply START" in dm_messages[0].text
+
+
+thinking
+**Confirming final commit capture**
+
+The first commit's summary is already recorded; I'll verify the current HEAD commit hash and message for completeness but keep the main reference to the initial commit in the progress log.
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 55ms:
+ M .ralph/runs/run-20260128-075145-63985-iter-1.log
+file update:
+diff --git a/hospo_os/cadence_engine/shift_report_flow.py b/hospo_os/cadence_engine/shift_report_flow.py
+index b9f61a269408865d1430b5a77c8df73eeed22f60..90066f44a7235184361ca1e97324a3d1370c1d50
+--- a/hospo_os/cadence_engine/shift_report_flow.py
++++ b/hospo_os/cadence_engine/shift_report_flow.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import date, datetime, timedelta, timezone
+-from typing import Any, Callable, Iterable, Mapping
++from typing import Any, Callable, Mapping
+ from urllib.parse import quote, unquote
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+@@ -97,7 +97,12 @@
+     def create(self, section: ShiftReportSection) -> ShiftReportSection:
+         raise NotImplementedError
+ 
+-    def get(self, tenant_id: str, shift_report_id: str, section_id: str) -> ShiftReportSection | None:
++    def get(
++        self,
++        tenant_id: str,
++        shift_report_id: str,
++        section_id: str,
++    ) -> ShiftReportSection | None:
+         raise NotImplementedError
+ 
+     def update(self, section: ShiftReportSection) -> ShiftReportSection:
+@@ -106,7 +111,11 @@
+     def list_all(self) -> list[ShiftReportSection]:
+         raise NotImplementedError
+ 
+-    def list_by_shift_report(self, tenant_id: str, shift_report_id: str) -> list[ShiftReportSection]:
++    def list_by_shift_report(
++        self,
++        tenant_id: str,
++        shift_report_id: str,
++    ) -> list[ShiftReportSection]:
+         raise NotImplementedError
+ 
+     def find_active_by_user(self, tenant_id: str, user_id: str) -> ShiftReportSection | None:
+@@ -157,7 +166,12 @@
+         self._sections[key] = section
+         return section
+ 
+-    def get(self, tenant_id: str, shift_report_id: str, section_id: str) -> ShiftReportSection | None:
++    def get(
++        self,
++        tenant_id: str,
++        shift_report_id: str,
++        section_id: str,
++    ) -> ShiftReportSection | None:
+         return self._sections.get((tenant_id, shift_report_id, section_id))
+ 
+     def update(self, section: ShiftReportSection) -> ShiftReportSection:
+@@ -167,7 +181,11 @@
+     def list_all(self) -> list[ShiftReportSection]:
+         return list(self._sections.values())
+ 
+-    def list_by_shift_report(self, tenant_id: str, shift_report_id: str) -> list[ShiftReportSection]:
++    def list_by_shift_report(
++        self,
++        tenant_id: str,
++        shift_report_id: str,
++    ) -> list[ShiftReportSection]:
+         return [
+             section
+             for section in self._sections.values()
+@@ -188,7 +206,9 @@
+             return None
+         candidates.sort(
+             key=lambda section: (
+-                section.started_at or section.claimed_at or datetime.min.replace(tzinfo=timezone.utc)
++                section.started_at
++                or section.claimed_at
++                or datetime.min.replace(tzinfo=timezone.utc)
+             ),
+             reverse=True,
+         )
+@@ -261,10 +281,17 @@
+             return {"status": "denied", "reason": "site_scope"}
+ 
+         now_utc = _ensure_utc(now)
+-        shift_report_id = build_shift_report_id(resolved_site, claim.service_date, claim.service_name)
++        shift_report_id = build_shift_report_id(
++            resolved_site,
++            claim.service_date,
++            claim.service_name,
++        )
+         template_mode = self._resolve_template_mode(tenant_id, resolved_site)
+ 
+         report = self._report_store.get(tenant_id, shift_report_id)
++        if report and report.submitted_at:
++            self._send_dm(actor_id, "This shift report has already been submitted.")
++            return {"status": "already_submitted", "shift_report_id": shift_report_id}
+         if not report:
+             report = ShiftReportInstance(
+                 tenant_id=tenant_id,
+@@ -377,11 +404,21 @@
+         session = self._session_store.peek(tenant_id, actor_id)
+         section = None
+         if session:
+-            section = self._section_store.get(tenant_id, session.shift_report_id, session.section_id)
++            section = self._section_store.get(
++                tenant_id,
++                session.shift_report_id,
++                session.section_id,
++            )
+         if not section:
+             section = self._section_store.find_active_by_user(tenant_id, binding.hospo_user_id)
+             if section:
+-                self._ensure_session(actor_id, tenant_id, section.shift_report_id, section.section_id, now_utc)
++                self._ensure_session(
++                    actor_id,
++                    tenant_id,
++                    section.shift_report_id,
++                    section.section_id,
++                    now_utc,
++                )
+ 
+         if not section:
+             self._send_dm(actor_id, "No active shift report claim found.")
+@@ -450,7 +487,10 @@
+                 continue
+             updated = self._reopen_section_claim(section, now_utc)
+             reopened += 1
+-            self._send_group_message(updated.prompt_chat_id, "Shift report claim expired — please claim if you can.")
++            self._send_group_message(
++                updated.prompt_chat_id,
++                "Shift report claim expired — please claim if you can.",
++            )
+             self._log_audit(
+                 tenant_id=tenant_id,
+                 site_id=report.site_id,
+@@ -602,7 +642,10 @@
+         return {"status": "submitted", "shift_report_id": report.shift_report_id}
+ 
+     def _resolve_template_mode(self, tenant_id: str, site_id: str) -> str:
+-        config = self._cadence_config_provider(tenant_id, site_id)
++        try:
++            config = self._cadence_config_provider(tenant_id, site_id)
++        except Exception:
++            return "single"
+         shift_reports = config.get("shift_reports") if isinstance(config, Mapping) else None
+         if isinstance(shift_reports, Mapping):
+             value = shift_reports.get("template_mode")
+@@ -611,7 +654,10 @@
+         return "single"
+ 
+     def _resolve_claim_hold_mins(self, tenant_id: str, site_id: str) -> int:
+-        config = self._cadence_config_provider(tenant_id, site_id)
++        try:
++            config = self._cadence_config_provider(tenant_id, site_id)
++        except Exception:
++            return DEFAULT_CLAIM_HOLD_MINS
+         shift_reports = config.get("shift_reports") if isinstance(config, Mapping) else None
+         if isinstance(shift_reports, Mapping):
+             raw = shift_reports.get("claim_hold_mins")
+@@ -621,7 +667,11 @@
+                 return int(raw)
+         return DEFAULT_CLAIM_HOLD_MINS
+ 
+-    def _reopen_section_claim(self, section: ShiftReportSection, now: datetime) -> ShiftReportSection:
++    def _reopen_section_claim(
++        self,
++        section: ShiftReportSection,
++        now: datetime,
++    ) -> ShiftReportSection:
+         updated = ShiftReportSection(
+             tenant_id=section.tenant_id,
+             shift_report_id=section.shift_report_id,
+@@ -828,4 +878,7 @@
+         "boh": "BOH section",
+     }.get(section_type, "shift report")
+     date_label = report.service_date.isoformat()
+-    return f"You've claimed the {label} for {report.service_name} on {date_label}. Reply START when ready."
++    return (
++        f"You've claimed the {label} for {report.service_name} on {date_label}. "
++        "Reply START when ready."
++    )
+diff --git a/hospo_os/cadence_engine/shift_report_prompter.py b/hospo_os/cadence_engine/shift_report_prompter.py
+index 5a2243772e37117ed536a95e2731634dec839188..4a96db314b6edaac78feaefb9cd1222d8be2fc86
+--- a/hospo_os/cadence_engine/shift_report_prompter.py
++++ b/hospo_os/cadence_engine/shift_report_prompter.py
+@@ -9,6 +9,7 @@
+ from hospo_os.action_hub.config import get_effective_config
+ from hospo_os.action_hub.messaging_bindings import ChatBinding, ChatBindingStore
+ from hospo_os.cadence_engine.config import get_effective_cadence_config
++from hospo_os.cadence_engine.shift_report_flow import build_shift_report_claim_buttons
+ from hospo_os.telegram.client import TelegramClient
+ 
+ DAY_INDEX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+@@ -183,7 +184,17 @@
+         if existing:
+             continue
+         text = _build_prompt_text(plan)
+-        outbound = telegram_client.send_message(chat_id=plan.chat_id, text=text)
++        buttons = build_shift_report_claim_buttons(
++            site_id=plan.site_id,
++            service_date=plan.service_date,
++            service_name=plan.service_name,
++            section_type=plan.section_type,
++        )
++        outbound = telegram_client.send_message(
++            chat_id=plan.chat_id,
++            text=text,
++            reply_markup=buttons,
++        )
+         payload = _build_prompt_payload(plan, prompt_offset_mins, tz)
+         if pin_enabled:
+             if _try_pin(telegram_client, plan.chat_id, outbound.message_id):
+diff --git a/hospo_os/cadence_engine/telegram_inbound.py b/hospo_os/cadence_engine/telegram_inbound.py
+index c7767fe4735ab06779d745341705a531b05372d2..d22e204c5d335e54b8fefdb0759010fa631a097e
+--- a/hospo_os/cadence_engine/telegram_inbound.py
++++ b/hospo_os/cadence_engine/telegram_inbound.py
+@@ -15,6 +15,12 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
++from hospo_os.cadence_engine.shift_report_flow import (
++    InMemoryShiftReportSectionStore,
++    InMemoryShiftReportSessionStore,
++    InMemoryShiftReportStore,
++    ShiftReportFlowService,
++)
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
+@@ -22,6 +28,7 @@
+     build_telegram_update_key,
+ )
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+     TelegramApiFileClient,
+     TelegramFileClient,
+@@ -321,6 +328,8 @@
+         chat_bindings: ChatBindingStore,
+         audit_log: AuditLogStore,
+         telegram_file_client: TelegramFileClient | None = None,
++        telegram_client: TelegramClient | None = None,
++        shift_report_flow: ShiftReportFlowService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -330,6 +339,8 @@
+         self._chat_bindings = chat_bindings
+         self._audit_log = audit_log
+         self._telegram_files = telegram_file_client
++        self._telegram_client = telegram_client
++        self._shift_report_flow = shift_report_flow
+ 
+     def handle_update(
+         self,
+@@ -362,6 +373,7 @@
+             )
+ 
+         command_result: dict[str, Any] | None = None
++        dm_result: dict[str, Any] | None = None
+         resolved_site_id = site_id
+         chat_type: str | None = None
+         chat_id: str | None = None
+@@ -402,6 +414,13 @@
+                 update_id=update_id,
+                 message=message,
+             )
++            if text and chat_type == "private" and from_id and self._shift_report_flow is not None:
++                dm_result = self._shift_report_flow.handle_dm_message(
++                    tenant_id=tenant_id,
++                    actor_id=from_id,
++                    site_id=resolved_site_id,
++                    text=text,
++                )
+ 
+         messages = normalise_update(
+             tenant_id=tenant_id,
+@@ -431,6 +450,8 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        if dm_result:
++            response["shift_report_dm"] = dm_result
+         return response
+ 
+     def _handle_callback_update(
+@@ -522,6 +543,16 @@
+             if self._idempotency.check_and_record(message_key):
+                 recorded = self._source_messages.record(message_record)
+ 
++        shift_report_result: dict[str, Any] | None = None
++        if isinstance(data, str) and self._shift_report_flow is not None and actor_id:
++            shift_report_result = self._shift_report_flow.handle_claim_callback(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                callback_data=data,
++            )
++
+         return {
+             "ok": True,
+             "update_id": update_id,
+@@ -531,6 +562,7 @@
+                 "chat_id": chat_id,
+                 "site_id": resolved_site_id,
+             },
++            "shift_report": shift_report_result,
+         }
+ 
+     def _validate_secret(self, secret_token: str | None) -> None:
+@@ -869,13 +901,26 @@
+     telegram_files: TelegramFileClient | None = None
+     if bot_token:
+         telegram_files = TelegramApiFileClient(bot_token)
++    identity_store = IdentityStore()
++    audit_log = InMemoryAuditLogStore()
++    telegram_client = InMemoryTelegramClient()
++    shift_report_flow = ShiftReportFlowService(
++        report_store=InMemoryShiftReportStore(),
++        section_store=InMemoryShiftReportSectionStore(),
++        session_store=InMemoryShiftReportSessionStore(),
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        audit_log=audit_log,
++    )
+     return CadenceTelegramWebhookHandler(
+         settings=settings,
+         gcs=InMemoryGcsClient(),
+         idempotency=IdempotencyStore(),
+         source_messages=InMemorySourceMessageStore(),
+-        identity_store=IdentityStore(),
++        identity_store=identity_store,
+         chat_bindings=InMemoryChatBindingStore(),
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log,
+         telegram_file_client=telegram_files,
++        telegram_client=telegram_client,
++        shift_report_flow=shift_report_flow,
+     )
+diff --git a/hospo_os/tests/test_cadence_engine_shift_report_flow.py b/hospo_os/tests/test_cadence_engine_shift_report_flow.py
+index bce2465b7cebabb28160d6b296827dba5d9b3ec1..09a3537b85f4f8de5a6984e142bf50a748347f7b
+--- a/hospo_os/tests/test_cadence_engine_shift_report_flow.py
++++ b/hospo_os/tests/test_cadence_engine_shift_report_flow.py
+@@ -1,6 +1,6 @@
+ from __future__ import annotations
+ 
+-from datetime import date, datetime, timedelta, timezone
++from datetime import date, datetime, timezone
+ 
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+@@ -9,7 +9,6 @@
+     InMemoryShiftReportSessionStore,
+     InMemoryShiftReportStore,
+     ShiftReportFlowService,
+-    ShiftReportSection,
+     build_shift_report_claim_callback,
+     build_shift_report_id,
+ )
+@@ -179,6 +178,55 @@
+     assert report.submitted_at is not None
+ 
+ 
++def test_shift_report_claim_idempotent_for_same_actor() -> None:
++    identity = IdentityStore()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
++    telegram = InMemoryTelegramClient()
++    report_store = InMemoryShiftReportStore()
++    section_store = InMemoryShiftReportSectionStore()
++    flow = _build_flow(
++        identity=identity,
++        telegram=telegram,
++        report_store=report_store,
++        section_store=section_store,
++    )
++
++    callback_data = build_shift_report_claim_callback(
++        site_id="site-1",
++        service_date=date(2026, 1, 26),
++        service_name="dinner",
++        section_type="single",
++    )
++    first = flow.handle_claim_callback(
++        tenant_id="tenant-1",
++        site_id=None,
++        actor_id="42",
++        chat_id="-100",
++        callback_data=callback_data,
++        now=datetime(2026, 1, 26, 22, 30, tzinfo=timezone.utc),
++    )
++    second = flow.handle_claim_callback(
++        tenant_id="tenant-1",
++        site_id=None,
++        actor_id="42",
++        chat_id="-100",
++        callback_data=callback_data,
++        now=datetime(2026, 1, 26, 22, 31, tzinfo=timezone.utc),
++    )
++
++    assert first["status"] == "claimed"
++    assert second["status"] in {"already_claimed", "claimed"}
++    assert len(report_store.list_all()) == 1
++    assert len(section_store.list_all()) == 1
++
++
+ def test_claim_hold_reopens_once_without_spam() -> None:
+     identity = IdentityStore()
+     _seed_identity(
+@@ -202,11 +250,37 @@
+     )
+ 
+     report_id = build_shift_report_id("site-1", date(2026, 1, 26), "dinner")
+-    report_store.create(
+-        flow._report_store.create(
+-            flow._report_store.create  # type: ignore[attr-defined]
+-        )
++    flow.handle_claim_callback(
++        tenant_id="tenant-1",
++        site_id=None,
++        actor_id="42",
++        chat_id="-100",
++        callback_data=build_shift_report_claim_callback(
++            site_id="site-1",
++            service_date=date(2026, 1, 26),
++            service_name="dinner",
++            section_type="single",
++        ),
++        now=datetime(2026, 1, 26, 22, 0, tzinfo=timezone.utc),
+     )
+-    report_store.create(
+-        flow._report_store.create  # type: ignore[attr-defined]
++
++    reopened = flow.reopen_expired_claims(
++        tenant_id="tenant-1",
++        now=datetime(2026, 1, 26, 23, 5, tzinfo=timezone.utc),
++    )
++    assert reopened == 1
++    section = section_store.list_all()[0]
++    assert section.shift_report_id == report_id
++    assert section.status == "open"
++    assert section.claimed_by_user_id is None
++    assert section.claim_hold_notified_at is not None
++
++    reopened_again = flow.reopen_expired_claims(
++        tenant_id="tenant-1",
++        now=datetime(2026, 1, 26, 23, 10, tzinfo=timezone.utc),
+     )
++    assert reopened_again == 0
++
++    messages = telegram.list_sent()
++    expired_messages = [msg for msg in messages if "claim expired" in msg.text.lower()]
++    assert len(expired_messages) == 1
+diff --git a/hospo_os/tests/test_cadence_engine_shift_report_prompter.py b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+index c7cf13ab63bdc0eadf3bcca505bea33d59857c7e..4327ffa4bde3973daf690a1aef2631b7e9c307ae
+--- a/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
++++ b/hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+@@ -83,6 +83,9 @@
+     sent = telegram.list_sent()
+     assert len(sent) == 2
+     assert all(message.chat_id == "-100" for message in sent)
++    assert all(message.reply_markup for message in sent)
++    callback_data = [btn.callback_data for row in sent[0].reply_markup or [] for btn in row]
++    assert any(item.startswith("shift_report_claim|") for item in callback_data)
+ 
+     records = prompt_store.list_all()
+     assert len(records) == 2
+@@ -196,6 +199,7 @@
+     assert chats == {"-100", "-200"}
+     section_types = {record.payload_json["section_type"] for record in deliveries}
+     assert section_types == {"foh", "boh"}
++    assert all(message.reply_markup for message in telegram.list_sent())
+ 
+ 
+ def test_shift_report_prompter_pins_and_unpins_on_deadline() -> None:
+diff --git a/hospo_os/tests/test_cadence_engine_telegram_inbound.py b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+index cb795cc59292d9fc4af241c84217d48334373c5e..002c0e1c9b1c089e5fcb8df336099834b17cffcd
+--- a/hospo_os/tests/test_cadence_engine_telegram_inbound.py
++++ b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ import json
+-from datetime import datetime, timezone
++from datetime import date, datetime, timezone
+ 
+ from fastapi.testclient import TestClient
+ 
+@@ -10,6 +10,13 @@
+ from hospo_os.app import create_app
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore
++from hospo_os.cadence_engine.shift_report_flow import (
++    InMemoryShiftReportSectionStore,
++    InMemoryShiftReportSessionStore,
++    InMemoryShiftReportStore,
++    ShiftReportFlowService,
++    build_shift_report_claim_callback,
++)
+ from hospo_os.cadence_engine.telegram_inbound import (
+     CadenceTelegramWebhookHandler,
+     CadenceTelegramWebhookSettings,
+@@ -17,6 +24,7 @@
+ )
+ from hospo_os.idempotency.store import IdempotencyStore
+ from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient
+ from hospo_os.telegram.files import InMemoryTelegramFileClient
+ 
+ 
+@@ -62,6 +70,7 @@
+ def _build_client(
+     *,
+     telegram_files: InMemoryTelegramFileClient | None = None,
++    shift_report_flow: ShiftReportFlowService | None = None,
+ ) -> tuple[
+     TestClient,
+     InMemoryGcsClient,
+@@ -69,6 +78,7 @@
+     IdentityStore,
+     InMemoryChatBindingStore,
+     InMemoryAuditLogStore,
++    InMemoryTelegramClient,
+ ]:
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+@@ -76,6 +86,15 @@
+     identity = IdentityStore()
+     bindings = InMemoryChatBindingStore()
+     audit_log = InMemoryAuditLogStore()
++    telegram = InMemoryTelegramClient()
++    shift_report_flow = shift_report_flow or ShiftReportFlowService(
++        report_store=InMemoryShiftReportStore(),
++        section_store=InMemoryShiftReportSectionStore(),
++        session_store=InMemoryShiftReportSessionStore(),
++        telegram_client=telegram,
++        identity_store=identity,
++        audit_log=audit_log,
++    )
+     handler = CadenceTelegramWebhookHandler(
+         settings=CadenceTelegramWebhookSettings(
+             secret_token="secret",
+@@ -88,9 +107,11 @@
+         chat_bindings=bindings,
+         audit_log=audit_log,
+         telegram_file_client=telegram_files,
++        telegram_client=telegram,
++        shift_report_flow=shift_report_flow,
+     )
+     app = create_app(cadence_telegram_handler=handler)
+-    return TestClient(app), gcs, store, identity, bindings, audit_log
++    return TestClient(app), gcs, store, identity, bindings, audit_log, telegram
+ 
+ 
+ def _seed_identity(
+@@ -113,7 +134,7 @@
+ 
+ 
+ def test_cadence_telegram_webhook_happy_path_private_chat() -> None:
+-    client, gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update = _telegram_update(123, 999, text="Ping", chat_type="private")
+ 
+     response = client.post(
+@@ -147,7 +168,7 @@
+ 
+ 
+ def test_cadence_telegram_webhook_dedupes_update_id() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update = _telegram_update(100, 500, chat_type="private")
+ 
+     first = client.post(
+@@ -170,7 +191,7 @@
+ 
+ 
+ def test_cadence_telegram_webhook_dedupes_provider_message_id() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update_one = _telegram_update(201, 700, chat_type="private")
+     update_two = _telegram_update(202, 700, text="Replay", chat_type="private")
+ 
+@@ -194,7 +215,7 @@
+ 
+ def test_cadence_telegram_voice_note_downloads_and_metadata() -> None:
+     telegram_files = InMemoryTelegramFileClient({"voice-1": b"voice-bytes"})
+-    client, gcs, store, _identity, _bindings, _audit_log = _build_client(
++    client, gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client(
+         telegram_files=telegram_files
+     )
+     update = {
+@@ -239,7 +260,7 @@
+ 
+ 
+ def test_bind_command_creates_chat_binding() -> None:
+-    client, _gcs, store, identity, bindings, audit_log = _build_client()
++    client, _gcs, store, identity, bindings, audit_log, _telegram = _build_client()
+     _seed_identity(
+         identity,
+         tenant_id="tenant-1",
+@@ -276,7 +297,7 @@
+ 
+ 
+ def test_unbound_group_chat_does_not_set_site_id() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update = _telegram_update(403, 903, text="hello")
+ 
+     response = client.post(
+@@ -293,7 +314,7 @@
+ 
+ 
+ def test_callback_query_unbound_group_ignored() -> None:
+-    client, _gcs, store, _identity, _bindings, audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, audit_log, _telegram = _build_client()
+     update = _telegram_callback_update(900, "cb-1")
+ 
+     response = client.post(
+@@ -312,7 +333,7 @@
+ 
+ 
+ def test_callback_query_private_chat_records_message() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log = _build_client()
++    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+     update = _telegram_callback_update(901, "cb-2", chat_type="private", chat_id=42)
+ 
+     response = client.post(
+@@ -332,3 +353,45 @@
+     assert message.message_kind == "callback_query"
+     assert message.message_text == "claim:shift-1"
+     assert message.site_id == "site-1"
++
++
++def test_shift_report_claim_callback_starts_dm_flow() -> None:
++    client, _gcs, _store, identity, bindings, _audit_log, telegram = _build_client()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
++    bindings.bind(
++        tenant_id="tenant-1",
++        provider="telegram",
++        chat_id="-100",
++        site_id="site-1",
++        chat_purpose="site_managers",
++        created_by="system",
++    )
++    claim_data = build_shift_report_claim_callback(
++        site_id="site-1",
++        service_date=date(2026, 1, 26),
++        service_name="dinner",
++        section_type="single",
++    )
++    update = _telegram_callback_update(902, "cb-claim", data=claim_data)
++
++    response = client.post(
++        "/integrations/telegram/cadence/webhook",
++        params={"tenant_id": "tenant-1"},
++        headers={"x-telegram-bot-api-secret-token": "secret"},
++        json=update,
++    )
++
++    assert response.status_code == 200
++    payload = response.json()
++    assert payload["shift_report"]["status"] == "claimed"
++
++    dm_messages = [msg for msg in telegram.list_sent() if msg.chat_id == "42"]
++    assert len(dm_messages) == 1
++    assert "Reply START" in dm_messages[0].text
+
+
+
+thinking
+**Observing run log auto-updates**
+
+The run log changes after committing, likely due to automatic updates by the system after shell commands, making it hard to keep the repo clean; I'll need to capture and commit the final stable run log state and then avoid further changes.
+thinking
+**Planning final run log commit**
+
+The run log keeps updating with every command, so I'll wait to stage and commit it last, minimizing commands afterward to keep the repo clean; a dedicated third commit updating only the run log with an appropriate message will close out the process.
+exec
+/bin/zsh -lc 'git add .ralph/runs/run-20260128-075145-63985-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
