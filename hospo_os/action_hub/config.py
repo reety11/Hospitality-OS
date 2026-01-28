@@ -64,3 +64,16 @@ def get_effective_action_hub_policy(tenant_id: str, site_id: str) -> dict[str, A
     if not isinstance(policy, dict):
         raise ConfigValidationError("Missing agents.action_hub policy in effective config")
     return policy
+
+
+def get_effective_config(tenant_id: str, site_id: str) -> dict[str, Any]:
+    """Load tenant/site configs, validate schemas, and return merged config."""
+
+    tenant_path, site_path = _config_paths(site_id)
+    schema_dir = _schema_dir()
+    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
+    site_schema = schema_dir / "site_config.schema.latest.json"
+
+    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
+    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
+    return loaded.effective
