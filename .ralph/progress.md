@@ -122,3 +122,42 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - **Learnings for future iterations:**
   - ./scripts/validate.sh runs formatting and pytest checks for this repo.
 ---
+## [2026-01-28 00:03:18] - AH-006: Telegram chat binding flow: /bind command creates messaging_chat_bindings safely
+Thread: 
+Run: 20260127-235014-53198 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260127-235014-53198-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260127-235014-53198-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 5e23ae9 feat(action-hub): add /bind chat binding flow
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260127-235014-53198-1.md
+  - .ralph/.tmp/story-20260127-235014-53198-1.json
+  - .ralph/.tmp/story-20260127-235014-53198-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260127-234230-51808-iter-1.log
+  - .ralph/runs/run-20260127-234230-51808-iter-1.md
+  - .ralph/runs/run-20260127-235014-53198-iter-1.log
+  - hospo_os/action_hub/messaging_bindings.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/audit_log.py
+  - hospo_os/tests/test_action_hub_telegram_inbound.py
+  - ralph/prd_action_hub_v0.2.3.json
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+  - ralph/prd_onboarding_v0.1.2_loop.json
+  - ralph/prd_org_memory_v0.1.1_loop.json
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented
+  - Added a chat binding store and audit log store to support /bind handling.
+  - Enforced RBAC + identity checks for /bind in group chats with audit logging for denials.
+  - Resolved group chat site_id via bindings so unbound chats remain ingested without drafts.
+  - Added webhook tests for binding success/denial and unbound group chat behavior.
+- **Learnings for future iterations:**
+  - ./scripts/validate.sh enforces ruff format and pytest together.
+  - Group chat site_id resolution now prefers chat bindings over query params.
+---
