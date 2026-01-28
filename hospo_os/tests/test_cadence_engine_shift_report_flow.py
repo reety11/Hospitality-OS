@@ -1021,10 +1021,7 @@ def test_shift_report_final_review_includes_edit_buttons() -> None:
     assert "Follow Ups / Actions" in review_message.text
     buttons = review_message.reply_markup or []
     edit_callbacks = [
-        button.callback_data
-        for row in buttons
-        for button in row
-        if button.text.startswith("Edit")
+        button.callback_data for row in buttons for button in row if button.text.startswith("Edit")
     ]
     assert edit_callbacks
 
@@ -1090,9 +1087,7 @@ def test_shift_report_review_allows_edit_and_keeps_audio_evidence() -> None:
 
     review_message = telegram.list_sent()[-1]
     buttons = review_message.reply_markup or []
-    assert any(
-        button.text == "Re-record" for row in buttons for button in row
-    )
+    assert any(button.text == "Re-record" for row in buttons for button in row)
 
     report = report_store.list_all()[0]
     section = section_store.list_all()[0]

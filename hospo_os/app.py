@@ -87,7 +87,7 @@ def create_app(
 
     @app.get("/healthz")
     def healthz() -> dict:
-        return {"ok": True, "agent": "cadence_engine"}
+        return {"ok": True}
 
     @app.post("/integrations/telegram/webhook")
     async def telegram_webhook(

@@ -1844,7 +1844,12 @@ class ShiftReportFlowService:
 
         answers = _normalise_module_answers(section.module_answers_json)
         audio_refs = _normalise_audio_refs(section.audio_refs_json)
-        review_text = _build_review_text(report=report, section=section, modules=modules, answers=answers)
+        review_text = _build_review_text(
+            report=report,
+            section=section,
+            modules=modules,
+            answers=answers,
+        )
         voice_settings = self._resolve_voice_settings(report.tenant_id, report.site_id)
         buttons = _build_review_buttons(
             report=report,
