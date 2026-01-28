@@ -1136,3 +1136,41 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Useful context
   - Sharing forecast actuals/versions stores keeps weekly review snapshots consistent.
 ---
+## [2026-01-28 13:01:33] - CE-013: Observability + prove-it-works metrics surfaces (completion rates, latency, accuracy)
+Thread: 
+Run: 20260128-120230-13135 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-120230-13135-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-120230-13135-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: f727c39 feat(cadence): add metrics rollup and alerts
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/app.py
+  - hospo_os/cadence_engine/booking_pace.py
+  - hospo_os/cadence_engine/metrics.py
+  - hospo_os/cadence_engine/shift_report_flow.py
+  - hospo_os/cadence_engine/telegram_inbound.py
+  - hospo_os/tests/test_action_hub_metrics.py
+  - hospo_os/tests/test_cadence_engine_metrics.py
+  - hospo_os/tests/test_cadence_engine_telegram_inbound.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-113522-8322-iter-1.log
+  - .ralph/runs/run-20260128-113522-8322-iter-1.md
+  - .ralph/runs/run-20260128-120230-13135-iter-1.log
+  - .ralph/.tmp/prompt-20260128-120230-13135-1.md
+  - .ralph/.tmp/story-20260128-120230-13135-1.json
+  - .ralph/.tmp/story-20260128-120230-13135-1.md
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+- What was implemented
+  - Added cadence metrics service + /cadence/metrics endpoint with weekly rollups and alerts.
+  - Logged STT and booking snapshot failures for monitoring; captured voice metadata for latency/spend.
+  - Added cadence metrics + cleanroom E2E tests; made action hub alert tests time-robust.
+- **Learnings for future iterations:**
+  - Patterns discovered: keep alert tests relative to runtime `now`.
+  - Gotchas encountered: week-start alignment matters for forecast/review metrics.
+  - Useful context: cadence metrics prefer prompt logs but fall back to stored sections.
+---
