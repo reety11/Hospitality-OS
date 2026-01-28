@@ -501,3 +501,43 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Home panel is a safe fallback response for unrecognized DM text.
   - Run logs can change after commit; plan a final log-only commit.
 ---
+## [2026-01-28 04:19:36] - AH-017: TelegramMessageBuilder (shared) enforcing message limits + pagination
+Thread: 
+Run: 20260128-040127-11524 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-040127-11524-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-040127-11524-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: ab5011a feat(telegram): enforce message limits; ce32117 chore(ralph): update run log
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-040127-11524-1.md
+  - .ralph/.tmp/story-20260128-040127-11524-1.json
+  - .ralph/.tmp/story-20260128-040127-11524-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-033034-6636-iter-1.log
+  - .ralph/runs/run-20260128-033034-6636-iter-1.md
+  - .ralph/runs/run-20260128-040127-11524-iter-1.log
+  - hospo_os/action_hub/reminders.py
+  - hospo_os/action_hub/telegram_alerts.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/action_hub/telegram_tasks.py
+  - hospo_os/action_hub/telegram_triage.py
+  - hospo_os/telegram/client.py
+  - hospo_os/telegram/message_builder.py
+  - hospo_os/tests/fixtures/telegram/oversized_message.txt
+  - hospo_os/tests/test_action_hub_telegram_alerts.py
+  - hospo_os/tests/test_telegram_message_builder.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Added shared TelegramMessageBuilder truncation with view-more links and markdown escaping coverage.
+  - Enforced message length checks in Telegram client sends/edits and reused builder pagination in list renderers.
+  - Added oversized payload fixture and tests to validate truncation behavior.
+- **Learnings for future iterations:**
+  - Run logs update after commands; plan a final log-only commit.
+  - Avoid pre-chunking digests so truncation can add view-more links.
+  - Formatter runs can touch unrelated files; batch formatting together.
+---
