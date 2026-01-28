@@ -889,3 +889,38 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Run logs continue to update after commits; plan a final log-only commit.
   - Split mode routing depends on consistent chat_purpose naming in bindings.
 ---
+## [2026-01-28 08:16:00] - CE-006: Shift report claim + DM flow state machine (single author + optional FOH/BOH split)
+Thread:
+Run: 20260128-075145-63985 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-075145-63985-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-075145-63985-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 23295c0 feat(cadence): add shift report claim flow
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-075145-63985-1.md
+  - .ralph/.tmp/story-20260128-075145-63985-1.json
+  - .ralph/.tmp/story-20260128-075145-63985-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-072809-59893-iter-1.log
+  - .ralph/runs/run-20260128-072809-59893-iter-1.md
+  - .ralph/runs/run-20260128-075145-63985-iter-1.log
+  - hospo_os/cadence_engine/shift_report_flow.py
+  - hospo_os/cadence_engine/shift_report_prompter.py
+  - hospo_os/cadence_engine/telegram_inbound.py
+  - hospo_os/tests/test_cadence_engine_shift_report_flow.py
+  - hospo_os/tests/test_cadence_engine_shift_report_prompter.py
+  - hospo_os/tests/test_cadence_engine_telegram_inbound.py
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+- What was implemented
+  - Added shift report claim flow with report/section state, DM start/submit handling, and claim-hold reopen logic.
+  - Wired claim callbacks and DM messages into cadence Telegram inbound; prompt messages now include claim buttons.
+  - Added tests for claim flow, DM resume, idempotency, and inbound integration.
+- **Learnings for future iterations:**
+  - Guard config lookups in DM flows to default gracefully when tenant config is missing.
+  - Share identity stores across handlers to keep claim authorization consistent.
+---
