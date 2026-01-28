@@ -12,6 +12,7 @@ from hospo_os.action_hub.tasks import (
     build_task_from_draft,
     build_task_meta_from_draft,
 )
+from hospo_os.action_hub.telegram_tasks import build_task_update_buttons
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
 
@@ -260,6 +261,7 @@ class DraftConfirmationService:
             self._telegram.send_message(
                 chat_id=actor_id,
                 text=build_task_card(task),
+                reply_markup=build_task_update_buttons(task.task_id),
             )
         self._log_audit(
             tenant_id=draft.tenant_id,
@@ -420,7 +422,7 @@ def build_task_card_preview(draft: TaskDraft) -> str:
 
 
 def build_task_card(task: Task) -> str:
-    lines = ["Task Created", f"Title: {task.title}", f"Severity: {task.severity}"]
+    lines = ["Task Assigned", f"Title: {task.title}", f"Severity: {task.severity}"]
     if task.summary:
         lines.append(f"Summary: {task.summary}")
     if task.due_date:
@@ -428,10 +430,33 @@ def build_task_card(task: Task) -> str:
         if task.due_time_local:
             due_line = f"{due_line} {task.due_time_local}"
         lines.append(due_line)
+    else:
+        lines.append("Due: TBD")
+    evidence_links = _extract_evidence_links(task)
+    if evidence_links:
+        lines.append("Evidence:")
+        lines.extend(f"- {link}" for link in evidence_links)
+    evidence_excerpt = task.metadata.get("evidence_excerpt")
+    if isinstance(evidence_excerpt, str) and evidence_excerpt:
+        lines.append(f"Evidence excerpt: {evidence_excerpt}")
     if task.assigned_role:
         lines.append(f"Assignee: {task.assigned_role}")
     lines.append(f"Task ID: {task.task_id}")
     return "\n".join(lines)
+
+
+def _extract_evidence_links(task: Task) -> list[str]:
+    raw = task.metadata.get("evidence_links")
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[str] = []
+    for item in raw:
+        if item is None:
+            continue
+        value = str(item).strip()
+        if value:
+            cleaned.append(value)
+    return cleaned
 
 
 def _parse_callback_data(callback_data: str) -> tuple[str | None, str | None]:

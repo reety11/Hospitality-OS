@@ -4,6 +4,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Iterable
 
+from hospo_os.auth.rbac import normalize_role
+
 
 class InviteError(RuntimeError):
     pass
@@ -115,3 +117,21 @@ class IdentityStore:
         if not binding or not binding.active:
             raise UnboundUserError("User is not onboarded")
         return binding
+
+    def find_first_by_role(
+        self,
+        *,
+        tenant_id: str,
+        role: str,
+        site_id: str | None = None,
+    ) -> UserBinding | None:
+        normalized = normalize_role(role)
+        for binding in self._bindings.values():
+            if binding.tenant_id != tenant_id or not binding.active:
+                continue
+            if site_id and binding.site_ids and site_id not in binding.site_ids:
+                continue
+            role_set = {normalize_role(role) for role in binding.roles}
+            if normalized in role_set:
+                return binding
+        return None

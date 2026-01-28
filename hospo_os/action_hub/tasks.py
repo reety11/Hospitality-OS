@@ -51,6 +51,9 @@ class TaskStore:
     def get(self, tenant_id: str, task_id: str) -> Task | None:
         raise NotImplementedError
 
+    def update(self, task: Task) -> Task:
+        raise NotImplementedError
+
     def find_by_draft(self, tenant_id: str, draft_id: str) -> Task | None:
         raise NotImplementedError
 
@@ -82,6 +85,12 @@ class InMemoryTaskStore(TaskStore):
 
     def get(self, tenant_id: str, task_id: str) -> Task | None:
         return self._tasks.get((tenant_id, task_id))
+
+    def update(self, task: Task) -> Task:
+        self._tasks[(task.tenant_id, task.task_id)] = task
+        if task.source_draft_id:
+            self._draft_index[(task.tenant_id, task.source_draft_id)] = task.task_id
+        return task
 
     def find_by_draft(self, tenant_id: str, draft_id: str) -> Task | None:
         task_id = self._draft_index.get((tenant_id, draft_id))
@@ -126,6 +135,14 @@ def build_task_from_draft(
         "requires_operator_edit": payload.get("requires_operator_edit"),
         "source": payload.get("source"),
     }
+    evidence_links = payload.get("evidence_links")
+    if isinstance(evidence_links, list):
+        cleaned = [str(item).strip() for item in evidence_links if item]
+        if cleaned:
+            metadata["evidence_links"] = cleaned
+    evidence_excerpt = payload.get("evidence_excerpt")
+    if isinstance(evidence_excerpt, str) and evidence_excerpt:
+        metadata["evidence_excerpt"] = evidence_excerpt
     now = datetime.now(timezone.utc)
     return Task(
         tenant_id=draft.tenant_id,

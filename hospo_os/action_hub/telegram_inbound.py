@@ -28,6 +28,7 @@ from hospo_os.action_hub.telegram_confirmation import (
     DraftEditSessionStore,
     GroupAckSettings,
 )
+from hospo_os.action_hub.telegram_tasks import TaskUpdateSessionStore, TelegramTaskService
 from hospo_os.agent_runs import InMemoryAgentRunStore
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError
@@ -237,6 +238,7 @@ class TelegramWebhookHandler:
         task_meta_store: TaskMetaStore | None = None,
         telegram_client: TelegramClient | None = None,
         edit_sessions: DraftEditSessionStore | None = None,
+        task_update_sessions: TaskUpdateSessionStore | None = None,
         policy_provider: PolicyProvider | None = None,
     ) -> None:
         self._settings = settings
@@ -252,8 +254,12 @@ class TelegramWebhookHandler:
         self._task_meta_store = task_meta_store
         self._telegram_client = telegram_client
         self._edit_sessions = edit_sessions
+        if task_update_sessions is None and task_store and telegram_client:
+            task_update_sessions = TaskUpdateSessionStore()
+        self._task_update_sessions = task_update_sessions
         self._policy_provider = policy_provider
         self._confirmation = None
+        self._task_delivery = None
         if (
             self._draft_store
             and self._task_store
@@ -268,6 +274,15 @@ class TelegramWebhookHandler:
                 telegram_client=self._telegram_client,
                 audit_log=self._audit_log,
                 edit_sessions=self._edit_sessions,
+            )
+        if self._task_store and self._telegram_client and self._task_update_sessions:
+            self._task_delivery = TelegramTaskService(
+                task_store=self._task_store,
+                telegram_client=self._telegram_client,
+                audit_log=self._audit_log,
+                identity_store=self._identity_store,
+                policy_provider=self._policy_provider,
+                update_sessions=self._task_update_sessions,
             )
 
     def handle_update(
@@ -362,7 +377,7 @@ class TelegramWebhookHandler:
         if command_result:
             response["command"] = command_result
         action_result = None
-        if messages and self._confirmation and self._draft_service and self._draft_store:
+        if messages:
             action_result = self._handle_action_hub_message(
                 tenant_id=tenant_id,
                 site_id=resolved_site_id,
@@ -417,6 +432,18 @@ class TelegramWebhookHandler:
                 message_id=message_id,
                 callback_data=data,
             )
+        if (
+            isinstance(data, str)
+            and (result is None or result.get("status") == "ignored")
+            and self._task_delivery
+        ):
+            result = self._task_delivery.handle_callback(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                chat_id=chat_id,
+                message_id=message_id,
+                callback_data=data,
+            )
         if result is None:
             result = {"status": "ignored"}
         return {
@@ -441,13 +468,35 @@ class TelegramWebhookHandler:
             return None
 
         if chat_type == "private" and text:
-            edit_result = self._confirmation.handle_edit_response(
-                tenant_id=tenant_id,
-                actor_id=from_id,
-                text=text,
-            )
-            if edit_result:
-                return {"edit": edit_result}
+            if self._confirmation and self._edit_sessions:
+                if self._edit_sessions.peek(tenant_id, from_id):
+                    edit_result = self._confirmation.handle_edit_response(
+                        tenant_id=tenant_id,
+                        actor_id=from_id,
+                        text=text,
+                    )
+                    if edit_result:
+                        return {"edit": edit_result}
+            if self._task_delivery:
+                update_result = self._task_delivery.handle_update_response(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    text=text,
+                )
+                if update_result:
+                    return {"task_update": update_result}
+                command_result = self._task_delivery.handle_command(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    chat_id=chat_id or from_id,
+                    site_id=site_id,
+                    text=text,
+                )
+                if command_result:
+                    return {"command": command_result}
+
+        if not self._confirmation or not self._draft_service or not self._draft_store:
+            return None
 
         capture_settings = self._resolve_capture_settings(tenant_id, site_id)
         if not capture_settings.enabled:
@@ -756,6 +805,7 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
     task_meta_store = InMemoryTaskMetaStore()
     telegram_client = InMemoryTelegramClient()
     edit_sessions = DraftEditSessionStore()
+    task_update_sessions = TaskUpdateSessionStore()
     draft_settings = TaskExtractionSettings(
         enabled=False,
         max_output_tokens=200,
@@ -784,4 +834,5 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         task_meta_store=task_meta_store,
         telegram_client=telegram_client,
         edit_sessions=edit_sessions,
+        task_update_sessions=task_update_sessions,
     )

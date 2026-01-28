@@ -37,6 +37,7 @@ class TaskExtractionInput:
     raw_text: str
     created_by_provider: str
     created_by_provider_user_id: str | None
+    evidence_links: list[str] | None = None
     suggested_bucket_id: str | None = None
     suggested_assigned_role: str | None = None
     suggested_severity: str | None = None
@@ -190,6 +191,7 @@ class TaskDraftService:
     ) -> TaskDraft | None:
         if not is_explicit_capture(message.message_text, bot_username):
             return None
+        evidence_links = [message.raw_gcs_uri] if message.raw_gcs_uri else None
         capture = TaskExtractionInput(
             tenant_id=message.tenant_id,
             site_id=message.site_id,
@@ -198,6 +200,7 @@ class TaskDraftService:
             raw_text=message.message_text or "",
             created_by_provider=message.provider,
             created_by_provider_user_id=message.from_id,
+            evidence_links=evidence_links,
         )
         return self.create_draft(capture)
 
@@ -383,6 +386,7 @@ def _build_draft_task_json(
     llm_status: str,
     telemetry: LlmTelemetry,
 ) -> dict[str, Any]:
+    evidence_links = list(capture.evidence_links or [])
     return {
         "title": llm_payload.get("title"),
         "summary": llm_payload.get("summary", ""),
@@ -395,6 +399,7 @@ def _build_draft_task_json(
         "confidence": llm_payload.get("confidence", 0.0),
         "questions_for_operator": llm_payload.get("questions_for_operator", []),
         "evidence_excerpt": llm_payload.get("evidence_excerpt"),
+        "evidence_links": evidence_links,
         "extracted_entities": llm_payload.get("extracted_entities", {}),
         "requires_operator_edit": requires_operator_edit,
         "llm_status": llm_status,
