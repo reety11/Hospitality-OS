@@ -1417,3 +1417,41 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: ruff format checks require formatting after signature changes.
   - Useful context: validate.sh runs ruff + full pytest.
 ---
+## [2026-01-28 15:34:06] - ONB-006: Telegram group binding + permission validation (pin/unpin/edit/delete)
+Thread: 
+Run: 20260128-151437-48176 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-151437-48176-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-151437-48176-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: deccd5b feat(onboarding): add site group binding
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-151437-48176-1.md
+  - .ralph/.tmp/story-20260128-151437-48176-1.json
+  - .ralph/.tmp/story-20260128-151437-48176-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-144413-41674-iter-1.log
+  - .ralph/runs/run-20260128-144413-41674-iter-1.md
+  - .ralph/runs/run-20260128-151437-48176-iter-1.log
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/auth/rbac.py
+  - hospo_os/cadence_engine/telegram_inbound.py
+  - hospo_os/onboarding/config.py
+  - hospo_os/onboarding/telegram_onboarding.py
+  - hospo_os/telegram/client.py
+  - hospo_os/tests/test_onboarding_telegram_group_binding.py
+  - ralph/prd_onboarding_v0.1.2_loop.json
+- What was implemented
+  - Added admin-only /bind_site_group handling that validates bot permissions, updates site_config onboarding telegram bindings, and emits telegram.group.bound events.
+  - Extended onboarding config helpers to upsert site telegram group IDs with schema validation and bind_status updates.
+  - Added delete-message support to Telegram client and tests covering binding success and RBAC denial.
+- **Learnings for future iterations:**
+  - Patterns discovered: reuse onboarding service for new Telegram commands across action_hub and cadence handlers.
+  - Gotchas encountered: ruff import ordering needs manual adjustment when extending config helpers.
+  - Useful context: onboarding site overrides require telegram bind_status and group IDs for schema validation.
+---
