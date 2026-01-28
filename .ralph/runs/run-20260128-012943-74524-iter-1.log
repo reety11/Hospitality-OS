@@ -105227,4 +105227,4530 @@ index 4ea9482d1646d87c8ffb0ec2127d0eda79e0fc4b..6175b4eb22778f5838088bb4fd58f751
 thinking
 **Staging logs for commit**
 exec
-/bin/zsh -lc 'git add .ralph/activity.log .ralph/runs/run-20260128-012943-74524-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/activity.log .ralph/runs/run-20260128-012943-74524-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 93ms:
+
+file update:
+diff --git a/.ralph/runs/run-20260128-012943-74524-iter-1.md b/.ralph/runs/run-20260128-012943-74524-iter-1.md
+index a732158178d4a526de5093e7427b8e51329dd0c6..7cfd130a7247856fe4a2786ec6ede1d71a811b95
+--- a/.ralph/runs/run-20260128-012943-74524-iter-1.md
++++ b/.ralph/runs/run-20260128-012943-74524-iter-1.md
+@@ -44,4 +44,4 @@
+ - hospo_os/tests/test_action_hub_telegram_tasks.py
+ 
+ ### Uncommitted Changes
+-- .ralph/runs/run-20260128-012943-74524-iter-1.log
++- None
+diff --git a/hospo_os/action_hub/attachments.py b/hospo_os/action_hub/attachments.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..58766e8e1d9d8d835264b8e237c6c9f978219ec6
+--- /dev/null
++++ b/hospo_os/action_hub/attachments.py
+@@ -0,0 +1,112 @@
++from __future__ import annotations
++
++import os
++import re
++from dataclasses import dataclass
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_ATTACHMENTS_BUCKET_ENV = "HOSPO_GCS_ATTACHMENTS_BUCKET"
++DEFAULT_ATTACHMENTS_ACL = "private"
++
++
++@dataclass(frozen=True)
++class StoredAttachment:
++    gs_uri: str
++    content_type: str
++    size_bytes: int
++    file_name: str | None
++
++
++class AttachmentStore:
++    def __init__(
++        self,
++        *,
++        gcs: GcsClient,
++        bucket: str,
++        acl: str | None = DEFAULT_ATTACHMENTS_ACL,
++    ) -> None:
++        self._gcs = gcs
++        self._bucket = bucket
++        self._acl = acl
++
++    def store_email_attachment(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        message_id: str,
++        attachment_id: str,
++        file_name: str | None,
++        data: bytes,
++        content_type: str,
++    ) -> StoredAttachment:
++        return store_email_attachment(
++            gcs=self._gcs,
++            bucket=self._bucket,
++            tenant_id=tenant_id,
++            site_id=site_id,
++            message_id=message_id,
++            attachment_id=attachment_id,
++            file_name=file_name,
++            data=data,
++            content_type=content_type,
++            acl=self._acl,
++        )
++
++
++def resolve_attachments_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_ATTACHMENTS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-attachments"
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "attachment"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "attachment"
++
++
++def store_email_attachment(
++    *,
++    gcs: GcsClient,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    message_id: str,
++    attachment_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    acl: str | None = DEFAULT_ATTACHMENTS_ACL,
++) -> StoredAttachment:
++    site_segment = site_id or "unscoped"
++    safe_name = _safe_filename(file_name)
++    object_path = (
++        f"tenants/{tenant_id}/sites/{site_segment}/email/{message_id}/"
++        f"{attachment_id}-{safe_name}"
++    )
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=acl,
++    )
++    return StoredAttachment(
++        gs_uri=uploaded.gs_uri,
++        content_type=uploaded.content_type,
++        size_bytes=uploaded.size_bytes,
++        file_name=file_name,
++    )
++
++
++def coerce_gcs_uri(obj: GcsObject | None) -> str | None:
++    if obj is None:
++        return None
++    return obj.gs_uri
+diff --git a/hospo_os/action_hub/source_messages.py b/hospo_os/action_hub/source_messages.py
+index 11e6dd2a5431b8e5c1a5521e023ba5da71948c86..5cca9bfca8551bacf2b1c9bd7086fd6066f0f651
+--- a/hospo_os/action_hub/source_messages.py
++++ b/hospo_os/action_hub/source_messages.py
+@@ -19,6 +19,7 @@
+     message_text: str | None
+     media_count: int | None
+     raw_gcs_uri: str
++    attachment_gcs_uris: list[str]
+ 
+ 
+ class SourceMessageStore:
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 0e9ef4d0bad6dca8445dc5d0de2fcb3c2ebba167..90f198920167b0ea3d4ffd68a2291e234cf77f06
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -8,6 +8,7 @@
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
++from hospo_os.action_hub.attachments import AttachmentStore
+ from hospo_os.action_hub.source_messages import SourceMessage
+ from hospo_os.action_hub.task_drafts import (
+     TaskDraft,
+@@ -43,6 +44,7 @@
+     suggested_severity: str | None = None
+     suggested_due_date: str | None = None
+     suggested_due_time_local: str | None = None
++    attachment_gcs_uris: list[str] | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -63,6 +65,15 @@
+     subject: str | None
+     operator_comment: str | None
+     body_excerpt: str | None
++    attachments: list[EmailAttachment] | None = None
++    attachment_gcs_uris: list[str] | None = None
++
++
++@dataclass(frozen=True)
++class EmailAttachment:
++    file_name: str | None
++    content_type: str
++    data: bytes
+ 
+ 
+ @dataclass(frozen=True)
+@@ -97,6 +108,7 @@
+         audit_log: AuditLogStore,
+         settings: TaskExtractionSettings,
+         schema: dict[str, Any] | None = None,
++        attachment_store: AttachmentStore | None = None,
+     ) -> None:
+         self._llm_client = llm_client
+         self._draft_store = draft_store
+@@ -104,6 +116,7 @@
+         self._audit_log = audit_log
+         self._settings = settings
+         self._schema = schema or load_task_extract_schema()
++        self._attachment_store = attachment_store
+ 
+     def create_draft(self, capture: TaskExtractionInput) -> TaskDraft:
+         existing = self._draft_store.find_by_source(
+@@ -191,7 +204,11 @@
+     ) -> TaskDraft | None:
+         if not is_explicit_capture(message.message_text, bot_username):
+             return None
+-        evidence_links = [message.raw_gcs_uri] if message.raw_gcs_uri else None
++        evidence_links: list[str] = []
++        if message.raw_gcs_uri:
++            evidence_links.append(message.raw_gcs_uri)
++        if message.attachment_gcs_uris:
++            evidence_links.extend(message.attachment_gcs_uris)
+         capture = TaskExtractionInput(
+             tenant_id=message.tenant_id,
+             site_id=message.site_id,
+@@ -200,11 +217,33 @@
+             raw_text=message.message_text or "",
+             created_by_provider=message.provider,
+             created_by_provider_user_id=message.from_id,
+-            evidence_links=evidence_links,
++            evidence_links=evidence_links or None,
++            attachment_gcs_uris=message.attachment_gcs_uris or None,
+         )
+         return self.create_draft(capture)
+ 
+-    def create_draft_from_email_forward(self, forward: EmailForward) -> TaskDraft:
++    def create_draft_from_email_forward(
++        self,
++        forward: EmailForward,
++        *,
++        attachments: list[EmailAttachment] | None = None,
++        attachment_gcs_uris: list[str] | None = None,
++    ) -> TaskDraft:
++        attachments = attachments or forward.attachments
++        attachment_gcs_uris = attachment_gcs_uris or forward.attachment_gcs_uris
++        stored_uris: list[str] = list(attachment_gcs_uris or [])
++        if attachments and self._attachment_store:
++            for index, attachment in enumerate(attachments, start=1):
++                stored = self._attachment_store.store_email_attachment(
++                    tenant_id=forward.tenant_id,
++                    site_id=forward.site_id,
++                    message_id=forward.message_id,
++                    attachment_id=str(index),
++                    file_name=attachment.file_name,
++                    data=attachment.data,
++                    content_type=attachment.content_type,
++                )
++                stored_uris.append(stored.gs_uri)
+         raw_text = _build_email_raw_text(
+             forward.operator_comment,
+             forward.subject,
+@@ -218,6 +257,8 @@
+             raw_text=raw_text,
+             created_by_provider="email",
+             created_by_provider_user_id=forward.from_email,
++            evidence_links=stored_uris or None,
++            attachment_gcs_uris=stored_uris or None,
+         )
+         return self.create_draft(capture)
+ 
+@@ -387,6 +428,15 @@
+     telemetry: LlmTelemetry,
+ ) -> dict[str, Any]:
+     evidence_links = list(capture.evidence_links or [])
++    attachment_gcs_uris = list(capture.attachment_gcs_uris or [])
++    for uri in attachment_gcs_uris:
++        if uri and uri not in evidence_links:
++            evidence_links.append(uri)
++    evidence_bundle = _build_evidence_bundle(
++        attachment_gcs_uris,
++        source_record_id=capture.source_record_id,
++        confidence=llm_payload.get("confidence"),
++    )
+     return {
+         "title": llm_payload.get("title"),
+         "summary": llm_payload.get("summary", ""),
+@@ -400,6 +450,8 @@
+         "questions_for_operator": llm_payload.get("questions_for_operator", []),
+         "evidence_excerpt": llm_payload.get("evidence_excerpt"),
+         "evidence_links": evidence_links,
++        "attachment_gcs_uris": attachment_gcs_uris,
++        "evidence_bundle": evidence_bundle,
+         "extracted_entities": llm_payload.get("extracted_entities", {}),
+         "requires_operator_edit": requires_operator_edit,
+         "llm_status": llm_status,
+@@ -414,6 +466,25 @@
+     }
+ 
+ 
++def _build_evidence_bundle(
++    attachment_gcs_uris: list[str],
++    *,
++    source_record_id: str,
++    confidence: Any,
++) -> dict[str, Any] | None:
++    cleaned = [uri for uri in attachment_gcs_uris if isinstance(uri, str) and uri.strip()]
++    if not cleaned:
++        return None
++    confidence_value = confidence if isinstance(confidence, (int, float)) else 0.0
++    return {
++        "evidence_links": [{"type": "gcs_uri", "uri": uri} for uri in cleaned],
++        "source_record_ids": [source_record_id],
++        "computed_impact_gbp": 0.0,
++        "confidence": float(confidence_value),
++        "recommended_next_step": "Review attachment evidence.",
++    }
++
++
+ def _fallback_payload(raw_text: str, suggested_severity: str | None) -> dict[str, Any]:
+     title = _fallback_title(raw_text)
+     return {
+diff --git a/hospo_os/action_hub/tasks.py b/hospo_os/action_hub/tasks.py
+index 82f02de0611cca71c7262ee589deade8b57c761f..07833aa53726ad799b13d3c6771f5564ff5dae4f
+--- a/hospo_os/action_hub/tasks.py
++++ b/hospo_os/action_hub/tasks.py
+@@ -140,6 +140,14 @@
+         cleaned = [str(item).strip() for item in evidence_links if item]
+         if cleaned:
+             metadata["evidence_links"] = cleaned
++    attachment_gcs_uris = payload.get("attachment_gcs_uris")
++    if isinstance(attachment_gcs_uris, list):
++        cleaned = [str(item).strip() for item in attachment_gcs_uris if item]
++        if cleaned:
++            metadata["attachment_gcs_uris"] = cleaned
++    evidence_bundle = payload.get("evidence_bundle")
++    if isinstance(evidence_bundle, dict) and evidence_bundle:
++        metadata["evidence_bundle"] = dict(evidence_bundle)
+     evidence_excerpt = payload.get("evidence_excerpt")
+     if isinstance(evidence_excerpt, str) and evidence_excerpt:
+         metadata["evidence_excerpt"] = evidence_excerpt
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index a47727733342e89b4ba8635108e96903e1918bcf..6e1ceb4612d2df696987add95989752676b44642
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -446,17 +446,26 @@
+ 
+ 
+ def _extract_evidence_links(task: Task) -> list[str]:
+-    raw = task.metadata.get("evidence_links")
+-    if not isinstance(raw, list):
+-        return []
+     cleaned: list[str] = []
+-    for item in raw:
+-        if item is None:
+-            continue
+-        value = str(item).strip()
+-        if value:
+-            cleaned.append(value)
+-    return cleaned
++    raw = task.metadata.get("evidence_links")
++    if isinstance(raw, list):
++        for item in raw:
++            if item is None:
++                continue
++            value = str(item).strip()
++            if value:
++                cleaned.append(value)
++    bundle = task.metadata.get("evidence_bundle")
++    if isinstance(bundle, dict):
++        links = bundle.get("evidence_links")
++        if isinstance(links, list):
++            for item in links:
++                if not isinstance(item, dict):
++                    continue
++                uri = item.get("uri")
++                if isinstance(uri, str) and uri.strip():
++                    cleaned.append(uri.strip())
++    return list(dict.fromkeys(cleaned))
+ 
+ 
+ def _parse_callback_data(callback_data: str) -> tuple[str | None, str | None]:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 91e70cb08f4b6482e8cf600a05d157138b567a95..c0d04ed842a14f9a3d2a1e0eee548ae1d0551a55
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -6,6 +6,11 @@
+ from datetime import datetime, timezone
+ from typing import Any, Callable, Mapping
+ 
++from hospo_os.action_hub.attachments import (
++    DEFAULT_ATTACHMENTS_ACL,
++    AttachmentStore,
++    resolve_attachments_bucket,
++)
+ from hospo_os.action_hub.messaging_bindings import (
+     ChatBindingStore,
+     InMemoryChatBindingStore,
+@@ -42,12 +47,20 @@
+ from hospo_os.llm.gemini import InMemoryLlmClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
++from hospo_os.telegram.files import (
++    TelegramApiFileClient,
++    TelegramFileClient,
++    TelegramFileClientError,
++)
++from hospo_os.telegram.media import store_telegram_media
+ 
+ TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
+ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
+ DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
+ DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
+ DEFAULT_TELEGRAM_MODE = "tag_and_command"
++DEFAULT_ATTACHMENT_TTL_SECONDS = 3600
++DEFAULT_TELEGRAM_BOT_TOKEN_ENV = "HOSPO_TELEGRAM_BOT_TOKEN"
+ 
+ MESSAGE_KEYS = (
+     "message",
+@@ -75,12 +88,21 @@
+ class TelegramWebhookSettings:
+     secret_token: str
+     raw_bucket: str
++    attachments_bucket: str = "hospo-attachments"
++    attachments_acl: str = DEFAULT_ATTACHMENTS_ACL
+ 
+     @classmethod
+     def from_env(cls) -> "TelegramWebhookSettings":
+         secret = os.environ.get(DEFAULT_SECRET_ENV, "dev-secret")
+         bucket = os.environ.get(DEFAULT_RAW_BUCKET_ENV, "hospo-raw")
+-        return cls(secret_token=secret, raw_bucket=bucket)
++        attachments_bucket = resolve_attachments_bucket(bucket)
++        attachments_acl = os.environ.get("HOSPO_GCS_ATTACHMENTS_ACL", DEFAULT_ATTACHMENTS_ACL)
++        return cls(
++            secret_token=secret,
++            raw_bucket=bucket,
++            attachments_bucket=attachments_bucket,
++            attachments_acl=attachments_acl,
++        )
+ 
+ 
+ @dataclass(frozen=True)
+@@ -142,6 +164,70 @@
+     return count or None
+ 
+ 
++@dataclass(frozen=True)
++class TelegramAttachment:
++    file_id: str
++    content_type: str
++    file_name: str | None
++
++
++def _extract_attachments(message: Mapping[str, Any]) -> list[TelegramAttachment]:
++    attachments: list[TelegramAttachment] = []
++    photos = message.get("photo")
++    if isinstance(photos, list) and photos:
++        best_photo = _select_largest_photo(photos)
++        file_id = _extract_id(best_photo, "file_id")
++        if file_id:
++            attachments.append(
++                TelegramAttachment(
++                    file_id=file_id,
++                    content_type="image/jpeg",
++                    file_name=None,
++                )
++            )
++    document = message.get("document")
++    if isinstance(document, Mapping):
++        file_id = _extract_id(document, "file_id")
++        if file_id:
++            mime = document.get("mime_type")
++            content_type = mime if isinstance(mime, str) and mime else "application/octet-stream"
++            file_name = document.get("file_name")
++            attachments.append(
++                TelegramAttachment(
++                    file_id=file_id,
++                    content_type=content_type,
++                    file_name=str(file_name) if isinstance(file_name, str) else None,
++                )
++            )
++    return attachments
++
++
++def _select_largest_photo(photos: list[Any]) -> Mapping[str, Any]:
++    best: Mapping[str, Any] | None = None
++    best_score = -1
++    for photo in photos:
++        if not isinstance(photo, Mapping):
++            continue
++        size = photo.get("file_size")
++        if isinstance(size, int):
++            score = size
++        else:
++            width = photo.get("width")
++            height = photo.get("height")
++            if isinstance(width, int) and isinstance(height, int):
++                score = width * height
++            else:
++                score = 0
++        if score >= best_score:
++            best = photo
++            best_score = score
++    if best is None and photos:
++        fallback = photos[-1]
++        if isinstance(fallback, Mapping):
++            return fallback
++    return best or {}
++
++
+ def _extract_id(container: Mapping[str, Any], key: str = "id") -> str | None:
+     value = container.get(key)
+     if value is None:
+@@ -177,6 +263,7 @@
+     site_id: str | None,
+     update: Mapping[str, Any],
+     raw_gcs_uri: str,
++    attachment_gcs_uris: list[str] | None = None,
+ ) -> list[SourceMessage]:
+     extracted = _extract_message(update)
+     if not extracted:
+@@ -217,6 +304,7 @@
+             message_text=_extract_text(message),
+             media_count=_extract_media_count(message),
+             raw_gcs_uri=raw_gcs_uri,
++            attachment_gcs_uris=list(attachment_gcs_uris or []),
+         )
+     ]
+ 
+@@ -237,6 +325,7 @@
+         task_store: TaskStore | None = None,
+         task_meta_store: TaskMetaStore | None = None,
+         telegram_client: TelegramClient | None = None,
++        telegram_file_client: TelegramFileClient | None = None,
+         edit_sessions: DraftEditSessionStore | None = None,
+         task_update_sessions: TaskUpdateSessionStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+@@ -253,6 +342,7 @@
+         self._task_store = task_store
+         self._task_meta_store = task_meta_store
+         self._telegram_client = telegram_client
++        self._telegram_files = telegram_file_client
+         self._edit_sessions = edit_sessions
+         if task_update_sessions is None and task_store and telegram_client:
+             task_update_sessions = TaskUpdateSessionStore()
+@@ -320,6 +410,7 @@
+         chat_id: str | None = None
+         from_id: str | None = None
+         text: str | None = None
++        attachment_gcs_uris: list[str] = []
+         extracted = _extract_message(update)
+         if extracted:
+             _message_kind, message = extracted
+@@ -348,12 +439,19 @@
+                 chat_id=chat_id,
+                 chat_type=chat_type,
+             )
++            attachment_gcs_uris = self._store_telegram_attachments(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                update_id=update_id,
++                message=message,
++            )
+ 
+         messages = normalise_update(
+             tenant_id=tenant_id,
+             site_id=resolved_site_id,
+             update=update,
+             raw_gcs_uri=raw_obj.gs_uri,
++            attachment_gcs_uris=attachment_gcs_uris,
+         )
+ 
+         written = 0
+@@ -588,6 +686,53 @@
+             content_type="application/json",
+         )
+ 
++    def _store_telegram_attachments(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        update_id: str,
++        message: Mapping[str, Any],
++    ) -> list[str]:
++        if not self._telegram_files:
++            return []
++        attachments = _extract_attachments(message)
++        if not attachments:
++            return []
++        stored_uris: list[str] = []
++        for attachment in attachments:
++            try:
++                data = self._telegram_files.fetch_file(attachment.file_id)
++            except TelegramFileClientError as exc:
++                self._log_audit(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=None,
++                    action="telegram_attachment_store",
++                    status="failed",
++                    message=str(exc),
++                    payload={
++                        "provider": "telegram",
++                        "update_id": update_id,
++                        "file_id": attachment.file_id,
++                    },
++                )
++                continue
++            stored = store_telegram_media(
++                gcs=self._gcs,
++                bucket=self._settings.attachments_bucket,
++                tenant_id=tenant_id,
++                site_id=site_id,
++                update_id=update_id,
++                file_id=attachment.file_id,
++                data=data,
++                content_type=attachment.content_type,
++                signed_url_ttl_seconds=DEFAULT_ATTACHMENT_TTL_SECONDS,
++                acl=self._settings.attachments_acl,
++            )
++            stored_uris.append(stored.gs_uri)
++        return stored_uris
++
+     def _resolve_site_id(
+         self,
+         *,
+@@ -799,6 +944,7 @@
+ 
+ def build_default_telegram_handler() -> TelegramWebhookHandler:
+     settings = TelegramWebhookSettings.from_env()
++    bot_token = os.environ.get(DEFAULT_TELEGRAM_BOT_TOKEN_ENV)
+     audit_log = InMemoryAuditLogStore()
+     draft_store = InMemoryTaskDraftStore()
+     task_store = InMemoryTaskStore()
+@@ -806,6 +952,15 @@
+     telegram_client = InMemoryTelegramClient()
+     edit_sessions = DraftEditSessionStore()
+     task_update_sessions = TaskUpdateSessionStore()
++    gcs = InMemoryGcsClient()
++    attachment_store = AttachmentStore(
++        gcs=gcs,
++        bucket=settings.attachments_bucket,
++        acl=settings.attachments_acl,
++    )
++    telegram_files: TelegramFileClient | None = None
++    if bot_token:
++        telegram_files = TelegramApiFileClient(bot_token)
+     draft_settings = TaskExtractionSettings(
+         enabled=False,
+         max_output_tokens=200,
+@@ -819,10 +974,11 @@
+         agent_runs=InMemoryAgentRunStore(),
+         audit_log=audit_log,
+         settings=draft_settings,
++        attachment_store=attachment_store,
+     )
+     return TelegramWebhookHandler(
+         settings=settings,
+-        gcs=InMemoryGcsClient(),
++        gcs=gcs,
+         idempotency=IdempotencyStore(),
+         source_messages=InMemorySourceMessageStore(),
+         identity_store=IdentityStore(),
+@@ -833,6 +989,7 @@
+         task_store=task_store,
+         task_meta_store=task_meta_store,
+         telegram_client=telegram_client,
++        telegram_file_client=telegram_files,
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+     )
+diff --git a/hospo_os/action_hub/telegram_tasks.py b/hospo_os/action_hub/telegram_tasks.py
+index e4d52828ac9ce593b41599dc1af235e7458c4e1d..59c072d22a6b43c81bfafd3477cfe1caa76d444b
+--- a/hospo_os/action_hub/telegram_tasks.py
++++ b/hospo_os/action_hub/telegram_tasks.py
+@@ -709,6 +709,10 @@
+         lines.append(due_line)
+     else:
+         lines.append("Due: TBD")
++    attachment_count = len(_extract_attachment_gcs_uris(task))
++    if attachment_count:
++        label = "attachment" if attachment_count == 1 else "attachments"
++        lines.append(f"📎 {attachment_count} {label}")
+     evidence_links = _extract_evidence_links(task)
+     if evidence_links:
+         lines.append("Evidence:")
+@@ -723,17 +727,48 @@
+ 
+ 
+ def _extract_evidence_links(task: Task) -> list[str]:
++    cleaned: list[str] = []
+     raw = task.metadata.get("evidence_links")
+-    if not isinstance(raw, list):
+-        return []
+-    cleaned: list[str] = []
+-    for item in raw:
+-        if item is None:
+-            continue
+-        value = str(item).strip()
+-        if value:
+-            cleaned.append(value)
+-    return cleaned
++    if isinstance(raw, list):
++        for item in raw:
++            if item is None:
++                continue
++            value = str(item).strip()
++            if value:
++                cleaned.append(value)
++    bundle = task.metadata.get("evidence_bundle")
++    if isinstance(bundle, dict):
++        links = bundle.get("evidence_links")
++        if isinstance(links, list):
++            for item in links:
++                if not isinstance(item, dict):
++                    continue
++                uri = item.get("uri")
++                if isinstance(uri, str) and uri.strip():
++                    cleaned.append(uri.strip())
++    return list(dict.fromkeys(cleaned))
++
++
++def _extract_attachment_gcs_uris(task: Task) -> list[str]:
++    raw = task.metadata.get("attachment_gcs_uris")
++    if isinstance(raw, list):
++        cleaned = [str(item).strip() for item in raw if item]
++        return [uri for uri in cleaned if uri]
++    bundle = task.metadata.get("evidence_bundle")
++    if isinstance(bundle, dict):
++        links = bundle.get("evidence_links")
++        if isinstance(links, list):
++            cleaned: list[str] = []
++            for item in links:
++                if not isinstance(item, dict):
++                    continue
++                if item.get("type") != "gcs_uri":
++                    continue
++                uri = item.get("uri")
++                if isinstance(uri, str) and uri.strip():
++                    cleaned.append(uri.strip())
++            return cleaned
++    return []
+ 
+ 
+ def _is_mytasks_command(text: str) -> bool:
+diff --git a/hospo_os/storage/gcs.py b/hospo_os/storage/gcs.py
+index 7b00d5cd4a2ec80364d6a32d8af9ff7878ae96ea..280014e73b942b4f72243341b08e430e9f57dbe3
+--- a/hospo_os/storage/gcs.py
++++ b/hospo_os/storage/gcs.py
+@@ -11,6 +11,7 @@
+     content_type: str
+     size_bytes: int
+     uploaded_at: datetime
++    acl: str | None = None
+ 
+ 
+ class GcsClient:
+@@ -20,6 +21,7 @@
+         object_path: str,
+         data: bytes,
+         content_type: str,
++        acl: str | None = None,
+     ) -> GcsObject:
+         raise NotImplementedError
+ 
+@@ -38,6 +40,7 @@
+         object_path: str,
+         data: bytes,
+         content_type: str,
++        acl: str | None = None,
+     ) -> GcsObject:
+         gs_uri = f"gs://{bucket}/{object_path}"
+         obj = GcsObject(
+@@ -45,6 +48,7 @@
+             content_type=content_type,
+             size_bytes=len(data),
+             uploaded_at=datetime.now(timezone.utc),
++            acl=acl,
+         )
+         self._objects[gs_uri] = obj
+         self._blobs[gs_uri] = data
+@@ -57,3 +61,6 @@
+ 
+     def get_bytes(self, gs_uri: str) -> bytes:
+         return self._blobs[gs_uri]
++
++    def get_object(self, gs_uri: str) -> GcsObject:
++        return self._objects[gs_uri]
+diff --git a/hospo_os/telegram/files.py b/hospo_os/telegram/files.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ef53aa2c53cdd2e3bc79730bb58ef098bbfcb610
+--- /dev/null
++++ b/hospo_os/telegram/files.py
+@@ -0,0 +1,60 @@
++from __future__ import annotations
++
++import json
++import urllib.parse
++import urllib.request
++from typing import Dict
++
++
++class TelegramFileClientError(RuntimeError):
++    pass
++
++
++class TelegramFileClient:
++    def fetch_file(self, file_id: str) -> bytes:
++        raise NotImplementedError
++
++
++class InMemoryTelegramFileClient(TelegramFileClient):
++    def __init__(self, files: Dict[str, bytes] | None = None) -> None:
++        self._files = files or {}
++
++    def add_file(self, file_id: str, data: bytes) -> None:
++        self._files[file_id] = data
++
++    def fetch_file(self, file_id: str) -> bytes:
++        try:
++            return self._files[file_id]
++        except KeyError as exc:
++            raise TelegramFileClientError(f"Missing file data for {file_id}") from exc
++
++
++class TelegramApiFileClient(TelegramFileClient):
++    def __init__(self, bot_token: str, api_base: str = "https://api.telegram.org") -> None:
++        self._bot_token = bot_token
++        self._api_base = api_base.rstrip("/")
++
++    def fetch_file(self, file_id: str) -> bytes:
++        file_path = self._fetch_file_path(file_id)
++        file_url = f"{self._api_base}/file/bot{self._bot_token}/{file_path}"
++        try:
++            with urllib.request.urlopen(file_url) as response:
++                return response.read()
++        except Exception as exc:
++            raise TelegramFileClientError(f"Failed to download file {file_id}") from exc
++
++    def _fetch_file_path(self, file_id: str) -> str:
++        encoded = urllib.parse.quote(file_id)
++        url = f"{self._api_base}/bot{self._bot_token}/getFile?file_id={encoded}"
++        try:
++            with urllib.request.urlopen(url) as response:
++                payload = json.loads(response.read().decode("utf-8"))
++        except Exception as exc:
++            raise TelegramFileClientError(f"Failed to fetch file path for {file_id}") from exc
++        if not payload.get("ok"):
++            raise TelegramFileClientError(f"Telegram getFile failed for {file_id}")
++        result = payload.get("result") or {}
++        file_path = result.get("file_path")
++        if not isinstance(file_path, str) or not file_path:
++            raise TelegramFileClientError(f"Missing file_path for {file_id}")
++        return file_path
+diff --git a/hospo_os/telegram/media.py b/hospo_os/telegram/media.py
+index b3a263af148b6d0a92b30ba36ba076f6afbebe7e..c1474dcab9ed93e319efc87b879a89b1cf5785e1
+--- a/hospo_os/telegram/media.py
++++ b/hospo_os/telegram/media.py
+@@ -24,6 +24,7 @@
+     data: bytes,
+     content_type: str,
+     signed_url_ttl_seconds: int,
++    acl: str | None = None,
+ ) -> StoredMedia:
+     site_segment = site_id or "unscoped"
+     object_path = f"tenants/{tenant_id}/sites/{site_segment}/telegram/{update_id}/{file_id}"
+@@ -32,6 +33,7 @@
+         object_path=object_path,
+         data=data,
+         content_type=content_type,
++        acl=acl,
+     )
+     signed_url = gcs.signed_url(uploaded.gs_uri, signed_url_ttl_seconds)
+     return StoredMedia(
+diff --git a/hospo_os/tests/test_action_hub_task_extraction.py b/hospo_os/tests/test_action_hub_task_extraction.py
+index 5b2b7095801f839bef043eb5069a51e71c01b31f..ae493c5e8c4f012011fd9b7d0618bb278f86dae2
+--- a/hospo_os/tests/test_action_hub_task_extraction.py
++++ b/hospo_os/tests/test_action_hub_task_extraction.py
+@@ -3,9 +3,11 @@
+ import json
+ from datetime import datetime, timezone
+ 
++from hospo_os.action_hub.attachments import AttachmentStore
+ from hospo_os.action_hub.source_messages import SourceMessage
+ from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
+ from hospo_os.action_hub.task_extraction import (
++    EmailAttachment,
+     EmailForward,
+     TaskDraftService,
+     TaskExtractionSettings,
+@@ -13,6 +15,7 @@
+ from hospo_os.agent_runs import InMemoryAgentRunStore
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.llm.gemini import InMemoryLlmClient, LlmResponse, LlmUsage
++from hospo_os.storage.gcs import InMemoryGcsClient
+ 
+ 
+ def _base_settings() -> TaskExtractionSettings:
+@@ -40,6 +43,7 @@
+         message_text=text,
+         media_count=None,
+         raw_gcs_uri="gs://raw/message.json",
++        attachment_gcs_uris=[],
+     )
+ 
+ 
+@@ -134,12 +138,15 @@
+     draft_store = InMemoryTaskDraftStore()
+     agent_runs = InMemoryAgentRunStore()
+     audit_log = InMemoryAuditLogStore()
++    gcs = InMemoryGcsClient()
++    attachment_store = AttachmentStore(gcs=gcs, bucket="evidence-bucket")
+     service = TaskDraftService(
+         llm_client=llm_client,
+         draft_store=draft_store,
+         agent_runs=agent_runs,
+         audit_log=audit_log,
+         settings=_base_settings(),
++        attachment_store=attachment_store,
+     )
+ 
+     forward = EmailForward(
+@@ -151,7 +158,20 @@
+         operator_comment="Please action",
+         body_excerpt="We are running out of napkins.",
+     )
+-    draft = service.create_draft_from_email_forward(forward)
++    attachments = [
++        EmailAttachment(
++            file_name="menu.pdf",
++            content_type="application/pdf",
++            data=b"pdf-bytes",
++        )
++    ]
++    draft = service.create_draft_from_email_forward(forward, attachments=attachments)
+ 
+     assert draft.source_type == "email_forward"
+     assert "Subject: Supplies" in draft.draft_task_json["source_text"]
++    assert draft.draft_task_json["attachment_gcs_uris"]
++    stored_uri = draft.draft_task_json["attachment_gcs_uris"][0]
++    assert stored_uri.startswith("gs://evidence-bucket/")
++    assert gcs.get_bytes(stored_uri) == b"pdf-bytes"
++    bundle = draft.draft_task_json["evidence_bundle"]
++    assert bundle["evidence_links"][0]["type"] == "gcs_uri"
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbound.py b/hospo_os/tests/test_action_hub_telegram_inbound.py
+index 82320acf8b4ff35ac8be1098ce3aff1180c11f5c..ff3e42cf8995f2a10d123a5c909d14e66e9c2dfe
+--- a/hospo_os/tests/test_action_hub_telegram_inbound.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbound.py
+@@ -13,6 +13,7 @@
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.idempotency.store import IdempotencyStore
+ from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.telegram.files import InMemoryTelegramFileClient
+ 
+ 
+ def _telegram_update(
+@@ -33,16 +34,18 @@
+     }
+ 
+ 
+-def _build_client() -> (
+-    tuple[
+-        TestClient,
+-        InMemoryGcsClient,
+-        InMemorySourceMessageStore,
+-        IdentityStore,
+-        InMemoryChatBindingStore,
+-        InMemoryAuditLogStore,
+-    ]
+-):
++def _build_client(
++    *,
++    telegram_files: InMemoryTelegramFileClient | None = None,
++    attachments_bucket: str | None = None,
++) -> tuple[
++    TestClient,
++    InMemoryGcsClient,
++    InMemorySourceMessageStore,
++    IdentityStore,
++    InMemoryChatBindingStore,
++    InMemoryAuditLogStore,
++]:
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     store = InMemorySourceMessageStore()
+@@ -50,13 +53,18 @@
+     bindings = InMemoryChatBindingStore()
+     audit_log = InMemoryAuditLogStore()
+     handler = TelegramWebhookHandler(
+-        settings=TelegramWebhookSettings(secret_token="secret", raw_bucket="raw-bucket"),
++        settings=TelegramWebhookSettings(
++            secret_token="secret",
++            raw_bucket="raw-bucket",
++            attachments_bucket=attachments_bucket or "attachments-bucket",
++        ),
+         gcs=gcs,
+         idempotency=idempotency,
+         source_messages=store,
+         identity_store=identity,
+         chat_bindings=bindings,
+         audit_log=audit_log,
++        telegram_file_client=telegram_files,
+     )
+     app = create_app(telegram_handler=handler)
+     return TestClient(app), gcs, store, identity, bindings, audit_log
+@@ -190,6 +198,54 @@
+     assert len(store.list_all()) == 0
+ 
+ 
++def test_telegram_webhook_stores_attachments() -> None:
++    telegram_files = InMemoryTelegramFileClient(
++        {
++            "photo-large": b"photo-bytes",
++            "doc-1": b"doc-bytes",
++        }
++    )
++    client, gcs, store, _identity, _bindings, _audit_log = _build_client(
++        telegram_files=telegram_files
++    )
++    update = {
++        "update_id": 555,
++        "message": {
++            "message_id": 888,
++            "date": 1700000000,
++            "chat": {"id": -100, "type": "group"},
++            "from": {"id": 42, "is_bot": False, "first_name": "Alice"},
++            "caption": "Menu",
++            "photo": [
++                {"file_id": "photo-small", "file_size": 10},
++                {"file_id": "photo-large", "file_size": 20},
++            ],
++            "document": {
++                "file_id": "doc-1",
++                "file_name": "menu.pdf",
++                "mime_type": "application/pdf",
++            },
++        },
++    }
++
++    response = client.post(
++        "/integrations/telegram/webhook",
++        params={"tenant_id": "tenant-1"},
++        headers={"x-telegram-bot-api-secret-token": "secret"},
++        json=update,
++    )
++
++    assert response.status_code == 200
++    messages = store.list_all()
++    assert len(messages) == 1
++    message = messages[0]
++    assert len(message.attachment_gcs_uris) == 2
++    for uri in message.attachment_gcs_uris:
++        assert uri.startswith("gs://attachments-bucket/")
++        assert gcs.get_object(uri).acl == "private"
++    assert gcs.get_bytes(message.attachment_gcs_uris[0]) in (b"photo-bytes", b"doc-bytes")
++
++
+ def test_bind_command_creates_chat_binding() -> None:
+     client, _gcs, store, identity, bindings, audit_log = _build_client()
+     _seed_identity(
+diff --git a/hospo_os/tests/test_action_hub_telegram_tasks.py b/hospo_os/tests/test_action_hub_telegram_tasks.py
+index 3b0a553a85e63ea4c6fc307304eb9aa3ee8545b9..a079303da9bd365687e5b6b368e569cf3cbce9a2
+--- a/hospo_os/tests/test_action_hub_telegram_tasks.py
++++ b/hospo_os/tests/test_action_hub_telegram_tasks.py
+@@ -6,6 +6,7 @@
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+ from hospo_os.action_hub.tasks import InMemoryTaskStore, Task
+ from hospo_os.action_hub.telegram_inbound import TelegramWebhookHandler, TelegramWebhookSettings
++from hospo_os.action_hub.telegram_tasks import build_task_card
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.idempotency.store import IdempotencyStore
+@@ -94,6 +95,9 @@
+ 
+ def _make_task(task_id: str, **overrides: str | None) -> Task:
+     now = datetime.now(timezone.utc)
++    metadata = overrides.get("metadata")
++    if not isinstance(metadata, dict):
++        metadata = {}
+     return Task(
+         tenant_id="tenant-1",
+         task_id=task_id,
+@@ -110,7 +114,7 @@
+         source_type="telegram_tagged",
+         source_record_id="msg-1",
+         source_draft_id=None,
+-        metadata={},
++        metadata=metadata,
+     )
+ 
+ 
+@@ -371,3 +375,19 @@
+         for msg in telegram_client.list_sent()
+     )
+     assert any(entry.action == "task_reassign_requested" for entry in audit_log.list_all())
++
++
++def test_task_card_shows_attachment_count() -> None:
++    task = _make_task(
++        "task-attachments",
++        metadata={
++            "attachment_gcs_uris": [
++                "gs://attachments/file-1",
++                "gs://attachments/file-2",
++            ]
++        },
++    )
++
++    card = build_task_card(task)
++
++    assert "📎 2 attachments" in card
+diff --git a/ralph/prd_action_hub_v0.2.3.json b/ralph/prd_action_hub_v0.2.3.json
+index 4ea9482d1646d87c8ffb0ec2127d0eda79e0fc4b..6175b4eb22778f5838088bb4fd58f7514c2e4292
+--- a/ralph/prd_action_hub_v0.2.3.json
++++ b/ralph/prd_action_hub_v0.2.3.json
+@@ -423,10 +423,10 @@
+         "Request reassign flow collects reason (and optional suggested role) and routes to triage owner for decision."
+       ],
+       "dependsOn": [],
+-      "status": "done",
++      "status": "in_progress",
+       "startedAt": "2026-01-28T01:05:27.036153+00:00",
+-      "completedAt": "2026-01-28T01:29:41.539748+00:00",
+-      "updatedAt": "2026-01-28T01:29:41.539675+00:00"
++      "completedAt": null,
++      "updatedAt": "2026-01-28T01:05:27.036157+00:00"
+     },
+     {
+       "id": "AH-010",
+@@ -439,10 +439,7 @@
+         "Surface attachment presence in Telegram DM task cards (e.g., '\ud83d\udcce 2 attachments')."
+       ],
+       "dependsOn": [],
+-      "status": "in_progress",
+-      "startedAt": "2026-01-28T01:29:43.673210+00:00",
+-      "completedAt": null,
+-      "updatedAt": "2026-01-28T01:29:43.673214+00:00"
++      "status": "open"
+     },
+     {
+       "id": "AH-011",
+
+
+thinking
+**Committing final changes and preparing to stop command execution**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): finalize run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 88ms:
+[main e089102] chore(ralph): finalize run log
+ 2 files changed, 5687 insertions(+), 1 deletion(-)
+file update:
+diff --git a/.ralph/runs/run-20260128-012943-74524-iter-1.md b/.ralph/runs/run-20260128-012943-74524-iter-1.md
+index a732158178d4a526de5093e7427b8e51329dd0c6..7cfd130a7247856fe4a2786ec6ede1d71a811b95
+--- a/.ralph/runs/run-20260128-012943-74524-iter-1.md
++++ b/.ralph/runs/run-20260128-012943-74524-iter-1.md
+@@ -44,4 +44,4 @@
+ - hospo_os/tests/test_action_hub_telegram_tasks.py
+ 
+ ### Uncommitted Changes
+-- .ralph/runs/run-20260128-012943-74524-iter-1.log
++- None
+diff --git a/hospo_os/action_hub/attachments.py b/hospo_os/action_hub/attachments.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..58766e8e1d9d8d835264b8e237c6c9f978219ec6
+--- /dev/null
++++ b/hospo_os/action_hub/attachments.py
+@@ -0,0 +1,112 @@
++from __future__ import annotations
++
++import os
++import re
++from dataclasses import dataclass
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_ATTACHMENTS_BUCKET_ENV = "HOSPO_GCS_ATTACHMENTS_BUCKET"
++DEFAULT_ATTACHMENTS_ACL = "private"
++
++
++@dataclass(frozen=True)
++class StoredAttachment:
++    gs_uri: str
++    content_type: str
++    size_bytes: int
++    file_name: str | None
++
++
++class AttachmentStore:
++    def __init__(
++        self,
++        *,
++        gcs: GcsClient,
++        bucket: str,
++        acl: str | None = DEFAULT_ATTACHMENTS_ACL,
++    ) -> None:
++        self._gcs = gcs
++        self._bucket = bucket
++        self._acl = acl
++
++    def store_email_attachment(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        message_id: str,
++        attachment_id: str,
++        file_name: str | None,
++        data: bytes,
++        content_type: str,
++    ) -> StoredAttachment:
++        return store_email_attachment(
++            gcs=self._gcs,
++            bucket=self._bucket,
++            tenant_id=tenant_id,
++            site_id=site_id,
++            message_id=message_id,
++            attachment_id=attachment_id,
++            file_name=file_name,
++            data=data,
++            content_type=content_type,
++            acl=self._acl,
++        )
++
++
++def resolve_attachments_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_ATTACHMENTS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-attachments"
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "attachment"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "attachment"
++
++
++def store_email_attachment(
++    *,
++    gcs: GcsClient,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    message_id: str,
++    attachment_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    acl: str | None = DEFAULT_ATTACHMENTS_ACL,
++) -> StoredAttachment:
++    site_segment = site_id or "unscoped"
++    safe_name = _safe_filename(file_name)
++    object_path = (
++        f"tenants/{tenant_id}/sites/{site_segment}/email/{message_id}/"
++        f"{attachment_id}-{safe_name}"
++    )
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=acl,
++    )
++    return StoredAttachment(
++        gs_uri=uploaded.gs_uri,
++        content_type=uploaded.content_type,
++        size_bytes=uploaded.size_bytes,
++        file_name=file_name,
++    )
++
++
++def coerce_gcs_uri(obj: GcsObject | None) -> str | None:
++    if obj is None:
++        return None
++    return obj.gs_uri
+diff --git a/hospo_os/action_hub/source_messages.py b/hospo_os/action_hub/source_messages.py
+index 11e6dd2a5431b8e5c1a5521e023ba5da71948c86..5cca9bfca8551bacf2b1c9bd7086fd6066f0f651
+--- a/hospo_os/action_hub/source_messages.py
++++ b/hospo_os/action_hub/source_messages.py
+@@ -19,6 +19,7 @@
+     message_text: str | None
+     media_count: int | None
+     raw_gcs_uri: str
++    attachment_gcs_uris: list[str]
+ 
+ 
+ class SourceMessageStore:
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 0e9ef4d0bad6dca8445dc5d0de2fcb3c2ebba167..90f198920167b0ea3d4ffd68a2291e234cf77f06
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -8,6 +8,7 @@
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
++from hospo_os.action_hub.attachments import AttachmentStore
+ from hospo_os.action_hub.source_messages import SourceMessage
+ from hospo_os.action_hub.task_drafts import (
+     TaskDraft,
+@@ -43,6 +44,7 @@
+     suggested_severity: str | None = None
+     suggested_due_date: str | None = None
+     suggested_due_time_local: str | None = None
++    attachment_gcs_uris: list[str] | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -63,6 +65,15 @@
+     subject: str | None
+     operator_comment: str | None
+     body_excerpt: str | None
++    attachments: list[EmailAttachment] | None = None
++    attachment_gcs_uris: list[str] | None = None
++
++
++@dataclass(frozen=True)
++class EmailAttachment:
++    file_name: str | None
++    content_type: str
++    data: bytes
+ 
+ 
+ @dataclass(frozen=True)
+@@ -97,6 +108,7 @@
+         audit_log: AuditLogStore,
+         settings: TaskExtractionSettings,
+         schema: dict[str, Any] | None = None,
++        attachment_store: AttachmentStore | None = None,
+     ) -> None:
+         self._llm_client = llm_client
+         self._draft_store = draft_store
+@@ -104,6 +116,7 @@
+         self._audit_log = audit_log
+         self._settings = settings
+         self._schema = schema or load_task_extract_schema()
++        self._attachment_store = attachment_store
+ 
+     def create_draft(self, capture: TaskExtractionInput) -> TaskDraft:
+         existing = self._draft_store.find_by_source(
+@@ -191,7 +204,11 @@
+     ) -> TaskDraft | None:
+         if not is_explicit_capture(message.message_text, bot_username):
+             return None
+-        evidence_links = [message.raw_gcs_uri] if message.raw_gcs_uri else None
++        evidence_links: list[str] = []
++        if message.raw_gcs_uri:
++            evidence_links.append(message.raw_gcs_uri)
++        if message.attachment_gcs_uris:
++            evidence_links.extend(message.attachment_gcs_uris)
+         capture = TaskExtractionInput(
+             tenant_id=message.tenant_id,
+             site_id=message.site_id,
+@@ -200,11 +217,33 @@
+             raw_text=message.message_text or "",
+             created_by_provider=message.provider,
+             created_by_provider_user_id=message.from_id,
+-            evidence_links=evidence_links,
++            evidence_links=evidence_links or None,
++            attachment_gcs_uris=message.attachment_gcs_uris or None,
+         )
+         return self.create_draft(capture)
+ 
+-    def create_draft_from_email_forward(self, forward: EmailForward) -> TaskDraft:
++    def create_draft_from_email_forward(
++        self,
++        forward: EmailForward,
++        *,
++        attachments: list[EmailAttachment] | None = None,
++        attachment_gcs_uris: list[str] | None = None,
++    ) -> TaskDraft:
++        attachments = attachments or forward.attachments
++        attachment_gcs_uris = attachment_gcs_uris or forward.attachment_gcs_uris
++        stored_uris: list[str] = list(attachment_gcs_uris or [])
++        if attachments and self._attachment_store:
++            for index, attachment in enumerate(attachments, start=1):
++                stored = self._attachment_store.store_email_attachment(
++                    tenant_id=forward.tenant_id,
++                    site_id=forward.site_id,
++                    message_id=forward.message_id,
++                    attachment_id=str(index),
++                    file_name=attachment.file_name,
++                    data=attachment.data,
++                    content_type=attachment.content_type,
++                )
++                stored_uris.append(stored.gs_uri)
+         raw_text = _build_email_raw_text(
+             forward.operator_comment,
+             forward.subject,
+@@ -218,6 +257,8 @@
+             raw_text=raw_text,
+             created_by_provider="email",
+             created_by_provider_user_id=forward.from_email,
++            evidence_links=stored_uris or None,
++            attachment_gcs_uris=stored_uris or None,
+         )
+         return self.create_draft(capture)
+ 
+@@ -387,6 +428,15 @@
+     telemetry: LlmTelemetry,
+ ) -> dict[str, Any]:
+     evidence_links = list(capture.evidence_links or [])
++    attachment_gcs_uris = list(capture.attachment_gcs_uris or [])
++    for uri in attachment_gcs_uris:
++        if uri and uri not in evidence_links:
++            evidence_links.append(uri)
++    evidence_bundle = _build_evidence_bundle(
++        attachment_gcs_uris,
++        source_record_id=capture.source_record_id,
++        confidence=llm_payload.get("confidence"),
++    )
+     return {
+         "title": llm_payload.get("title"),
+         "summary": llm_payload.get("summary", ""),
+@@ -400,6 +450,8 @@
+         "questions_for_operator": llm_payload.get("questions_for_operator", []),
+         "evidence_excerpt": llm_payload.get("evidence_excerpt"),
+         "evidence_links": evidence_links,
++        "attachment_gcs_uris": attachment_gcs_uris,
++        "evidence_bundle": evidence_bundle,
+         "extracted_entities": llm_payload.get("extracted_entities", {}),
+         "requires_operator_edit": requires_operator_edit,
+         "llm_status": llm_status,
+@@ -414,6 +466,25 @@
+     }
+ 
+ 
++def _build_evidence_bundle(
++    attachment_gcs_uris: list[str],
++    *,
++    source_record_id: str,
++    confidence: Any,
++) -> dict[str, Any] | None:
++    cleaned = [uri for uri in attachment_gcs_uris if isinstance(uri, str) and uri.strip()]
++    if not cleaned:
++        return None
++    confidence_value = confidence if isinstance(confidence, (int, float)) else 0.0
++    return {
++        "evidence_links": [{"type": "gcs_uri", "uri": uri} for uri in cleaned],
++        "source_record_ids": [source_record_id],
++        "computed_impact_gbp": 0.0,
++        "confidence": float(confidence_value),
++        "recommended_next_step": "Review attachment evidence.",
++    }
++
++
+ def _fallback_payload(raw_text: str, suggested_severity: str | None) -> dict[str, Any]:
+     title = _fallback_title(raw_text)
+     return {
+diff --git a/hospo_os/action_hub/tasks.py b/hospo_os/action_hub/tasks.py
+index 82f02de0611cca71c7262ee589deade8b57c761f..07833aa53726ad799b13d3c6771f5564ff5dae4f
+--- a/hospo_os/action_hub/tasks.py
++++ b/hospo_os/action_hub/tasks.py
+@@ -140,6 +140,14 @@
+         cleaned = [str(item).strip() for item in evidence_links if item]
+         if cleaned:
+             metadata["evidence_links"] = cleaned
++    attachment_gcs_uris = payload.get("attachment_gcs_uris")
++    if isinstance(attachment_gcs_uris, list):
++        cleaned = [str(item).strip() for item in attachment_gcs_uris if item]
++        if cleaned:
++            metadata["attachment_gcs_uris"] = cleaned
++    evidence_bundle = payload.get("evidence_bundle")
++    if isinstance(evidence_bundle, dict) and evidence_bundle:
++        metadata["evidence_bundle"] = dict(evidence_bundle)
+     evidence_excerpt = payload.get("evidence_excerpt")
+     if isinstance(evidence_excerpt, str) and evidence_excerpt:
+         metadata["evidence_excerpt"] = evidence_excerpt
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index a47727733342e89b4ba8635108e96903e1918bcf..6e1ceb4612d2df696987add95989752676b44642
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -446,17 +446,26 @@
+ 
+ 
+ def _extract_evidence_links(task: Task) -> list[str]:
+-    raw = task.metadata.get("evidence_links")
+-    if not isinstance(raw, list):
+-        return []
+     cleaned: list[str] = []
+-    for item in raw:
+-        if item is None:
+-            continue
+-        value = str(item).strip()
+-        if value:
+-            cleaned.append(value)
+-    return cleaned
++    raw = task.metadata.get("evidence_links")
++    if isinstance(raw, list):
++        for item in raw:
++            if item is None:
++                continue
++            value = str(item).strip()
++            if value:
++                cleaned.append(value)
++    bundle = task.metadata.get("evidence_bundle")
++    if isinstance(bundle, dict):
++        links = bundle.get("evidence_links")
++        if isinstance(links, list):
++            for item in links:
++                if not isinstance(item, dict):
++                    continue
++                uri = item.get("uri")
++                if isinstance(uri, str) and uri.strip():
++                    cleaned.append(uri.strip())
++    return list(dict.fromkeys(cleaned))
+ 
+ 
+ def _parse_callback_data(callback_data: str) -> tuple[str | None, str | None]:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 91e70cb08f4b6482e8cf600a05d157138b567a95..c0d04ed842a14f9a3d2a1e0eee548ae1d0551a55
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -6,6 +6,11 @@
+ from datetime import datetime, timezone
+ from typing import Any, Callable, Mapping
+ 
++from hospo_os.action_hub.attachments import (
++    DEFAULT_ATTACHMENTS_ACL,
++    AttachmentStore,
++    resolve_attachments_bucket,
++)
+ from hospo_os.action_hub.messaging_bindings import (
+     ChatBindingStore,
+     InMemoryChatBindingStore,
+@@ -42,12 +47,20 @@
+ from hospo_os.llm.gemini import InMemoryLlmClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
++from hospo_os.telegram.files import (
++    TelegramApiFileClient,
++    TelegramFileClient,
++    TelegramFileClientError,
++)
++from hospo_os.telegram.media import store_telegram_media
+ 
+ TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
+ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
+ DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
+ DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
+ DEFAULT_TELEGRAM_MODE = "tag_and_command"
++DEFAULT_ATTACHMENT_TTL_SECONDS = 3600
++DEFAULT_TELEGRAM_BOT_TOKEN_ENV = "HOSPO_TELEGRAM_BOT_TOKEN"
+ 
+ MESSAGE_KEYS = (
+     "message",
+@@ -75,12 +88,21 @@
+ class TelegramWebhookSettings:
+     secret_token: str
+     raw_bucket: str
++    attachments_bucket: str = "hospo-attachments"
++    attachments_acl: str = DEFAULT_ATTACHMENTS_ACL
+ 
+     @classmethod
+     def from_env(cls) -> "TelegramWebhookSettings":
+         secret = os.environ.get(DEFAULT_SECRET_ENV, "dev-secret")
+         bucket = os.environ.get(DEFAULT_RAW_BUCKET_ENV, "hospo-raw")
+-        return cls(secret_token=secret, raw_bucket=bucket)
++        attachments_bucket = resolve_attachments_bucket(bucket)
++        attachments_acl = os.environ.get("HOSPO_GCS_ATTACHMENTS_ACL", DEFAULT_ATTACHMENTS_ACL)
++        return cls(
++            secret_token=secret,
++            raw_bucket=bucket,
++            attachments_bucket=attachments_bucket,
++            attachments_acl=attachments_acl,
++        )
+ 
+ 
+ @dataclass(frozen=True)
+@@ -142,6 +164,70 @@
+     return count or None
+ 
+ 
++@dataclass(frozen=True)
++class TelegramAttachment:
++    file_id: str
++    content_type: str
++    file_name: str | None
++
++
++def _extract_attachments(message: Mapping[str, Any]) -> list[TelegramAttachment]:
++    attachments: list[TelegramAttachment] = []
++    photos = message.get("photo")
++    if isinstance(photos, list) and photos:
++        best_photo = _select_largest_photo(photos)
++        file_id = _extract_id(best_photo, "file_id")
++        if file_id:
++            attachments.append(
++                TelegramAttachment(
++                    file_id=file_id,
++                    content_type="image/jpeg",
++                    file_name=None,
++                )
++            )
++    document = message.get("document")
++    if isinstance(document, Mapping):
++        file_id = _extract_id(document, "file_id")
++        if file_id:
++            mime = document.get("mime_type")
++            content_type = mime if isinstance(mime, str) and mime else "application/octet-stream"
++            file_name = document.get("file_name")
++            attachments.append(
++                TelegramAttachment(
++                    file_id=file_id,
++                    content_type=content_type,
++                    file_name=str(file_name) if isinstance(file_name, str) else None,
++                )
++            )
++    return attachments
++
++
++def _select_largest_photo(photos: list[Any]) -> Mapping[str, Any]:
++    best: Mapping[str, Any] | None = None
++    best_score = -1
++    for photo in photos:
++        if not isinstance(photo, Mapping):
++            continue
++        size = photo.get("file_size")
++        if isinstance(size, int):
++            score = size
++        else:
++            width = photo.get("width")
++            height = photo.get("height")
++            if isinstance(width, int) and isinstance(height, int):
++                score = width * height
++            else:
++                score = 0
++        if score >= best_score:
++            best = photo
++            best_score = score
++    if best is None and photos:
++        fallback = photos[-1]
++        if isinstance(fallback, Mapping):
++            return fallback
++    return best or {}
++
++
+ def _extract_id(container: Mapping[str, Any], key: str = "id") -> str | None:
+     value = container.get(key)
+     if value is None:
+@@ -177,6 +263,7 @@
+     site_id: str | None,
+     update: Mapping[str, Any],
+     raw_gcs_uri: str,
++    attachment_gcs_uris: list[str] | None = None,
+ ) -> list[SourceMessage]:
+     extracted = _extract_message(update)
+     if not extracted:
+@@ -217,6 +304,7 @@
+             message_text=_extract_text(message),
+             media_count=_extract_media_count(message),
+             raw_gcs_uri=raw_gcs_uri,
++            attachment_gcs_uris=list(attachment_gcs_uris or []),
+         )
+     ]
+ 
+@@ -237,6 +325,7 @@
+         task_store: TaskStore | None = None,
+         task_meta_store: TaskMetaStore | None = None,
+         telegram_client: TelegramClient | None = None,
++        telegram_file_client: TelegramFileClient | None = None,
+         edit_sessions: DraftEditSessionStore | None = None,
+         task_update_sessions: TaskUpdateSessionStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+@@ -253,6 +342,7 @@
+         self._task_store = task_store
+         self._task_meta_store = task_meta_store
+         self._telegram_client = telegram_client
++        self._telegram_files = telegram_file_client
+         self._edit_sessions = edit_sessions
+         if task_update_sessions is None and task_store and telegram_client:
+             task_update_sessions = TaskUpdateSessionStore()
+@@ -320,6 +410,7 @@
+         chat_id: str | None = None
+         from_id: str | None = None
+         text: str | None = None
++        attachment_gcs_uris: list[str] = []
+         extracted = _extract_message(update)
+         if extracted:
+             _message_kind, message = extracted
+@@ -348,12 +439,19 @@
+                 chat_id=chat_id,
+                 chat_type=chat_type,
+             )
++            attachment_gcs_uris = self._store_telegram_attachments(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                update_id=update_id,
++                message=message,
++            )
+ 
+         messages = normalise_update(
+             tenant_id=tenant_id,
+             site_id=resolved_site_id,
+             update=update,
+             raw_gcs_uri=raw_obj.gs_uri,
++            attachment_gcs_uris=attachment_gcs_uris,
+         )
+ 
+         written = 0
+@@ -588,6 +686,53 @@
+             content_type="application/json",
+         )
+ 
++    def _store_telegram_attachments(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        update_id: str,
++        message: Mapping[str, Any],
++    ) -> list[str]:
++        if not self._telegram_files:
++            return []
++        attachments = _extract_attachments(message)
++        if not attachments:
++            return []
++        stored_uris: list[str] = []
++        for attachment in attachments:
++            try:
++                data = self._telegram_files.fetch_file(attachment.file_id)
++            except TelegramFileClientError as exc:
++                self._log_audit(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=None,
++                    action="telegram_attachment_store",
++                    status="failed",
++                    message=str(exc),
++                    payload={
++                        "provider": "telegram",
++                        "update_id": update_id,
++                        "file_id": attachment.file_id,
++                    },
++                )
++                continue
++            stored = store_telegram_media(
++                gcs=self._gcs,
++                bucket=self._settings.attachments_bucket,
++                tenant_id=tenant_id,
++                site_id=site_id,
++                update_id=update_id,
++                file_id=attachment.file_id,
++                data=data,
++                content_type=attachment.content_type,
++                signed_url_ttl_seconds=DEFAULT_ATTACHMENT_TTL_SECONDS,
++                acl=self._settings.attachments_acl,
++            )
++            stored_uris.append(stored.gs_uri)
++        return stored_uris
++
+     def _resolve_site_id(
+         self,
+         *,
+@@ -799,6 +944,7 @@
+ 
+ def build_default_telegram_handler() -> TelegramWebhookHandler:
+     settings = TelegramWebhookSettings.from_env()
++    bot_token = os.environ.get(DEFAULT_TELEGRAM_BOT_TOKEN_ENV)
+     audit_log = InMemoryAuditLogStore()
+     draft_store = InMemoryTaskDraftStore()
+     task_store = InMemoryTaskStore()
+@@ -806,6 +952,15 @@
+     telegram_client = InMemoryTelegramClient()
+     edit_sessions = DraftEditSessionStore()
+     task_update_sessions = TaskUpdateSessionStore()
++    gcs = InMemoryGcsClient()
++    attachment_store = AttachmentStore(
++        gcs=gcs,
++        bucket=settings.attachments_bucket,
++        acl=settings.attachments_acl,
++    )
++    telegram_files: TelegramFileClient | None = None
++    if bot_token:
++        telegram_files = TelegramApiFileClient(bot_token)
+     draft_settings = TaskExtractionSettings(
+         enabled=False,
+         max_output_tokens=200,
+@@ -819,10 +974,11 @@
+         agent_runs=InMemoryAgentRunStore(),
+         audit_log=audit_log,
+         settings=draft_settings,
++        attachment_store=attachment_store,
+     )
+     return TelegramWebhookHandler(
+         settings=settings,
+-        gcs=InMemoryGcsClient(),
++        gcs=gcs,
+         idempotency=IdempotencyStore(),
+         source_messages=InMemorySourceMessageStore(),
+         identity_store=IdentityStore(),
+@@ -833,6 +989,7 @@
+         task_store=task_store,
+         task_meta_store=task_meta_store,
+         telegram_client=telegram_client,
++        telegram_file_client=telegram_files,
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+     )
+diff --git a/hospo_os/action_hub/telegram_tasks.py b/hospo_os/action_hub/telegram_tasks.py
+index e4d52828ac9ce593b41599dc1af235e7458c4e1d..59c072d22a6b43c81bfafd3477cfe1caa76d444b
+--- a/hospo_os/action_hub/telegram_tasks.py
++++ b/hospo_os/action_hub/telegram_tasks.py
+@@ -709,6 +709,10 @@
+         lines.append(due_line)
+     else:
+         lines.append("Due: TBD")
++    attachment_count = len(_extract_attachment_gcs_uris(task))
++    if attachment_count:
++        label = "attachment" if attachment_count == 1 else "attachments"
++        lines.append(f"📎 {attachment_count} {label}")
+     evidence_links = _extract_evidence_links(task)
+     if evidence_links:
+         lines.append("Evidence:")
+@@ -723,17 +727,48 @@
+ 
+ 
+ def _extract_evidence_links(task: Task) -> list[str]:
++    cleaned: list[str] = []
+     raw = task.metadata.get("evidence_links")
+-    if not isinstance(raw, list):
+-        return []
+-    cleaned: list[str] = []
+-    for item in raw:
+-        if item is None:
+-            continue
+-        value = str(item).strip()
+-        if value:
+-            cleaned.append(value)
+-    return cleaned
++    if isinstance(raw, list):
++        for item in raw:
++            if item is None:
++                continue
++            value = str(item).strip()
++            if value:
++                cleaned.append(value)
++    bundle = task.metadata.get("evidence_bundle")
++    if isinstance(bundle, dict):
++        links = bundle.get("evidence_links")
++        if isinstance(links, list):
++            for item in links:
++                if not isinstance(item, dict):
++                    continue
++                uri = item.get("uri")
++                if isinstance(uri, str) and uri.strip():
++                    cleaned.append(uri.strip())
++    return list(dict.fromkeys(cleaned))
++
++
++def _extract_attachment_gcs_uris(task: Task) -> list[str]:
++    raw = task.metadata.get("attachment_gcs_uris")
++    if isinstance(raw, list):
++        cleaned = [str(item).strip() for item in raw if item]
++        return [uri for uri in cleaned if uri]
++    bundle = task.metadata.get("evidence_bundle")
++    if isinstance(bundle, dict):
++        links = bundle.get("evidence_links")
++        if isinstance(links, list):
++            cleaned: list[str] = []
++            for item in links:
++                if not isinstance(item, dict):
++                    continue
++                if item.get("type") != "gcs_uri":
++                    continue
++                uri = item.get("uri")
++                if isinstance(uri, str) and uri.strip():
++                    cleaned.append(uri.strip())
++            return cleaned
++    return []
+ 
+ 
+ def _is_mytasks_command(text: str) -> bool:
+diff --git a/hospo_os/storage/gcs.py b/hospo_os/storage/gcs.py
+index 7b00d5cd4a2ec80364d6a32d8af9ff7878ae96ea..280014e73b942b4f72243341b08e430e9f57dbe3
+--- a/hospo_os/storage/gcs.py
++++ b/hospo_os/storage/gcs.py
+@@ -11,6 +11,7 @@
+     content_type: str
+     size_bytes: int
+     uploaded_at: datetime
++    acl: str | None = None
+ 
+ 
+ class GcsClient:
+@@ -20,6 +21,7 @@
+         object_path: str,
+         data: bytes,
+         content_type: str,
++        acl: str | None = None,
+     ) -> GcsObject:
+         raise NotImplementedError
+ 
+@@ -38,6 +40,7 @@
+         object_path: str,
+         data: bytes,
+         content_type: str,
++        acl: str | None = None,
+     ) -> GcsObject:
+         gs_uri = f"gs://{bucket}/{object_path}"
+         obj = GcsObject(
+@@ -45,6 +48,7 @@
+             content_type=content_type,
+             size_bytes=len(data),
+             uploaded_at=datetime.now(timezone.utc),
++            acl=acl,
+         )
+         self._objects[gs_uri] = obj
+         self._blobs[gs_uri] = data
+@@ -57,3 +61,6 @@
+ 
+     def get_bytes(self, gs_uri: str) -> bytes:
+         return self._blobs[gs_uri]
++
++    def get_object(self, gs_uri: str) -> GcsObject:
++        return self._objects[gs_uri]
+diff --git a/hospo_os/telegram/files.py b/hospo_os/telegram/files.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ef53aa2c53cdd2e3bc79730bb58ef098bbfcb610
+--- /dev/null
++++ b/hospo_os/telegram/files.py
+@@ -0,0 +1,60 @@
++from __future__ import annotations
++
++import json
++import urllib.parse
++import urllib.request
++from typing import Dict
++
++
++class TelegramFileClientError(RuntimeError):
++    pass
++
++
++class TelegramFileClient:
++    def fetch_file(self, file_id: str) -> bytes:
++        raise NotImplementedError
++
++
++class InMemoryTelegramFileClient(TelegramFileClient):
++    def __init__(self, files: Dict[str, bytes] | None = None) -> None:
++        self._files = files or {}
++
++    def add_file(self, file_id: str, data: bytes) -> None:
++        self._files[file_id] = data
++
++    def fetch_file(self, file_id: str) -> bytes:
++        try:
++            return self._files[file_id]
++        except KeyError as exc:
++            raise TelegramFileClientError(f"Missing file data for {file_id}") from exc
++
++
++class TelegramApiFileClient(TelegramFileClient):
++    def __init__(self, bot_token: str, api_base: str = "https://api.telegram.org") -> None:
++        self._bot_token = bot_token
++        self._api_base = api_base.rstrip("/")
++
++    def fetch_file(self, file_id: str) -> bytes:
++        file_path = self._fetch_file_path(file_id)
++        file_url = f"{self._api_base}/file/bot{self._bot_token}/{file_path}"
++        try:
++            with urllib.request.urlopen(file_url) as response:
++                return response.read()
++        except Exception as exc:
++            raise TelegramFileClientError(f"Failed to download file {file_id}") from exc
++
++    def _fetch_file_path(self, file_id: str) -> str:
++        encoded = urllib.parse.quote(file_id)
++        url = f"{self._api_base}/bot{self._bot_token}/getFile?file_id={encoded}"
++        try:
++            with urllib.request.urlopen(url) as response:
++                payload = json.loads(response.read().decode("utf-8"))
++        except Exception as exc:
++            raise TelegramFileClientError(f"Failed to fetch file path for {file_id}") from exc
++        if not payload.get("ok"):
++            raise TelegramFileClientError(f"Telegram getFile failed for {file_id}")
++        result = payload.get("result") or {}
++        file_path = result.get("file_path")
++        if not isinstance(file_path, str) or not file_path:
++            raise TelegramFileClientError(f"Missing file_path for {file_id}")
++        return file_path
+diff --git a/hospo_os/telegram/media.py b/hospo_os/telegram/media.py
+index b3a263af148b6d0a92b30ba36ba076f6afbebe7e..c1474dcab9ed93e319efc87b879a89b1cf5785e1
+--- a/hospo_os/telegram/media.py
++++ b/hospo_os/telegram/media.py
+@@ -24,6 +24,7 @@
+     data: bytes,
+     content_type: str,
+     signed_url_ttl_seconds: int,
++    acl: str | None = None,
+ ) -> StoredMedia:
+     site_segment = site_id or "unscoped"
+     object_path = f"tenants/{tenant_id}/sites/{site_segment}/telegram/{update_id}/{file_id}"
+@@ -32,6 +33,7 @@
+         object_path=object_path,
+         data=data,
+         content_type=content_type,
++        acl=acl,
+     )
+     signed_url = gcs.signed_url(uploaded.gs_uri, signed_url_ttl_seconds)
+     return StoredMedia(
+diff --git a/hospo_os/tests/test_action_hub_task_extraction.py b/hospo_os/tests/test_action_hub_task_extraction.py
+index 5b2b7095801f839bef043eb5069a51e71c01b31f..ae493c5e8c4f012011fd9b7d0618bb278f86dae2
+--- a/hospo_os/tests/test_action_hub_task_extraction.py
++++ b/hospo_os/tests/test_action_hub_task_extraction.py
+@@ -3,9 +3,11 @@
+ import json
+ from datetime import datetime, timezone
+ 
++from hospo_os.action_hub.attachments import AttachmentStore
+ from hospo_os.action_hub.source_messages import SourceMessage
+ from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
+ from hospo_os.action_hub.task_extraction import (
++    EmailAttachment,
+     EmailForward,
+     TaskDraftService,
+     TaskExtractionSettings,
+@@ -13,6 +15,7 @@
+ from hospo_os.agent_runs import InMemoryAgentRunStore
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.llm.gemini import InMemoryLlmClient, LlmResponse, LlmUsage
++from hospo_os.storage.gcs import InMemoryGcsClient
+ 
+ 
+ def _base_settings() -> TaskExtractionSettings:
+@@ -40,6 +43,7 @@
+         message_text=text,
+         media_count=None,
+         raw_gcs_uri="gs://raw/message.json",
++        attachment_gcs_uris=[],
+     )
+ 
+ 
+@@ -134,12 +138,15 @@
+     draft_store = InMemoryTaskDraftStore()
+     agent_runs = InMemoryAgentRunStore()
+     audit_log = InMemoryAuditLogStore()
++    gcs = InMemoryGcsClient()
++    attachment_store = AttachmentStore(gcs=gcs, bucket="evidence-bucket")
+     service = TaskDraftService(
+         llm_client=llm_client,
+         draft_store=draft_store,
+         agent_runs=agent_runs,
+         audit_log=audit_log,
+         settings=_base_settings(),
++        attachment_store=attachment_store,
+     )
+ 
+     forward = EmailForward(
+@@ -151,7 +158,20 @@
+         operator_comment="Please action",
+         body_excerpt="We are running out of napkins.",
+     )
+-    draft = service.create_draft_from_email_forward(forward)
++    attachments = [
++        EmailAttachment(
++            file_name="menu.pdf",
++            content_type="application/pdf",
++            data=b"pdf-bytes",
++        )
++    ]
++    draft = service.create_draft_from_email_forward(forward, attachments=attachments)
+ 
+     assert draft.source_type == "email_forward"
+     assert "Subject: Supplies" in draft.draft_task_json["source_text"]
++    assert draft.draft_task_json["attachment_gcs_uris"]
++    stored_uri = draft.draft_task_json["attachment_gcs_uris"][0]
++    assert stored_uri.startswith("gs://evidence-bucket/")
++    assert gcs.get_bytes(stored_uri) == b"pdf-bytes"
++    bundle = draft.draft_task_json["evidence_bundle"]
++    assert bundle["evidence_links"][0]["type"] == "gcs_uri"
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbound.py b/hospo_os/tests/test_action_hub_telegram_inbound.py
+index 82320acf8b4ff35ac8be1098ce3aff1180c11f5c..ff3e42cf8995f2a10d123a5c909d14e66e9c2dfe
+--- a/hospo_os/tests/test_action_hub_telegram_inbound.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbound.py
+@@ -13,6 +13,7 @@
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.idempotency.store import IdempotencyStore
+ from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.telegram.files import InMemoryTelegramFileClient
+ 
+ 
+ def _telegram_update(
+@@ -33,16 +34,18 @@
+     }
+ 
+ 
+-def _build_client() -> (
+-    tuple[
+-        TestClient,
+-        InMemoryGcsClient,
+-        InMemorySourceMessageStore,
+-        IdentityStore,
+-        InMemoryChatBindingStore,
+-        InMemoryAuditLogStore,
+-    ]
+-):
++def _build_client(
++    *,
++    telegram_files: InMemoryTelegramFileClient | None = None,
++    attachments_bucket: str | None = None,
++) -> tuple[
++    TestClient,
++    InMemoryGcsClient,
++    InMemorySourceMessageStore,
++    IdentityStore,
++    InMemoryChatBindingStore,
++    InMemoryAuditLogStore,
++]:
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     store = InMemorySourceMessageStore()
+@@ -50,13 +53,18 @@
+     bindings = InMemoryChatBindingStore()
+     audit_log = InMemoryAuditLogStore()
+     handler = TelegramWebhookHandler(
+-        settings=TelegramWebhookSettings(secret_token="secret", raw_bucket="raw-bucket"),
++        settings=TelegramWebhookSettings(
++            secret_token="secret",
++            raw_bucket="raw-bucket",
++            attachments_bucket=attachments_bucket or "attachments-bucket",
++        ),
+         gcs=gcs,
+         idempotency=idempotency,
+         source_messages=store,
+         identity_store=identity,
+         chat_bindings=bindings,
+         audit_log=audit_log,
++        telegram_file_client=telegram_files,
+     )
+     app = create_app(telegram_handler=handler)
+     return TestClient(app), gcs, store, identity, bindings, audit_log
+@@ -190,6 +198,54 @@
+     assert len(store.list_all()) == 0
+ 
+ 
++def test_telegram_webhook_stores_attachments() -> None:
++    telegram_files = InMemoryTelegramFileClient(
++        {
++            "photo-large": b"photo-bytes",
++            "doc-1": b"doc-bytes",
++        }
++    )
++    client, gcs, store, _identity, _bindings, _audit_log = _build_client(
++        telegram_files=telegram_files
++    )
++    update = {
++        "update_id": 555,
++        "message": {
++            "message_id": 888,
++            "date": 1700000000,
++            "chat": {"id": -100, "type": "group"},
++            "from": {"id": 42, "is_bot": False, "first_name": "Alice"},
++            "caption": "Menu",
++            "photo": [
++                {"file_id": "photo-small", "file_size": 10},
++                {"file_id": "photo-large", "file_size": 20},
++            ],
++            "document": {
++                "file_id": "doc-1",
++                "file_name": "menu.pdf",
++                "mime_type": "application/pdf",
++            },
++        },
++    }
++
++    response = client.post(
++        "/integrations/telegram/webhook",
++        params={"tenant_id": "tenant-1"},
++        headers={"x-telegram-bot-api-secret-token": "secret"},
++        json=update,
++    )
++
++    assert response.status_code == 200
++    messages = store.list_all()
++    assert len(messages) == 1
++    message = messages[0]
++    assert len(message.attachment_gcs_uris) == 2
++    for uri in message.attachment_gcs_uris:
++        assert uri.startswith("gs://attachments-bucket/")
++        assert gcs.get_object(uri).acl == "private"
++    assert gcs.get_bytes(message.attachment_gcs_uris[0]) in (b"photo-bytes", b"doc-bytes")
++
++
+ def test_bind_command_creates_chat_binding() -> None:
+     client, _gcs, store, identity, bindings, audit_log = _build_client()
+     _seed_identity(
+diff --git a/hospo_os/tests/test_action_hub_telegram_tasks.py b/hospo_os/tests/test_action_hub_telegram_tasks.py
+index 3b0a553a85e63ea4c6fc307304eb9aa3ee8545b9..a079303da9bd365687e5b6b368e569cf3cbce9a2
+--- a/hospo_os/tests/test_action_hub_telegram_tasks.py
++++ b/hospo_os/tests/test_action_hub_telegram_tasks.py
+@@ -6,6 +6,7 @@
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+ from hospo_os.action_hub.tasks import InMemoryTaskStore, Task
+ from hospo_os.action_hub.telegram_inbound import TelegramWebhookHandler, TelegramWebhookSettings
++from hospo_os.action_hub.telegram_tasks import build_task_card
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.idempotency.store import IdempotencyStore
+@@ -94,6 +95,9 @@
+ 
+ def _make_task(task_id: str, **overrides: str | None) -> Task:
+     now = datetime.now(timezone.utc)
++    metadata = overrides.get("metadata")
++    if not isinstance(metadata, dict):
++        metadata = {}
+     return Task(
+         tenant_id="tenant-1",
+         task_id=task_id,
+@@ -110,7 +114,7 @@
+         source_type="telegram_tagged",
+         source_record_id="msg-1",
+         source_draft_id=None,
+-        metadata={},
++        metadata=metadata,
+     )
+ 
+ 
+@@ -371,3 +375,19 @@
+         for msg in telegram_client.list_sent()
+     )
+     assert any(entry.action == "task_reassign_requested" for entry in audit_log.list_all())
++
++
++def test_task_card_shows_attachment_count() -> None:
++    task = _make_task(
++        "task-attachments",
++        metadata={
++            "attachment_gcs_uris": [
++                "gs://attachments/file-1",
++                "gs://attachments/file-2",
++            ]
++        },
++    )
++
++    card = build_task_card(task)
++
++    assert "📎 2 attachments" in card
+diff --git a/ralph/prd_action_hub_v0.2.3.json b/ralph/prd_action_hub_v0.2.3.json
+index 4ea9482d1646d87c8ffb0ec2127d0eda79e0fc4b..6175b4eb22778f5838088bb4fd58f7514c2e4292
+--- a/ralph/prd_action_hub_v0.2.3.json
++++ b/ralph/prd_action_hub_v0.2.3.json
+@@ -423,10 +423,10 @@
+         "Request reassign flow collects reason (and optional suggested role) and routes to triage owner for decision."
+       ],
+       "dependsOn": [],
+-      "status": "done",
++      "status": "in_progress",
+       "startedAt": "2026-01-28T01:05:27.036153+00:00",
+-      "completedAt": "2026-01-28T01:29:41.539748+00:00",
+-      "updatedAt": "2026-01-28T01:29:41.539675+00:00"
++      "completedAt": null,
++      "updatedAt": "2026-01-28T01:05:27.036157+00:00"
+     },
+     {
+       "id": "AH-010",
+@@ -439,10 +439,7 @@
+         "Surface attachment presence in Telegram DM task cards (e.g., '\ud83d\udcce 2 attachments')."
+       ],
+       "dependsOn": [],
+-      "status": "in_progress",
+-      "startedAt": "2026-01-28T01:29:43.673210+00:00",
+-      "completedAt": null,
+-      "updatedAt": "2026-01-28T01:29:43.673214+00:00"
++      "status": "open"
+     },
+     {
+       "id": "AH-011",
+
+
+
+thinking
+**Deciding on final commit hash and run log cleanliness**
+
+I'm weighing whether to mention the latest commit hash in the final response and whether to run git status to confirm a clean state, but running git status would dirty the run log again, complicating confirmation.
+thinking
+**Deciding final validation steps despite run log risk**
+
+I'm choosing to run git show and git status now to capture the final commit hash and verify cleanliness, accepting the risk that run log might change and require a final commit, but will avoid further commands afterward to prevent infinite loops.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 69ms:
+e089102 chore(ralph): finalize run log
+file update:
+diff --git a/.ralph/runs/run-20260128-012943-74524-iter-1.md b/.ralph/runs/run-20260128-012943-74524-iter-1.md
+index a732158178d4a526de5093e7427b8e51329dd0c6..7cfd130a7247856fe4a2786ec6ede1d71a811b95
+--- a/.ralph/runs/run-20260128-012943-74524-iter-1.md
++++ b/.ralph/runs/run-20260128-012943-74524-iter-1.md
+@@ -44,4 +44,4 @@
+ - hospo_os/tests/test_action_hub_telegram_tasks.py
+ 
+ ### Uncommitted Changes
+-- .ralph/runs/run-20260128-012943-74524-iter-1.log
++- None
+diff --git a/hospo_os/action_hub/attachments.py b/hospo_os/action_hub/attachments.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..58766e8e1d9d8d835264b8e237c6c9f978219ec6
+--- /dev/null
++++ b/hospo_os/action_hub/attachments.py
+@@ -0,0 +1,112 @@
++from __future__ import annotations
++
++import os
++import re
++from dataclasses import dataclass
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_ATTACHMENTS_BUCKET_ENV = "HOSPO_GCS_ATTACHMENTS_BUCKET"
++DEFAULT_ATTACHMENTS_ACL = "private"
++
++
++@dataclass(frozen=True)
++class StoredAttachment:
++    gs_uri: str
++    content_type: str
++    size_bytes: int
++    file_name: str | None
++
++
++class AttachmentStore:
++    def __init__(
++        self,
++        *,
++        gcs: GcsClient,
++        bucket: str,
++        acl: str | None = DEFAULT_ATTACHMENTS_ACL,
++    ) -> None:
++        self._gcs = gcs
++        self._bucket = bucket
++        self._acl = acl
++
++    def store_email_attachment(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        message_id: str,
++        attachment_id: str,
++        file_name: str | None,
++        data: bytes,
++        content_type: str,
++    ) -> StoredAttachment:
++        return store_email_attachment(
++            gcs=self._gcs,
++            bucket=self._bucket,
++            tenant_id=tenant_id,
++            site_id=site_id,
++            message_id=message_id,
++            attachment_id=attachment_id,
++            file_name=file_name,
++            data=data,
++            content_type=content_type,
++            acl=self._acl,
++        )
++
++
++def resolve_attachments_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_ATTACHMENTS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-attachments"
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "attachment"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "attachment"
++
++
++def store_email_attachment(
++    *,
++    gcs: GcsClient,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    message_id: str,
++    attachment_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    acl: str | None = DEFAULT_ATTACHMENTS_ACL,
++) -> StoredAttachment:
++    site_segment = site_id or "unscoped"
++    safe_name = _safe_filename(file_name)
++    object_path = (
++        f"tenants/{tenant_id}/sites/{site_segment}/email/{message_id}/"
++        f"{attachment_id}-{safe_name}"
++    )
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=acl,
++    )
++    return StoredAttachment(
++        gs_uri=uploaded.gs_uri,
++        content_type=uploaded.content_type,
++        size_bytes=uploaded.size_bytes,
++        file_name=file_name,
++    )
++
++
++def coerce_gcs_uri(obj: GcsObject | None) -> str | None:
++    if obj is None:
++        return None
++    return obj.gs_uri
+diff --git a/hospo_os/action_hub/source_messages.py b/hospo_os/action_hub/source_messages.py
+index 11e6dd2a5431b8e5c1a5521e023ba5da71948c86..5cca9bfca8551bacf2b1c9bd7086fd6066f0f651
+--- a/hospo_os/action_hub/source_messages.py
++++ b/hospo_os/action_hub/source_messages.py
+@@ -19,6 +19,7 @@
+     message_text: str | None
+     media_count: int | None
+     raw_gcs_uri: str
++    attachment_gcs_uris: list[str]
+ 
+ 
+ class SourceMessageStore:
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 0e9ef4d0bad6dca8445dc5d0de2fcb3c2ebba167..90f198920167b0ea3d4ffd68a2291e234cf77f06
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -8,6 +8,7 @@
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
++from hospo_os.action_hub.attachments import AttachmentStore
+ from hospo_os.action_hub.source_messages import SourceMessage
+ from hospo_os.action_hub.task_drafts import (
+     TaskDraft,
+@@ -43,6 +44,7 @@
+     suggested_severity: str | None = None
+     suggested_due_date: str | None = None
+     suggested_due_time_local: str | None = None
++    attachment_gcs_uris: list[str] | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -63,6 +65,15 @@
+     subject: str | None
+     operator_comment: str | None
+     body_excerpt: str | None
++    attachments: list[EmailAttachment] | None = None
++    attachment_gcs_uris: list[str] | None = None
++
++
++@dataclass(frozen=True)
++class EmailAttachment:
++    file_name: str | None
++    content_type: str
++    data: bytes
+ 
+ 
+ @dataclass(frozen=True)
+@@ -97,6 +108,7 @@
+         audit_log: AuditLogStore,
+         settings: TaskExtractionSettings,
+         schema: dict[str, Any] | None = None,
++        attachment_store: AttachmentStore | None = None,
+     ) -> None:
+         self._llm_client = llm_client
+         self._draft_store = draft_store
+@@ -104,6 +116,7 @@
+         self._audit_log = audit_log
+         self._settings = settings
+         self._schema = schema or load_task_extract_schema()
++        self._attachment_store = attachment_store
+ 
+     def create_draft(self, capture: TaskExtractionInput) -> TaskDraft:
+         existing = self._draft_store.find_by_source(
+@@ -191,7 +204,11 @@
+     ) -> TaskDraft | None:
+         if not is_explicit_capture(message.message_text, bot_username):
+             return None
+-        evidence_links = [message.raw_gcs_uri] if message.raw_gcs_uri else None
++        evidence_links: list[str] = []
++        if message.raw_gcs_uri:
++            evidence_links.append(message.raw_gcs_uri)
++        if message.attachment_gcs_uris:
++            evidence_links.extend(message.attachment_gcs_uris)
+         capture = TaskExtractionInput(
+             tenant_id=message.tenant_id,
+             site_id=message.site_id,
+@@ -200,11 +217,33 @@
+             raw_text=message.message_text or "",
+             created_by_provider=message.provider,
+             created_by_provider_user_id=message.from_id,
+-            evidence_links=evidence_links,
++            evidence_links=evidence_links or None,
++            attachment_gcs_uris=message.attachment_gcs_uris or None,
+         )
+         return self.create_draft(capture)
+ 
+-    def create_draft_from_email_forward(self, forward: EmailForward) -> TaskDraft:
++    def create_draft_from_email_forward(
++        self,
++        forward: EmailForward,
++        *,
++        attachments: list[EmailAttachment] | None = None,
++        attachment_gcs_uris: list[str] | None = None,
++    ) -> TaskDraft:
++        attachments = attachments or forward.attachments
++        attachment_gcs_uris = attachment_gcs_uris or forward.attachment_gcs_uris
++        stored_uris: list[str] = list(attachment_gcs_uris or [])
++        if attachments and self._attachment_store:
++            for index, attachment in enumerate(attachments, start=1):
++                stored = self._attachment_store.store_email_attachment(
++                    tenant_id=forward.tenant_id,
++                    site_id=forward.site_id,
++                    message_id=forward.message_id,
++                    attachment_id=str(index),
++                    file_name=attachment.file_name,
++                    data=attachment.data,
++                    content_type=attachment.content_type,
++                )
++                stored_uris.append(stored.gs_uri)
+         raw_text = _build_email_raw_text(
+             forward.operator_comment,
+             forward.subject,
+@@ -218,6 +257,8 @@
+             raw_text=raw_text,
+             created_by_provider="email",
+             created_by_provider_user_id=forward.from_email,
++            evidence_links=stored_uris or None,
++            attachment_gcs_uris=stored_uris or None,
+         )
+         return self.create_draft(capture)
+ 
+@@ -387,6 +428,15 @@
+     telemetry: LlmTelemetry,
+ ) -> dict[str, Any]:
+     evidence_links = list(capture.evidence_links or [])
++    attachment_gcs_uris = list(capture.attachment_gcs_uris or [])
++    for uri in attachment_gcs_uris:
++        if uri and uri not in evidence_links:
++            evidence_links.append(uri)
++    evidence_bundle = _build_evidence_bundle(
++        attachment_gcs_uris,
++        source_record_id=capture.source_record_id,
++        confidence=llm_payload.get("confidence"),
++    )
+     return {
+         "title": llm_payload.get("title"),
+         "summary": llm_payload.get("summary", ""),
+@@ -400,6 +450,8 @@
+         "questions_for_operator": llm_payload.get("questions_for_operator", []),
+         "evidence_excerpt": llm_payload.get("evidence_excerpt"),
+         "evidence_links": evidence_links,
++        "attachment_gcs_uris": attachment_gcs_uris,
++        "evidence_bundle": evidence_bundle,
+         "extracted_entities": llm_payload.get("extracted_entities", {}),
+         "requires_operator_edit": requires_operator_edit,
+         "llm_status": llm_status,
+@@ -414,6 +466,25 @@
+     }
+ 
+ 
++def _build_evidence_bundle(
++    attachment_gcs_uris: list[str],
++    *,
++    source_record_id: str,
++    confidence: Any,
++) -> dict[str, Any] | None:
++    cleaned = [uri for uri in attachment_gcs_uris if isinstance(uri, str) and uri.strip()]
++    if not cleaned:
++        return None
++    confidence_value = confidence if isinstance(confidence, (int, float)) else 0.0
++    return {
++        "evidence_links": [{"type": "gcs_uri", "uri": uri} for uri in cleaned],
++        "source_record_ids": [source_record_id],
++        "computed_impact_gbp": 0.0,
++        "confidence": float(confidence_value),
++        "recommended_next_step": "Review attachment evidence.",
++    }
++
++
+ def _fallback_payload(raw_text: str, suggested_severity: str | None) -> dict[str, Any]:
+     title = _fallback_title(raw_text)
+     return {
+diff --git a/hospo_os/action_hub/tasks.py b/hospo_os/action_hub/tasks.py
+index 82f02de0611cca71c7262ee589deade8b57c761f..07833aa53726ad799b13d3c6771f5564ff5dae4f
+--- a/hospo_os/action_hub/tasks.py
++++ b/hospo_os/action_hub/tasks.py
+@@ -140,6 +140,14 @@
+         cleaned = [str(item).strip() for item in evidence_links if item]
+         if cleaned:
+             metadata["evidence_links"] = cleaned
++    attachment_gcs_uris = payload.get("attachment_gcs_uris")
++    if isinstance(attachment_gcs_uris, list):
++        cleaned = [str(item).strip() for item in attachment_gcs_uris if item]
++        if cleaned:
++            metadata["attachment_gcs_uris"] = cleaned
++    evidence_bundle = payload.get("evidence_bundle")
++    if isinstance(evidence_bundle, dict) and evidence_bundle:
++        metadata["evidence_bundle"] = dict(evidence_bundle)
+     evidence_excerpt = payload.get("evidence_excerpt")
+     if isinstance(evidence_excerpt, str) and evidence_excerpt:
+         metadata["evidence_excerpt"] = evidence_excerpt
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index a47727733342e89b4ba8635108e96903e1918bcf..6e1ceb4612d2df696987add95989752676b44642
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -446,17 +446,26 @@
+ 
+ 
+ def _extract_evidence_links(task: Task) -> list[str]:
+-    raw = task.metadata.get("evidence_links")
+-    if not isinstance(raw, list):
+-        return []
+     cleaned: list[str] = []
+-    for item in raw:
+-        if item is None:
+-            continue
+-        value = str(item).strip()
+-        if value:
+-            cleaned.append(value)
+-    return cleaned
++    raw = task.metadata.get("evidence_links")
++    if isinstance(raw, list):
++        for item in raw:
++            if item is None:
++                continue
++            value = str(item).strip()
++            if value:
++                cleaned.append(value)
++    bundle = task.metadata.get("evidence_bundle")
++    if isinstance(bundle, dict):
++        links = bundle.get("evidence_links")
++        if isinstance(links, list):
++            for item in links:
++                if not isinstance(item, dict):
++                    continue
++                uri = item.get("uri")
++                if isinstance(uri, str) and uri.strip():
++                    cleaned.append(uri.strip())
++    return list(dict.fromkeys(cleaned))
+ 
+ 
+ def _parse_callback_data(callback_data: str) -> tuple[str | None, str | None]:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 91e70cb08f4b6482e8cf600a05d157138b567a95..c0d04ed842a14f9a3d2a1e0eee548ae1d0551a55
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -6,6 +6,11 @@
+ from datetime import datetime, timezone
+ from typing import Any, Callable, Mapping
+ 
++from hospo_os.action_hub.attachments import (
++    DEFAULT_ATTACHMENTS_ACL,
++    AttachmentStore,
++    resolve_attachments_bucket,
++)
+ from hospo_os.action_hub.messaging_bindings import (
+     ChatBindingStore,
+     InMemoryChatBindingStore,
+@@ -42,12 +47,20 @@
+ from hospo_os.llm.gemini import InMemoryLlmClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
++from hospo_os.telegram.files import (
++    TelegramApiFileClient,
++    TelegramFileClient,
++    TelegramFileClientError,
++)
++from hospo_os.telegram.media import store_telegram_media
+ 
+ TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
+ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
+ DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
+ DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
+ DEFAULT_TELEGRAM_MODE = "tag_and_command"
++DEFAULT_ATTACHMENT_TTL_SECONDS = 3600
++DEFAULT_TELEGRAM_BOT_TOKEN_ENV = "HOSPO_TELEGRAM_BOT_TOKEN"
+ 
+ MESSAGE_KEYS = (
+     "message",
+@@ -75,12 +88,21 @@
+ class TelegramWebhookSettings:
+     secret_token: str
+     raw_bucket: str
++    attachments_bucket: str = "hospo-attachments"
++    attachments_acl: str = DEFAULT_ATTACHMENTS_ACL
+ 
+     @classmethod
+     def from_env(cls) -> "TelegramWebhookSettings":
+         secret = os.environ.get(DEFAULT_SECRET_ENV, "dev-secret")
+         bucket = os.environ.get(DEFAULT_RAW_BUCKET_ENV, "hospo-raw")
+-        return cls(secret_token=secret, raw_bucket=bucket)
++        attachments_bucket = resolve_attachments_bucket(bucket)
++        attachments_acl = os.environ.get("HOSPO_GCS_ATTACHMENTS_ACL", DEFAULT_ATTACHMENTS_ACL)
++        return cls(
++            secret_token=secret,
++            raw_bucket=bucket,
++            attachments_bucket=attachments_bucket,
++            attachments_acl=attachments_acl,
++        )
+ 
+ 
+ @dataclass(frozen=True)
+@@ -142,6 +164,70 @@
+     return count or None
+ 
+ 
++@dataclass(frozen=True)
++class TelegramAttachment:
++    file_id: str
++    content_type: str
++    file_name: str | None
++
++
++def _extract_attachments(message: Mapping[str, Any]) -> list[TelegramAttachment]:
++    attachments: list[TelegramAttachment] = []
++    photos = message.get("photo")
++    if isinstance(photos, list) and photos:
++        best_photo = _select_largest_photo(photos)
++        file_id = _extract_id(best_photo, "file_id")
++        if file_id:
++            attachments.append(
++                TelegramAttachment(
++                    file_id=file_id,
++                    content_type="image/jpeg",
++                    file_name=None,
++                )
++            )
++    document = message.get("document")
++    if isinstance(document, Mapping):
++        file_id = _extract_id(document, "file_id")
++        if file_id:
++            mime = document.get("mime_type")
++            content_type = mime if isinstance(mime, str) and mime else "application/octet-stream"
++            file_name = document.get("file_name")
++            attachments.append(
++                TelegramAttachment(
++                    file_id=file_id,
++                    content_type=content_type,
++                    file_name=str(file_name) if isinstance(file_name, str) else None,
++                )
++            )
++    return attachments
++
++
++def _select_largest_photo(photos: list[Any]) -> Mapping[str, Any]:
++    best: Mapping[str, Any] | None = None
++    best_score = -1
++    for photo in photos:
++        if not isinstance(photo, Mapping):
++            continue
++        size = photo.get("file_size")
++        if isinstance(size, int):
++            score = size
++        else:
++            width = photo.get("width")
++            height = photo.get("height")
++            if isinstance(width, int) and isinstance(height, int):
++                score = width * height
++            else:
++                score = 0
++        if score >= best_score:
++            best = photo
++            best_score = score
++    if best is None and photos:
++        fallback = photos[-1]
++        if isinstance(fallback, Mapping):
++            return fallback
++    return best or {}
++
++
+ def _extract_id(container: Mapping[str, Any], key: str = "id") -> str | None:
+     value = container.get(key)
+     if value is None:
+@@ -177,6 +263,7 @@
+     site_id: str | None,
+     update: Mapping[str, Any],
+     raw_gcs_uri: str,
++    attachment_gcs_uris: list[str] | None = None,
+ ) -> list[SourceMessage]:
+     extracted = _extract_message(update)
+     if not extracted:
+@@ -217,6 +304,7 @@
+             message_text=_extract_text(message),
+             media_count=_extract_media_count(message),
+             raw_gcs_uri=raw_gcs_uri,
++            attachment_gcs_uris=list(attachment_gcs_uris or []),
+         )
+     ]
+ 
+@@ -237,6 +325,7 @@
+         task_store: TaskStore | None = None,
+         task_meta_store: TaskMetaStore | None = None,
+         telegram_client: TelegramClient | None = None,
++        telegram_file_client: TelegramFileClient | None = None,
+         edit_sessions: DraftEditSessionStore | None = None,
+         task_update_sessions: TaskUpdateSessionStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+@@ -253,6 +342,7 @@
+         self._task_store = task_store
+         self._task_meta_store = task_meta_store
+         self._telegram_client = telegram_client
++        self._telegram_files = telegram_file_client
+         self._edit_sessions = edit_sessions
+         if task_update_sessions is None and task_store and telegram_client:
+             task_update_sessions = TaskUpdateSessionStore()
+@@ -320,6 +410,7 @@
+         chat_id: str | None = None
+         from_id: str | None = None
+         text: str | None = None
++        attachment_gcs_uris: list[str] = []
+         extracted = _extract_message(update)
+         if extracted:
+             _message_kind, message = extracted
+@@ -348,12 +439,19 @@
+                 chat_id=chat_id,
+                 chat_type=chat_type,
+             )
++            attachment_gcs_uris = self._store_telegram_attachments(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                update_id=update_id,
++                message=message,
++            )
+ 
+         messages = normalise_update(
+             tenant_id=tenant_id,
+             site_id=resolved_site_id,
+             update=update,
+             raw_gcs_uri=raw_obj.gs_uri,
++            attachment_gcs_uris=attachment_gcs_uris,
+         )
+ 
+         written = 0
+@@ -588,6 +686,53 @@
+             content_type="application/json",
+         )
+ 
++    def _store_telegram_attachments(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        update_id: str,
++        message: Mapping[str, Any],
++    ) -> list[str]:
++        if not self._telegram_files:
++            return []
++        attachments = _extract_attachments(message)
++        if not attachments:
++            return []
++        stored_uris: list[str] = []
++        for attachment in attachments:
++            try:
++                data = self._telegram_files.fetch_file(attachment.file_id)
++            except TelegramFileClientError as exc:
++                self._log_audit(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=None,
++                    action="telegram_attachment_store",
++                    status="failed",
++                    message=str(exc),
++                    payload={
++                        "provider": "telegram",
++                        "update_id": update_id,
++                        "file_id": attachment.file_id,
++                    },
++                )
++                continue
++            stored = store_telegram_media(
++                gcs=self._gcs,
++                bucket=self._settings.attachments_bucket,
++                tenant_id=tenant_id,
++                site_id=site_id,
++                update_id=update_id,
++                file_id=attachment.file_id,
++                data=data,
++                content_type=attachment.content_type,
++                signed_url_ttl_seconds=DEFAULT_ATTACHMENT_TTL_SECONDS,
++                acl=self._settings.attachments_acl,
++            )
++            stored_uris.append(stored.gs_uri)
++        return stored_uris
++
+     def _resolve_site_id(
+         self,
+         *,
+@@ -799,6 +944,7 @@
+ 
+ def build_default_telegram_handler() -> TelegramWebhookHandler:
+     settings = TelegramWebhookSettings.from_env()
++    bot_token = os.environ.get(DEFAULT_TELEGRAM_BOT_TOKEN_ENV)
+     audit_log = InMemoryAuditLogStore()
+     draft_store = InMemoryTaskDraftStore()
+     task_store = InMemoryTaskStore()
+@@ -806,6 +952,15 @@
+     telegram_client = InMemoryTelegramClient()
+     edit_sessions = DraftEditSessionStore()
+     task_update_sessions = TaskUpdateSessionStore()
++    gcs = InMemoryGcsClient()
++    attachment_store = AttachmentStore(
++        gcs=gcs,
++        bucket=settings.attachments_bucket,
++        acl=settings.attachments_acl,
++    )
++    telegram_files: TelegramFileClient | None = None
++    if bot_token:
++        telegram_files = TelegramApiFileClient(bot_token)
+     draft_settings = TaskExtractionSettings(
+         enabled=False,
+         max_output_tokens=200,
+@@ -819,10 +974,11 @@
+         agent_runs=InMemoryAgentRunStore(),
+         audit_log=audit_log,
+         settings=draft_settings,
++        attachment_store=attachment_store,
+     )
+     return TelegramWebhookHandler(
+         settings=settings,
+-        gcs=InMemoryGcsClient(),
++        gcs=gcs,
+         idempotency=IdempotencyStore(),
+         source_messages=InMemorySourceMessageStore(),
+         identity_store=IdentityStore(),
+@@ -833,6 +989,7 @@
+         task_store=task_store,
+         task_meta_store=task_meta_store,
+         telegram_client=telegram_client,
++        telegram_file_client=telegram_files,
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+     )
+diff --git a/hospo_os/action_hub/telegram_tasks.py b/hospo_os/action_hub/telegram_tasks.py
+index e4d52828ac9ce593b41599dc1af235e7458c4e1d..59c072d22a6b43c81bfafd3477cfe1caa76d444b
+--- a/hospo_os/action_hub/telegram_tasks.py
++++ b/hospo_os/action_hub/telegram_tasks.py
+@@ -709,6 +709,10 @@
+         lines.append(due_line)
+     else:
+         lines.append("Due: TBD")
++    attachment_count = len(_extract_attachment_gcs_uris(task))
++    if attachment_count:
++        label = "attachment" if attachment_count == 1 else "attachments"
++        lines.append(f"📎 {attachment_count} {label}")
+     evidence_links = _extract_evidence_links(task)
+     if evidence_links:
+         lines.append("Evidence:")
+@@ -723,17 +727,48 @@
+ 
+ 
+ def _extract_evidence_links(task: Task) -> list[str]:
++    cleaned: list[str] = []
+     raw = task.metadata.get("evidence_links")
+-    if not isinstance(raw, list):
+-        return []
+-    cleaned: list[str] = []
+-    for item in raw:
+-        if item is None:
+-            continue
+-        value = str(item).strip()
+-        if value:
+-            cleaned.append(value)
+-    return cleaned
++    if isinstance(raw, list):
++        for item in raw:
++            if item is None:
++                continue
++            value = str(item).strip()
++            if value:
++                cleaned.append(value)
++    bundle = task.metadata.get("evidence_bundle")
++    if isinstance(bundle, dict):
++        links = bundle.get("evidence_links")
++        if isinstance(links, list):
++            for item in links:
++                if not isinstance(item, dict):
++                    continue
++                uri = item.get("uri")
++                if isinstance(uri, str) and uri.strip():
++                    cleaned.append(uri.strip())
++    return list(dict.fromkeys(cleaned))
++
++
++def _extract_attachment_gcs_uris(task: Task) -> list[str]:
++    raw = task.metadata.get("attachment_gcs_uris")
++    if isinstance(raw, list):
++        cleaned = [str(item).strip() for item in raw if item]
++        return [uri for uri in cleaned if uri]
++    bundle = task.metadata.get("evidence_bundle")
++    if isinstance(bundle, dict):
++        links = bundle.get("evidence_links")
++        if isinstance(links, list):
++            cleaned: list[str] = []
++            for item in links:
++                if not isinstance(item, dict):
++                    continue
++                if item.get("type") != "gcs_uri":
++                    continue
++                uri = item.get("uri")
++                if isinstance(uri, str) and uri.strip():
++                    cleaned.append(uri.strip())
++            return cleaned
++    return []
+ 
+ 
+ def _is_mytasks_command(text: str) -> bool:
+diff --git a/hospo_os/storage/gcs.py b/hospo_os/storage/gcs.py
+index 7b00d5cd4a2ec80364d6a32d8af9ff7878ae96ea..280014e73b942b4f72243341b08e430e9f57dbe3
+--- a/hospo_os/storage/gcs.py
++++ b/hospo_os/storage/gcs.py
+@@ -11,6 +11,7 @@
+     content_type: str
+     size_bytes: int
+     uploaded_at: datetime
++    acl: str | None = None
+ 
+ 
+ class GcsClient:
+@@ -20,6 +21,7 @@
+         object_path: str,
+         data: bytes,
+         content_type: str,
++        acl: str | None = None,
+     ) -> GcsObject:
+         raise NotImplementedError
+ 
+@@ -38,6 +40,7 @@
+         object_path: str,
+         data: bytes,
+         content_type: str,
++        acl: str | None = None,
+     ) -> GcsObject:
+         gs_uri = f"gs://{bucket}/{object_path}"
+         obj = GcsObject(
+@@ -45,6 +48,7 @@
+             content_type=content_type,
+             size_bytes=len(data),
+             uploaded_at=datetime.now(timezone.utc),
++            acl=acl,
+         )
+         self._objects[gs_uri] = obj
+         self._blobs[gs_uri] = data
+@@ -57,3 +61,6 @@
+ 
+     def get_bytes(self, gs_uri: str) -> bytes:
+         return self._blobs[gs_uri]
++
++    def get_object(self, gs_uri: str) -> GcsObject:
++        return self._objects[gs_uri]
+diff --git a/hospo_os/telegram/files.py b/hospo_os/telegram/files.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ef53aa2c53cdd2e3bc79730bb58ef098bbfcb610
+--- /dev/null
++++ b/hospo_os/telegram/files.py
+@@ -0,0 +1,60 @@
++from __future__ import annotations
++
++import json
++import urllib.parse
++import urllib.request
++from typing import Dict
++
++
++class TelegramFileClientError(RuntimeError):
++    pass
++
++
++class TelegramFileClient:
++    def fetch_file(self, file_id: str) -> bytes:
++        raise NotImplementedError
++
++
++class InMemoryTelegramFileClient(TelegramFileClient):
++    def __init__(self, files: Dict[str, bytes] | None = None) -> None:
++        self._files = files or {}
++
++    def add_file(self, file_id: str, data: bytes) -> None:
++        self._files[file_id] = data
++
++    def fetch_file(self, file_id: str) -> bytes:
++        try:
++            return self._files[file_id]
++        except KeyError as exc:
++            raise TelegramFileClientError(f"Missing file data for {file_id}") from exc
++
++
++class TelegramApiFileClient(TelegramFileClient):
++    def __init__(self, bot_token: str, api_base: str = "https://api.telegram.org") -> None:
++        self._bot_token = bot_token
++        self._api_base = api_base.rstrip("/")
++
++    def fetch_file(self, file_id: str) -> bytes:
++        file_path = self._fetch_file_path(file_id)
++        file_url = f"{self._api_base}/file/bot{self._bot_token}/{file_path}"
++        try:
++            with urllib.request.urlopen(file_url) as response:
++                return response.read()
++        except Exception as exc:
++            raise TelegramFileClientError(f"Failed to download file {file_id}") from exc
++
++    def _fetch_file_path(self, file_id: str) -> str:
++        encoded = urllib.parse.quote(file_id)
++        url = f"{self._api_base}/bot{self._bot_token}/getFile?file_id={encoded}"
++        try:
++            with urllib.request.urlopen(url) as response:
++                payload = json.loads(response.read().decode("utf-8"))
++        except Exception as exc:
++            raise TelegramFileClientError(f"Failed to fetch file path for {file_id}") from exc
++        if not payload.get("ok"):
++            raise TelegramFileClientError(f"Telegram getFile failed for {file_id}")
++        result = payload.get("result") or {}
++        file_path = result.get("file_path")
++        if not isinstance(file_path, str) or not file_path:
++            raise TelegramFileClientError(f"Missing file_path for {file_id}")
++        return file_path
+diff --git a/hospo_os/telegram/media.py b/hospo_os/telegram/media.py
+index b3a263af148b6d0a92b30ba36ba076f6afbebe7e..c1474dcab9ed93e319efc87b879a89b1cf5785e1
+--- a/hospo_os/telegram/media.py
++++ b/hospo_os/telegram/media.py
+@@ -24,6 +24,7 @@
+     data: bytes,
+     content_type: str,
+     signed_url_ttl_seconds: int,
++    acl: str | None = None,
+ ) -> StoredMedia:
+     site_segment = site_id or "unscoped"
+     object_path = f"tenants/{tenant_id}/sites/{site_segment}/telegram/{update_id}/{file_id}"
+@@ -32,6 +33,7 @@
+         object_path=object_path,
+         data=data,
+         content_type=content_type,
++        acl=acl,
+     )
+     signed_url = gcs.signed_url(uploaded.gs_uri, signed_url_ttl_seconds)
+     return StoredMedia(
+diff --git a/hospo_os/tests/test_action_hub_task_extraction.py b/hospo_os/tests/test_action_hub_task_extraction.py
+index 5b2b7095801f839bef043eb5069a51e71c01b31f..ae493c5e8c4f012011fd9b7d0618bb278f86dae2
+--- a/hospo_os/tests/test_action_hub_task_extraction.py
++++ b/hospo_os/tests/test_action_hub_task_extraction.py
+@@ -3,9 +3,11 @@
+ import json
+ from datetime import datetime, timezone
+ 
++from hospo_os.action_hub.attachments import AttachmentStore
+ from hospo_os.action_hub.source_messages import SourceMessage
+ from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
+ from hospo_os.action_hub.task_extraction import (
++    EmailAttachment,
+     EmailForward,
+     TaskDraftService,
+     TaskExtractionSettings,
+@@ -13,6 +15,7 @@
+ from hospo_os.agent_runs import InMemoryAgentRunStore
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.llm.gemini import InMemoryLlmClient, LlmResponse, LlmUsage
++from hospo_os.storage.gcs import InMemoryGcsClient
+ 
+ 
+ def _base_settings() -> TaskExtractionSettings:
+@@ -40,6 +43,7 @@
+         message_text=text,
+         media_count=None,
+         raw_gcs_uri="gs://raw/message.json",
++        attachment_gcs_uris=[],
+     )
+ 
+ 
+@@ -134,12 +138,15 @@
+     draft_store = InMemoryTaskDraftStore()
+     agent_runs = InMemoryAgentRunStore()
+     audit_log = InMemoryAuditLogStore()
++    gcs = InMemoryGcsClient()
++    attachment_store = AttachmentStore(gcs=gcs, bucket="evidence-bucket")
+     service = TaskDraftService(
+         llm_client=llm_client,
+         draft_store=draft_store,
+         agent_runs=agent_runs,
+         audit_log=audit_log,
+         settings=_base_settings(),
++        attachment_store=attachment_store,
+     )
+ 
+     forward = EmailForward(
+@@ -151,7 +158,20 @@
+         operator_comment="Please action",
+         body_excerpt="We are running out of napkins.",
+     )
+-    draft = service.create_draft_from_email_forward(forward)
++    attachments = [
++        EmailAttachment(
++            file_name="menu.pdf",
++            content_type="application/pdf",
++            data=b"pdf-bytes",
++        )
++    ]
++    draft = service.create_draft_from_email_forward(forward, attachments=attachments)
+ 
+     assert draft.source_type == "email_forward"
+     assert "Subject: Supplies" in draft.draft_task_json["source_text"]
++    assert draft.draft_task_json["attachment_gcs_uris"]
++    stored_uri = draft.draft_task_json["attachment_gcs_uris"][0]
++    assert stored_uri.startswith("gs://evidence-bucket/")
++    assert gcs.get_bytes(stored_uri) == b"pdf-bytes"
++    bundle = draft.draft_task_json["evidence_bundle"]
++    assert bundle["evidence_links"][0]["type"] == "gcs_uri"
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbound.py b/hospo_os/tests/test_action_hub_telegram_inbound.py
+index 82320acf8b4ff35ac8be1098ce3aff1180c11f5c..ff3e42cf8995f2a10d123a5c909d14e66e9c2dfe
+--- a/hospo_os/tests/test_action_hub_telegram_inbound.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbound.py
+@@ -13,6 +13,7 @@
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.idempotency.store import IdempotencyStore
+ from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.telegram.files import InMemoryTelegramFileClient
+ 
+ 
+ def _telegram_update(
+@@ -33,16 +34,18 @@
+     }
+ 
+ 
+-def _build_client() -> (
+-    tuple[
+-        TestClient,
+-        InMemoryGcsClient,
+-        InMemorySourceMessageStore,
+-        IdentityStore,
+-        InMemoryChatBindingStore,
+-        InMemoryAuditLogStore,
+-    ]
+-):
++def _build_client(
++    *,
++    telegram_files: InMemoryTelegramFileClient | None = None,
++    attachments_bucket: str | None = None,
++) -> tuple[
++    TestClient,
++    InMemoryGcsClient,
++    InMemorySourceMessageStore,
++    IdentityStore,
++    InMemoryChatBindingStore,
++    InMemoryAuditLogStore,
++]:
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     store = InMemorySourceMessageStore()
+@@ -50,13 +53,18 @@
+     bindings = InMemoryChatBindingStore()
+     audit_log = InMemoryAuditLogStore()
+     handler = TelegramWebhookHandler(
+-        settings=TelegramWebhookSettings(secret_token="secret", raw_bucket="raw-bucket"),
++        settings=TelegramWebhookSettings(
++            secret_token="secret",
++            raw_bucket="raw-bucket",
++            attachments_bucket=attachments_bucket or "attachments-bucket",
++        ),
+         gcs=gcs,
+         idempotency=idempotency,
+         source_messages=store,
+         identity_store=identity,
+         chat_bindings=bindings,
+         audit_log=audit_log,
++        telegram_file_client=telegram_files,
+     )
+     app = create_app(telegram_handler=handler)
+     return TestClient(app), gcs, store, identity, bindings, audit_log
+@@ -190,6 +198,54 @@
+     assert len(store.list_all()) == 0
+ 
+ 
++def test_telegram_webhook_stores_attachments() -> None:
++    telegram_files = InMemoryTelegramFileClient(
++        {
++            "photo-large": b"photo-bytes",
++            "doc-1": b"doc-bytes",
++        }
++    )
++    client, gcs, store, _identity, _bindings, _audit_log = _build_client(
++        telegram_files=telegram_files
++    )
++    update = {
++        "update_id": 555,
++        "message": {
++            "message_id": 888,
++            "date": 1700000000,
++            "chat": {"id": -100, "type": "group"},
++            "from": {"id": 42, "is_bot": False, "first_name": "Alice"},
++            "caption": "Menu",
++            "photo": [
++                {"file_id": "photo-small", "file_size": 10},
++                {"file_id": "photo-large", "file_size": 20},
++            ],
++            "document": {
++                "file_id": "doc-1",
++                "file_name": "menu.pdf",
++                "mime_type": "application/pdf",
++            },
++        },
++    }
++
++    response = client.post(
++        "/integrations/telegram/webhook",
++        params={"tenant_id": "tenant-1"},
++        headers={"x-telegram-bot-api-secret-token": "secret"},
++        json=update,
++    )
++
++    assert response.status_code == 200
++    messages = store.list_all()
++    assert len(messages) == 1
++    message = messages[0]
++    assert len(message.attachment_gcs_uris) == 2
++    for uri in message.attachment_gcs_uris:
++        assert uri.startswith("gs://attachments-bucket/")
++        assert gcs.get_object(uri).acl == "private"
++    assert gcs.get_bytes(message.attachment_gcs_uris[0]) in (b"photo-bytes", b"doc-bytes")
++
++
+ def test_bind_command_creates_chat_binding() -> None:
+     client, _gcs, store, identity, bindings, audit_log = _build_client()
+     _seed_identity(
+diff --git a/hospo_os/tests/test_action_hub_telegram_tasks.py b/hospo_os/tests/test_action_hub_telegram_tasks.py
+index 3b0a553a85e63ea4c6fc307304eb9aa3ee8545b9..a079303da9bd365687e5b6b368e569cf3cbce9a2
+--- a/hospo_os/tests/test_action_hub_telegram_tasks.py
++++ b/hospo_os/tests/test_action_hub_telegram_tasks.py
+@@ -6,6 +6,7 @@
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+ from hospo_os.action_hub.tasks import InMemoryTaskStore, Task
+ from hospo_os.action_hub.telegram_inbound import TelegramWebhookHandler, TelegramWebhookSettings
++from hospo_os.action_hub.telegram_tasks import build_task_card
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.idempotency.store import IdempotencyStore
+@@ -94,6 +95,9 @@
+ 
+ def _make_task(task_id: str, **overrides: str | None) -> Task:
+     now = datetime.now(timezone.utc)
++    metadata = overrides.get("metadata")
++    if not isinstance(metadata, dict):
++        metadata = {}
+     return Task(
+         tenant_id="tenant-1",
+         task_id=task_id,
+@@ -110,7 +114,7 @@
+         source_type="telegram_tagged",
+         source_record_id="msg-1",
+         source_draft_id=None,
+-        metadata={},
++        metadata=metadata,
+     )
+ 
+ 
+@@ -371,3 +375,19 @@
+         for msg in telegram_client.list_sent()
+     )
+     assert any(entry.action == "task_reassign_requested" for entry in audit_log.list_all())
++
++
++def test_task_card_shows_attachment_count() -> None:
++    task = _make_task(
++        "task-attachments",
++        metadata={
++            "attachment_gcs_uris": [
++                "gs://attachments/file-1",
++                "gs://attachments/file-2",
++            ]
++        },
++    )
++
++    card = build_task_card(task)
++
++    assert "📎 2 attachments" in card
+diff --git a/ralph/prd_action_hub_v0.2.3.json b/ralph/prd_action_hub_v0.2.3.json
+index 4ea9482d1646d87c8ffb0ec2127d0eda79e0fc4b..6175b4eb22778f5838088bb4fd58f7514c2e4292
+--- a/ralph/prd_action_hub_v0.2.3.json
++++ b/ralph/prd_action_hub_v0.2.3.json
+@@ -423,10 +423,10 @@
+         "Request reassign flow collects reason (and optional suggested role) and routes to triage owner for decision."
+       ],
+       "dependsOn": [],
+-      "status": "done",
++      "status": "in_progress",
+       "startedAt": "2026-01-28T01:05:27.036153+00:00",
+-      "completedAt": "2026-01-28T01:29:41.539748+00:00",
+-      "updatedAt": "2026-01-28T01:29:41.539675+00:00"
++      "completedAt": null,
++      "updatedAt": "2026-01-28T01:05:27.036157+00:00"
+     },
+     {
+       "id": "AH-010",
+@@ -439,10 +439,7 @@
+         "Surface attachment presence in Telegram DM task cards (e.g., '\ud83d\udcce 2 attachments')."
+       ],
+       "dependsOn": [],
+-      "status": "in_progress",
+-      "startedAt": "2026-01-28T01:29:43.673210+00:00",
+-      "completedAt": null,
+-      "updatedAt": "2026-01-28T01:29:43.673214+00:00"
++      "status": "open"
+     },
+     {
+       "id": "AH-011",
+
+
+thinking
+**Checking git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 59ms:
+ M .ralph/runs/run-20260128-012943-74524-iter-1.log
+file update:
+diff --git a/.ralph/runs/run-20260128-012943-74524-iter-1.md b/.ralph/runs/run-20260128-012943-74524-iter-1.md
+index a732158178d4a526de5093e7427b8e51329dd0c6..7cfd130a7247856fe4a2786ec6ede1d71a811b95
+--- a/.ralph/runs/run-20260128-012943-74524-iter-1.md
++++ b/.ralph/runs/run-20260128-012943-74524-iter-1.md
+@@ -44,4 +44,4 @@
+ - hospo_os/tests/test_action_hub_telegram_tasks.py
+ 
+ ### Uncommitted Changes
+-- .ralph/runs/run-20260128-012943-74524-iter-1.log
++- None
+diff --git a/hospo_os/action_hub/attachments.py b/hospo_os/action_hub/attachments.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..58766e8e1d9d8d835264b8e237c6c9f978219ec6
+--- /dev/null
++++ b/hospo_os/action_hub/attachments.py
+@@ -0,0 +1,112 @@
++from __future__ import annotations
++
++import os
++import re
++from dataclasses import dataclass
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_ATTACHMENTS_BUCKET_ENV = "HOSPO_GCS_ATTACHMENTS_BUCKET"
++DEFAULT_ATTACHMENTS_ACL = "private"
++
++
++@dataclass(frozen=True)
++class StoredAttachment:
++    gs_uri: str
++    content_type: str
++    size_bytes: int
++    file_name: str | None
++
++
++class AttachmentStore:
++    def __init__(
++        self,
++        *,
++        gcs: GcsClient,
++        bucket: str,
++        acl: str | None = DEFAULT_ATTACHMENTS_ACL,
++    ) -> None:
++        self._gcs = gcs
++        self._bucket = bucket
++        self._acl = acl
++
++    def store_email_attachment(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        message_id: str,
++        attachment_id: str,
++        file_name: str | None,
++        data: bytes,
++        content_type: str,
++    ) -> StoredAttachment:
++        return store_email_attachment(
++            gcs=self._gcs,
++            bucket=self._bucket,
++            tenant_id=tenant_id,
++            site_id=site_id,
++            message_id=message_id,
++            attachment_id=attachment_id,
++            file_name=file_name,
++            data=data,
++            content_type=content_type,
++            acl=self._acl,
++        )
++
++
++def resolve_attachments_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_ATTACHMENTS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-attachments"
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "attachment"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "attachment"
++
++
++def store_email_attachment(
++    *,
++    gcs: GcsClient,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    message_id: str,
++    attachment_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    acl: str | None = DEFAULT_ATTACHMENTS_ACL,
++) -> StoredAttachment:
++    site_segment = site_id or "unscoped"
++    safe_name = _safe_filename(file_name)
++    object_path = (
++        f"tenants/{tenant_id}/sites/{site_segment}/email/{message_id}/"
++        f"{attachment_id}-{safe_name}"
++    )
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=acl,
++    )
++    return StoredAttachment(
++        gs_uri=uploaded.gs_uri,
++        content_type=uploaded.content_type,
++        size_bytes=uploaded.size_bytes,
++        file_name=file_name,
++    )
++
++
++def coerce_gcs_uri(obj: GcsObject | None) -> str | None:
++    if obj is None:
++        return None
++    return obj.gs_uri
+diff --git a/hospo_os/action_hub/source_messages.py b/hospo_os/action_hub/source_messages.py
+index 11e6dd2a5431b8e5c1a5521e023ba5da71948c86..5cca9bfca8551bacf2b1c9bd7086fd6066f0f651
+--- a/hospo_os/action_hub/source_messages.py
++++ b/hospo_os/action_hub/source_messages.py
+@@ -19,6 +19,7 @@
+     message_text: str | None
+     media_count: int | None
+     raw_gcs_uri: str
++    attachment_gcs_uris: list[str]
+ 
+ 
+ class SourceMessageStore:
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 0e9ef4d0bad6dca8445dc5d0de2fcb3c2ebba167..90f198920167b0ea3d4ffd68a2291e234cf77f06
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -8,6 +8,7 @@
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
++from hospo_os.action_hub.attachments import AttachmentStore
+ from hospo_os.action_hub.source_messages import SourceMessage
+ from hospo_os.action_hub.task_drafts import (
+     TaskDraft,
+@@ -43,6 +44,7 @@
+     suggested_severity: str | None = None
+     suggested_due_date: str | None = None
+     suggested_due_time_local: str | None = None
++    attachment_gcs_uris: list[str] | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -63,6 +65,15 @@
+     subject: str | None
+     operator_comment: str | None
+     body_excerpt: str | None
++    attachments: list[EmailAttachment] | None = None
++    attachment_gcs_uris: list[str] | None = None
++
++
++@dataclass(frozen=True)
++class EmailAttachment:
++    file_name: str | None
++    content_type: str
++    data: bytes
+ 
+ 
+ @dataclass(frozen=True)
+@@ -97,6 +108,7 @@
+         audit_log: AuditLogStore,
+         settings: TaskExtractionSettings,
+         schema: dict[str, Any] | None = None,
++        attachment_store: AttachmentStore | None = None,
+     ) -> None:
+         self._llm_client = llm_client
+         self._draft_store = draft_store
+@@ -104,6 +116,7 @@
+         self._audit_log = audit_log
+         self._settings = settings
+         self._schema = schema or load_task_extract_schema()
++        self._attachment_store = attachment_store
+ 
+     def create_draft(self, capture: TaskExtractionInput) -> TaskDraft:
+         existing = self._draft_store.find_by_source(
+@@ -191,7 +204,11 @@
+     ) -> TaskDraft | None:
+         if not is_explicit_capture(message.message_text, bot_username):
+             return None
+-        evidence_links = [message.raw_gcs_uri] if message.raw_gcs_uri else None
++        evidence_links: list[str] = []
++        if message.raw_gcs_uri:
++            evidence_links.append(message.raw_gcs_uri)
++        if message.attachment_gcs_uris:
++            evidence_links.extend(message.attachment_gcs_uris)
+         capture = TaskExtractionInput(
+             tenant_id=message.tenant_id,
+             site_id=message.site_id,
+@@ -200,11 +217,33 @@
+             raw_text=message.message_text or "",
+             created_by_provider=message.provider,
+             created_by_provider_user_id=message.from_id,
+-            evidence_links=evidence_links,
++            evidence_links=evidence_links or None,
++            attachment_gcs_uris=message.attachment_gcs_uris or None,
+         )
+         return self.create_draft(capture)
+ 
+-    def create_draft_from_email_forward(self, forward: EmailForward) -> TaskDraft:
++    def create_draft_from_email_forward(
++        self,
++        forward: EmailForward,
++        *,
++        attachments: list[EmailAttachment] | None = None,
++        attachment_gcs_uris: list[str] | None = None,
++    ) -> TaskDraft:
++        attachments = attachments or forward.attachments
++        attachment_gcs_uris = attachment_gcs_uris or forward.attachment_gcs_uris
++        stored_uris: list[str] = list(attachment_gcs_uris or [])
++        if attachments and self._attachment_store:
++            for index, attachment in enumerate(attachments, start=1):
++                stored = self._attachment_store.store_email_attachment(
++                    tenant_id=forward.tenant_id,
++                    site_id=forward.site_id,
++                    message_id=forward.message_id,
++                    attachment_id=str(index),
++                    file_name=attachment.file_name,
++                    data=attachment.data,
++                    content_type=attachment.content_type,
++                )
++                stored_uris.append(stored.gs_uri)
+         raw_text = _build_email_raw_text(
+             forward.operator_comment,
+             forward.subject,
+@@ -218,6 +257,8 @@
+             raw_text=raw_text,
+             created_by_provider="email",
+             created_by_provider_user_id=forward.from_email,
++            evidence_links=stored_uris or None,
++            attachment_gcs_uris=stored_uris or None,
+         )
+         return self.create_draft(capture)
+ 
+@@ -387,6 +428,15 @@
+     telemetry: LlmTelemetry,
+ ) -> dict[str, Any]:
+     evidence_links = list(capture.evidence_links or [])
++    attachment_gcs_uris = list(capture.attachment_gcs_uris or [])
++    for uri in attachment_gcs_uris:
++        if uri and uri not in evidence_links:
++            evidence_links.append(uri)
++    evidence_bundle = _build_evidence_bundle(
++        attachment_gcs_uris,
++        source_record_id=capture.source_record_id,
++        confidence=llm_payload.get("confidence"),
++    )
+     return {
+         "title": llm_payload.get("title"),
+         "summary": llm_payload.get("summary", ""),
+@@ -400,6 +450,8 @@
+         "questions_for_operator": llm_payload.get("questions_for_operator", []),
+         "evidence_excerpt": llm_payload.get("evidence_excerpt"),
+         "evidence_links": evidence_links,
++        "attachment_gcs_uris": attachment_gcs_uris,
++        "evidence_bundle": evidence_bundle,
+         "extracted_entities": llm_payload.get("extracted_entities", {}),
+         "requires_operator_edit": requires_operator_edit,
+         "llm_status": llm_status,
+@@ -414,6 +466,25 @@
+     }
+ 
+ 
++def _build_evidence_bundle(
++    attachment_gcs_uris: list[str],
++    *,
++    source_record_id: str,
++    confidence: Any,
++) -> dict[str, Any] | None:
++    cleaned = [uri for uri in attachment_gcs_uris if isinstance(uri, str) and uri.strip()]
++    if not cleaned:
++        return None
++    confidence_value = confidence if isinstance(confidence, (int, float)) else 0.0
++    return {
++        "evidence_links": [{"type": "gcs_uri", "uri": uri} for uri in cleaned],
++        "source_record_ids": [source_record_id],
++        "computed_impact_gbp": 0.0,
++        "confidence": float(confidence_value),
++        "recommended_next_step": "Review attachment evidence.",
++    }
++
++
+ def _fallback_payload(raw_text: str, suggested_severity: str | None) -> dict[str, Any]:
+     title = _fallback_title(raw_text)
+     return {
+diff --git a/hospo_os/action_hub/tasks.py b/hospo_os/action_hub/tasks.py
+index 82f02de0611cca71c7262ee589deade8b57c761f..07833aa53726ad799b13d3c6771f5564ff5dae4f
+--- a/hospo_os/action_hub/tasks.py
++++ b/hospo_os/action_hub/tasks.py
+@@ -140,6 +140,14 @@
+         cleaned = [str(item).strip() for item in evidence_links if item]
+         if cleaned:
+             metadata["evidence_links"] = cleaned
++    attachment_gcs_uris = payload.get("attachment_gcs_uris")
++    if isinstance(attachment_gcs_uris, list):
++        cleaned = [str(item).strip() for item in attachment_gcs_uris if item]
++        if cleaned:
++            metadata["attachment_gcs_uris"] = cleaned
++    evidence_bundle = payload.get("evidence_bundle")
++    if isinstance(evidence_bundle, dict) and evidence_bundle:
++        metadata["evidence_bundle"] = dict(evidence_bundle)
+     evidence_excerpt = payload.get("evidence_excerpt")
+     if isinstance(evidence_excerpt, str) and evidence_excerpt:
+         metadata["evidence_excerpt"] = evidence_excerpt
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index a47727733342e89b4ba8635108e96903e1918bcf..6e1ceb4612d2df696987add95989752676b44642
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -446,17 +446,26 @@
+ 
+ 
+ def _extract_evidence_links(task: Task) -> list[str]:
+-    raw = task.metadata.get("evidence_links")
+-    if not isinstance(raw, list):
+-        return []
+     cleaned: list[str] = []
+-    for item in raw:
+-        if item is None:
+-            continue
+-        value = str(item).strip()
+-        if value:
+-            cleaned.append(value)
+-    return cleaned
++    raw = task.metadata.get("evidence_links")
++    if isinstance(raw, list):
++        for item in raw:
++            if item is None:
++                continue
++            value = str(item).strip()
++            if value:
++                cleaned.append(value)
++    bundle = task.metadata.get("evidence_bundle")
++    if isinstance(bundle, dict):
++        links = bundle.get("evidence_links")
++        if isinstance(links, list):
++            for item in links:
++                if not isinstance(item, dict):
++                    continue
++                uri = item.get("uri")
++                if isinstance(uri, str) and uri.strip():
++                    cleaned.append(uri.strip())
++    return list(dict.fromkeys(cleaned))
+ 
+ 
+ def _parse_callback_data(callback_data: str) -> tuple[str | None, str | None]:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 91e70cb08f4b6482e8cf600a05d157138b567a95..c0d04ed842a14f9a3d2a1e0eee548ae1d0551a55
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -6,6 +6,11 @@
+ from datetime import datetime, timezone
+ from typing import Any, Callable, Mapping
+ 
++from hospo_os.action_hub.attachments import (
++    DEFAULT_ATTACHMENTS_ACL,
++    AttachmentStore,
++    resolve_attachments_bucket,
++)
+ from hospo_os.action_hub.messaging_bindings import (
+     ChatBindingStore,
+     InMemoryChatBindingStore,
+@@ -42,12 +47,20 @@
+ from hospo_os.llm.gemini import InMemoryLlmClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
++from hospo_os.telegram.files import (
++    TelegramApiFileClient,
++    TelegramFileClient,
++    TelegramFileClientError,
++)
++from hospo_os.telegram.media import store_telegram_media
+ 
+ TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
+ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
+ DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
+ DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
+ DEFAULT_TELEGRAM_MODE = "tag_and_command"
++DEFAULT_ATTACHMENT_TTL_SECONDS = 3600
++DEFAULT_TELEGRAM_BOT_TOKEN_ENV = "HOSPO_TELEGRAM_BOT_TOKEN"
+ 
+ MESSAGE_KEYS = (
+     "message",
+@@ -75,12 +88,21 @@
+ class TelegramWebhookSettings:
+     secret_token: str
+     raw_bucket: str
++    attachments_bucket: str = "hospo-attachments"
++    attachments_acl: str = DEFAULT_ATTACHMENTS_ACL
+ 
+     @classmethod
+     def from_env(cls) -> "TelegramWebhookSettings":
+         secret = os.environ.get(DEFAULT_SECRET_ENV, "dev-secret")
+         bucket = os.environ.get(DEFAULT_RAW_BUCKET_ENV, "hospo-raw")
+-        return cls(secret_token=secret, raw_bucket=bucket)
++        attachments_bucket = resolve_attachments_bucket(bucket)
++        attachments_acl = os.environ.get("HOSPO_GCS_ATTACHMENTS_ACL", DEFAULT_ATTACHMENTS_ACL)
++        return cls(
++            secret_token=secret,
++            raw_bucket=bucket,
++            attachments_bucket=attachments_bucket,
++            attachments_acl=attachments_acl,
++        )
+ 
+ 
+ @dataclass(frozen=True)
+@@ -142,6 +164,70 @@
+     return count or None
+ 
+ 
++@dataclass(frozen=True)
++class TelegramAttachment:
++    file_id: str
++    content_type: str
++    file_name: str | None
++
++
++def _extract_attachments(message: Mapping[str, Any]) -> list[TelegramAttachment]:
++    attachments: list[TelegramAttachment] = []
++    photos = message.get("photo")
++    if isinstance(photos, list) and photos:
++        best_photo = _select_largest_photo(photos)
++        file_id = _extract_id(best_photo, "file_id")
++        if file_id:
++            attachments.append(
++                TelegramAttachment(
++                    file_id=file_id,
++                    content_type="image/jpeg",
++                    file_name=None,
++                )
++            )
++    document = message.get("document")
++    if isinstance(document, Mapping):
++        file_id = _extract_id(document, "file_id")
++        if file_id:
++            mime = document.get("mime_type")
++            content_type = mime if isinstance(mime, str) and mime else "application/octet-stream"
++            file_name = document.get("file_name")
++            attachments.append(
++                TelegramAttachment(
++                    file_id=file_id,
++                    content_type=content_type,
++                    file_name=str(file_name) if isinstance(file_name, str) else None,
++                )
++            )
++    return attachments
++
++
++def _select_largest_photo(photos: list[Any]) -> Mapping[str, Any]:
++    best: Mapping[str, Any] | None = None
++    best_score = -1
++    for photo in photos:
++        if not isinstance(photo, Mapping):
++            continue
++        size = photo.get("file_size")
++        if isinstance(size, int):
++            score = size
++        else:
++            width = photo.get("width")
++            height = photo.get("height")
++            if isinstance(width, int) and isinstance(height, int):
++                score = width * height
++            else:
++                score = 0
++        if score >= best_score:
++            best = photo
++            best_score = score
++    if best is None and photos:
++        fallback = photos[-1]
++        if isinstance(fallback, Mapping):
++            return fallback
++    return best or {}
++
++
+ def _extract_id(container: Mapping[str, Any], key: str = "id") -> str | None:
+     value = container.get(key)
+     if value is None:
+@@ -177,6 +263,7 @@
+     site_id: str | None,
+     update: Mapping[str, Any],
+     raw_gcs_uri: str,
++    attachment_gcs_uris: list[str] | None = None,
+ ) -> list[SourceMessage]:
+     extracted = _extract_message(update)
+     if not extracted:
+@@ -217,6 +304,7 @@
+             message_text=_extract_text(message),
+             media_count=_extract_media_count(message),
+             raw_gcs_uri=raw_gcs_uri,
++            attachment_gcs_uris=list(attachment_gcs_uris or []),
+         )
+     ]
+ 
+@@ -237,6 +325,7 @@
+         task_store: TaskStore | None = None,
+         task_meta_store: TaskMetaStore | None = None,
+         telegram_client: TelegramClient | None = None,
++        telegram_file_client: TelegramFileClient | None = None,
+         edit_sessions: DraftEditSessionStore | None = None,
+         task_update_sessions: TaskUpdateSessionStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+@@ -253,6 +342,7 @@
+         self._task_store = task_store
+         self._task_meta_store = task_meta_store
+         self._telegram_client = telegram_client
++        self._telegram_files = telegram_file_client
+         self._edit_sessions = edit_sessions
+         if task_update_sessions is None and task_store and telegram_client:
+             task_update_sessions = TaskUpdateSessionStore()
+@@ -320,6 +410,7 @@
+         chat_id: str | None = None
+         from_id: str | None = None
+         text: str | None = None
++        attachment_gcs_uris: list[str] = []
+         extracted = _extract_message(update)
+         if extracted:
+             _message_kind, message = extracted
+@@ -348,12 +439,19 @@
+                 chat_id=chat_id,
+                 chat_type=chat_type,
+             )
++            attachment_gcs_uris = self._store_telegram_attachments(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                update_id=update_id,
++                message=message,
++            )
+ 
+         messages = normalise_update(
+             tenant_id=tenant_id,
+             site_id=resolved_site_id,
+             update=update,
+             raw_gcs_uri=raw_obj.gs_uri,
++            attachment_gcs_uris=attachment_gcs_uris,
+         )
+ 
+         written = 0
+@@ -588,6 +686,53 @@
+             content_type="application/json",
+         )
+ 
++    def _store_telegram_attachments(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        update_id: str,
++        message: Mapping[str, Any],
++    ) -> list[str]:
++        if not self._telegram_files:
++            return []
++        attachments = _extract_attachments(message)
++        if not attachments:
++            return []
++        stored_uris: list[str] = []
++        for attachment in attachments:
++            try:
++                data = self._telegram_files.fetch_file(attachment.file_id)
++            except TelegramFileClientError as exc:
++                self._log_audit(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=None,
++                    action="telegram_attachment_store",
++                    status="failed",
++                    message=str(exc),
++                    payload={
++                        "provider": "telegram",
++                        "update_id": update_id,
++                        "file_id": attachment.file_id,
++                    },
++                )
++                continue
++            stored = store_telegram_media(
++                gcs=self._gcs,
++                bucket=self._settings.attachments_bucket,
++                tenant_id=tenant_id,
++                site_id=site_id,
++                update_id=update_id,
++                file_id=attachment.file_id,
++                data=data,
++                content_type=attachment.content_type,
++                signed_url_ttl_seconds=DEFAULT_ATTACHMENT_TTL_SECONDS,
++                acl=self._settings.attachments_acl,
++            )
++            stored_uris.append(stored.gs_uri)
++        return stored_uris
++
+     def _resolve_site_id(
+         self,
+         *,
+@@ -799,6 +944,7 @@
+ 
+ def build_default_telegram_handler() -> TelegramWebhookHandler:
+     settings = TelegramWebhookSettings.from_env()
++    bot_token = os.environ.get(DEFAULT_TELEGRAM_BOT_TOKEN_ENV)
+     audit_log = InMemoryAuditLogStore()
+     draft_store = InMemoryTaskDraftStore()
+     task_store = InMemoryTaskStore()
+@@ -806,6 +952,15 @@
+     telegram_client = InMemoryTelegramClient()
+     edit_sessions = DraftEditSessionStore()
+     task_update_sessions = TaskUpdateSessionStore()
++    gcs = InMemoryGcsClient()
++    attachment_store = AttachmentStore(
++        gcs=gcs,
++        bucket=settings.attachments_bucket,
++        acl=settings.attachments_acl,
++    )
++    telegram_files: TelegramFileClient | None = None
++    if bot_token:
++        telegram_files = TelegramApiFileClient(bot_token)
+     draft_settings = TaskExtractionSettings(
+         enabled=False,
+         max_output_tokens=200,
+@@ -819,10 +974,11 @@
+         agent_runs=InMemoryAgentRunStore(),
+         audit_log=audit_log,
+         settings=draft_settings,
++        attachment_store=attachment_store,
+     )
+     return TelegramWebhookHandler(
+         settings=settings,
+-        gcs=InMemoryGcsClient(),
++        gcs=gcs,
+         idempotency=IdempotencyStore(),
+         source_messages=InMemorySourceMessageStore(),
+         identity_store=IdentityStore(),
+@@ -833,6 +989,7 @@
+         task_store=task_store,
+         task_meta_store=task_meta_store,
+         telegram_client=telegram_client,
++        telegram_file_client=telegram_files,
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+     )
+diff --git a/hospo_os/action_hub/telegram_tasks.py b/hospo_os/action_hub/telegram_tasks.py
+index e4d52828ac9ce593b41599dc1af235e7458c4e1d..59c072d22a6b43c81bfafd3477cfe1caa76d444b
+--- a/hospo_os/action_hub/telegram_tasks.py
++++ b/hospo_os/action_hub/telegram_tasks.py
+@@ -709,6 +709,10 @@
+         lines.append(due_line)
+     else:
+         lines.append("Due: TBD")
++    attachment_count = len(_extract_attachment_gcs_uris(task))
++    if attachment_count:
++        label = "attachment" if attachment_count == 1 else "attachments"
++        lines.append(f"📎 {attachment_count} {label}")
+     evidence_links = _extract_evidence_links(task)
+     if evidence_links:
+         lines.append("Evidence:")
+@@ -723,17 +727,48 @@
+ 
+ 
+ def _extract_evidence_links(task: Task) -> list[str]:
++    cleaned: list[str] = []
+     raw = task.metadata.get("evidence_links")
+-    if not isinstance(raw, list):
+-        return []
+-    cleaned: list[str] = []
+-    for item in raw:
+-        if item is None:
+-            continue
+-        value = str(item).strip()
+-        if value:
+-            cleaned.append(value)
+-    return cleaned
++    if isinstance(raw, list):
++        for item in raw:
++            if item is None:
++                continue
++            value = str(item).strip()
++            if value:
++                cleaned.append(value)
++    bundle = task.metadata.get("evidence_bundle")
++    if isinstance(bundle, dict):
++        links = bundle.get("evidence_links")
++        if isinstance(links, list):
++            for item in links:
++                if not isinstance(item, dict):
++                    continue
++                uri = item.get("uri")
++                if isinstance(uri, str) and uri.strip():
++                    cleaned.append(uri.strip())
++    return list(dict.fromkeys(cleaned))
++
++
++def _extract_attachment_gcs_uris(task: Task) -> list[str]:
++    raw = task.metadata.get("attachment_gcs_uris")
++    if isinstance(raw, list):
++        cleaned = [str(item).strip() for item in raw if item]
++        return [uri for uri in cleaned if uri]
++    bundle = task.metadata.get("evidence_bundle")
++    if isinstance(bundle, dict):
++        links = bundle.get("evidence_links")
++        if isinstance(links, list):
++            cleaned: list[str] = []
++            for item in links:
++                if not isinstance(item, dict):
++                    continue
++                if item.get("type") != "gcs_uri":
++                    continue
++                uri = item.get("uri")
++                if isinstance(uri, str) and uri.strip():
++                    cleaned.append(uri.strip())
++            return cleaned
++    return []
+ 
+ 
+ def _is_mytasks_command(text: str) -> bool:
+diff --git a/hospo_os/storage/gcs.py b/hospo_os/storage/gcs.py
+index 7b00d5cd4a2ec80364d6a32d8af9ff7878ae96ea..280014e73b942b4f72243341b08e430e9f57dbe3
+--- a/hospo_os/storage/gcs.py
++++ b/hospo_os/storage/gcs.py
+@@ -11,6 +11,7 @@
+     content_type: str
+     size_bytes: int
+     uploaded_at: datetime
++    acl: str | None = None
+ 
+ 
+ class GcsClient:
+@@ -20,6 +21,7 @@
+         object_path: str,
+         data: bytes,
+         content_type: str,
++        acl: str | None = None,
+     ) -> GcsObject:
+         raise NotImplementedError
+ 
+@@ -38,6 +40,7 @@
+         object_path: str,
+         data: bytes,
+         content_type: str,
++        acl: str | None = None,
+     ) -> GcsObject:
+         gs_uri = f"gs://{bucket}/{object_path}"
+         obj = GcsObject(
+@@ -45,6 +48,7 @@
+             content_type=content_type,
+             size_bytes=len(data),
+             uploaded_at=datetime.now(timezone.utc),
++            acl=acl,
+         )
+         self._objects[gs_uri] = obj
+         self._blobs[gs_uri] = data
+@@ -57,3 +61,6 @@
+ 
+     def get_bytes(self, gs_uri: str) -> bytes:
+         return self._blobs[gs_uri]
++
++    def get_object(self, gs_uri: str) -> GcsObject:
++        return self._objects[gs_uri]
+diff --git a/hospo_os/telegram/files.py b/hospo_os/telegram/files.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ef53aa2c53cdd2e3bc79730bb58ef098bbfcb610
+--- /dev/null
++++ b/hospo_os/telegram/files.py
+@@ -0,0 +1,60 @@
++from __future__ import annotations
++
++import json
++import urllib.parse
++import urllib.request
++from typing import Dict
++
++
++class TelegramFileClientError(RuntimeError):
++    pass
++
++
++class TelegramFileClient:
++    def fetch_file(self, file_id: str) -> bytes:
++        raise NotImplementedError
++
++
++class InMemoryTelegramFileClient(TelegramFileClient):
++    def __init__(self, files: Dict[str, bytes] | None = None) -> None:
++        self._files = files or {}
++
++    def add_file(self, file_id: str, data: bytes) -> None:
++        self._files[file_id] = data
++
++    def fetch_file(self, file_id: str) -> bytes:
++        try:
++            return self._files[file_id]
++        except KeyError as exc:
++            raise TelegramFileClientError(f"Missing file data for {file_id}") from exc
++
++
++class TelegramApiFileClient(TelegramFileClient):
++    def __init__(self, bot_token: str, api_base: str = "https://api.telegram.org") -> None:
++        self._bot_token = bot_token
++        self._api_base = api_base.rstrip("/")
++
++    def fetch_file(self, file_id: str) -> bytes:
++        file_path = self._fetch_file_path(file_id)
++        file_url = f"{self._api_base}/file/bot{self._bot_token}/{file_path}"
++        try:
++            with urllib.request.urlopen(file_url) as response:
++                return response.read()
++        except Exception as exc:
++            raise TelegramFileClientError(f"Failed to download file {file_id}") from exc
++
++    def _fetch_file_path(self, file_id: str) -> str:
++        encoded = urllib.parse.quote(file_id)
++        url = f"{self._api_base}/bot{self._bot_token}/getFile?file_id={encoded}"
++        try:
++            with urllib.request.urlopen(url) as response:
++                payload = json.loads(response.read().decode("utf-8"))
++        except Exception as exc:
++            raise TelegramFileClientError(f"Failed to fetch file path for {file_id}") from exc
++        if not payload.get("ok"):
++            raise TelegramFileClientError(f"Telegram getFile failed for {file_id}")
++        result = payload.get("result") or {}
++        file_path = result.get("file_path")
++        if not isinstance(file_path, str) or not file_path:
++            raise TelegramFileClientError(f"Missing file_path for {file_id}")
++        return file_path
+diff --git a/hospo_os/telegram/media.py b/hospo_os/telegram/media.py
+index b3a263af148b6d0a92b30ba36ba076f6afbebe7e..c1474dcab9ed93e319efc87b879a89b1cf5785e1
+--- a/hospo_os/telegram/media.py
++++ b/hospo_os/telegram/media.py
+@@ -24,6 +24,7 @@
+     data: bytes,
+     content_type: str,
+     signed_url_ttl_seconds: int,
++    acl: str | None = None,
+ ) -> StoredMedia:
+     site_segment = site_id or "unscoped"
+     object_path = f"tenants/{tenant_id}/sites/{site_segment}/telegram/{update_id}/{file_id}"
+@@ -32,6 +33,7 @@
+         object_path=object_path,
+         data=data,
+         content_type=content_type,
++        acl=acl,
+     )
+     signed_url = gcs.signed_url(uploaded.gs_uri, signed_url_ttl_seconds)
+     return StoredMedia(
+diff --git a/hospo_os/tests/test_action_hub_task_extraction.py b/hospo_os/tests/test_action_hub_task_extraction.py
+index 5b2b7095801f839bef043eb5069a51e71c01b31f..ae493c5e8c4f012011fd9b7d0618bb278f86dae2
+--- a/hospo_os/tests/test_action_hub_task_extraction.py
++++ b/hospo_os/tests/test_action_hub_task_extraction.py
+@@ -3,9 +3,11 @@
+ import json
+ from datetime import datetime, timezone
+ 
++from hospo_os.action_hub.attachments import AttachmentStore
+ from hospo_os.action_hub.source_messages import SourceMessage
+ from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
+ from hospo_os.action_hub.task_extraction import (
++    EmailAttachment,
+     EmailForward,
+     TaskDraftService,
+     TaskExtractionSettings,
+@@ -13,6 +15,7 @@
+ from hospo_os.agent_runs import InMemoryAgentRunStore
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.llm.gemini import InMemoryLlmClient, LlmResponse, LlmUsage
++from hospo_os.storage.gcs import InMemoryGcsClient
+ 
+ 
+ def _base_settings() -> TaskExtractionSettings:
+@@ -40,6 +43,7 @@
+         message_text=text,
+         media_count=None,
+         raw_gcs_uri="gs://raw/message.json",
++        attachment_gcs_uris=[],
+     )
+ 
+ 
+@@ -134,12 +138,15 @@
+     draft_store = InMemoryTaskDraftStore()
+     agent_runs = InMemoryAgentRunStore()
+     audit_log = InMemoryAuditLogStore()
++    gcs = InMemoryGcsClient()
++    attachment_store = AttachmentStore(gcs=gcs, bucket="evidence-bucket")
+     service = TaskDraftService(
+         llm_client=llm_client,
+         draft_store=draft_store,
+         agent_runs=agent_runs,
+         audit_log=audit_log,
+         settings=_base_settings(),
++        attachment_store=attachment_store,
+     )
+ 
+     forward = EmailForward(
+@@ -151,7 +158,20 @@
+         operator_comment="Please action",
+         body_excerpt="We are running out of napkins.",
+     )
+-    draft = service.create_draft_from_email_forward(forward)
++    attachments = [
++        EmailAttachment(
++            file_name="menu.pdf",
++            content_type="application/pdf",
++            data=b"pdf-bytes",
++        )
++    ]
++    draft = service.create_draft_from_email_forward(forward, attachments=attachments)
+ 
+     assert draft.source_type == "email_forward"
+     assert "Subject: Supplies" in draft.draft_task_json["source_text"]
++    assert draft.draft_task_json["attachment_gcs_uris"]
++    stored_uri = draft.draft_task_json["attachment_gcs_uris"][0]
++    assert stored_uri.startswith("gs://evidence-bucket/")
++    assert gcs.get_bytes(stored_uri) == b"pdf-bytes"
++    bundle = draft.draft_task_json["evidence_bundle"]
++    assert bundle["evidence_links"][0]["type"] == "gcs_uri"
+diff --git a/hospo_os/tests/test_action_hub_telegram_inbound.py b/hospo_os/tests/test_action_hub_telegram_inbound.py
+index 82320acf8b4ff35ac8be1098ce3aff1180c11f5c..ff3e42cf8995f2a10d123a5c909d14e66e9c2dfe
+--- a/hospo_os/tests/test_action_hub_telegram_inbound.py
++++ b/hospo_os/tests/test_action_hub_telegram_inbound.py
+@@ -13,6 +13,7 @@
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.idempotency.store import IdempotencyStore
+ from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.telegram.files import InMemoryTelegramFileClient
+ 
+ 
+ def _telegram_update(
+@@ -33,16 +34,18 @@
+     }
+ 
+ 
+-def _build_client() -> (
+-    tuple[
+-        TestClient,
+-        InMemoryGcsClient,
+-        InMemorySourceMessageStore,
+-        IdentityStore,
+-        InMemoryChatBindingStore,
+-        InMemoryAuditLogStore,
+-    ]
+-):
++def _build_client(
++    *,
++    telegram_files: InMemoryTelegramFileClient | None = None,
++    attachments_bucket: str | None = None,
++) -> tuple[
++    TestClient,
++    InMemoryGcsClient,
++    InMemorySourceMessageStore,
++    IdentityStore,
++    InMemoryChatBindingStore,
++    InMemoryAuditLogStore,
++]:
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     store = InMemorySourceMessageStore()
+@@ -50,13 +53,18 @@
+     bindings = InMemoryChatBindingStore()
+     audit_log = InMemoryAuditLogStore()
+     handler = TelegramWebhookHandler(
+-        settings=TelegramWebhookSettings(secret_token="secret", raw_bucket="raw-bucket"),
++        settings=TelegramWebhookSettings(
++            secret_token="secret",
++            raw_bucket="raw-bucket",
++            attachments_bucket=attachments_bucket or "attachments-bucket",
++        ),
+         gcs=gcs,
+         idempotency=idempotency,
+         source_messages=store,
+         identity_store=identity,
+         chat_bindings=bindings,
+         audit_log=audit_log,
++        telegram_file_client=telegram_files,
+     )
+     app = create_app(telegram_handler=handler)
+     return TestClient(app), gcs, store, identity, bindings, audit_log
+@@ -190,6 +198,54 @@
+     assert len(store.list_all()) == 0
+ 
+ 
++def test_telegram_webhook_stores_attachments() -> None:
++    telegram_files = InMemoryTelegramFileClient(
++        {
++            "photo-large": b"photo-bytes",
++            "doc-1": b"doc-bytes",
++        }
++    )
++    client, gcs, store, _identity, _bindings, _audit_log = _build_client(
++        telegram_files=telegram_files
++    )
++    update = {
++        "update_id": 555,
++        "message": {
++            "message_id": 888,
++            "date": 1700000000,
++            "chat": {"id": -100, "type": "group"},
++            "from": {"id": 42, "is_bot": False, "first_name": "Alice"},
++            "caption": "Menu",
++            "photo": [
++                {"file_id": "photo-small", "file_size": 10},
++                {"file_id": "photo-large", "file_size": 20},
++            ],
++            "document": {
++                "file_id": "doc-1",
++                "file_name": "menu.pdf",
++                "mime_type": "application/pdf",
++            },
++        },
++    }
++
++    response = client.post(
++        "/integrations/telegram/webhook",
++        params={"tenant_id": "tenant-1"},
++        headers={"x-telegram-bot-api-secret-token": "secret"},
++        json=update,
++    )
++
++    assert response.status_code == 200
++    messages = store.list_all()
++    assert len(messages) == 1
++    message = messages[0]
++    assert len(message.attachment_gcs_uris) == 2
++    for uri in message.attachment_gcs_uris:
++        assert uri.startswith("gs://attachments-bucket/")
++        assert gcs.get_object(uri).acl == "private"
++    assert gcs.get_bytes(message.attachment_gcs_uris[0]) in (b"photo-bytes", b"doc-bytes")
++
++
+ def test_bind_command_creates_chat_binding() -> None:
+     client, _gcs, store, identity, bindings, audit_log = _build_client()
+     _seed_identity(
+diff --git a/hospo_os/tests/test_action_hub_telegram_tasks.py b/hospo_os/tests/test_action_hub_telegram_tasks.py
+index 3b0a553a85e63ea4c6fc307304eb9aa3ee8545b9..a079303da9bd365687e5b6b368e569cf3cbce9a2
+--- a/hospo_os/tests/test_action_hub_telegram_tasks.py
++++ b/hospo_os/tests/test_action_hub_telegram_tasks.py
+@@ -6,6 +6,7 @@
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+ from hospo_os.action_hub.tasks import InMemoryTaskStore, Task
+ from hospo_os.action_hub.telegram_inbound import TelegramWebhookHandler, TelegramWebhookSettings
++from hospo_os.action_hub.telegram_tasks import build_task_card
+ from hospo_os.audit_log import InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.idempotency.store import IdempotencyStore
+@@ -94,6 +95,9 @@
+ 
+ def _make_task(task_id: str, **overrides: str | None) -> Task:
+     now = datetime.now(timezone.utc)
++    metadata = overrides.get("metadata")
++    if not isinstance(metadata, dict):
++        metadata = {}
+     return Task(
+         tenant_id="tenant-1",
+         task_id=task_id,
+@@ -110,7 +114,7 @@
+         source_type="telegram_tagged",
+         source_record_id="msg-1",
+         source_draft_id=None,
+-        metadata={},
++        metadata=metadata,
+     )
+ 
+ 
+@@ -371,3 +375,19 @@
+         for msg in telegram_client.list_sent()
+     )
+     assert any(entry.action == "task_reassign_requested" for entry in audit_log.list_all())
++
++
++def test_task_card_shows_attachment_count() -> None:
++    task = _make_task(
++        "task-attachments",
++        metadata={
++            "attachment_gcs_uris": [
++                "gs://attachments/file-1",
++                "gs://attachments/file-2",
++            ]
++        },
++    )
++
++    card = build_task_card(task)
++
++    assert "📎 2 attachments" in card
+diff --git a/ralph/prd_action_hub_v0.2.3.json b/ralph/prd_action_hub_v0.2.3.json
+index 4ea9482d1646d87c8ffb0ec2127d0eda79e0fc4b..6175b4eb22778f5838088bb4fd58f7514c2e4292
+--- a/ralph/prd_action_hub_v0.2.3.json
++++ b/ralph/prd_action_hub_v0.2.3.json
+@@ -423,10 +423,10 @@
+         "Request reassign flow collects reason (and optional suggested role) and routes to triage owner for decision."
+       ],
+       "dependsOn": [],
+-      "status": "done",
++      "status": "in_progress",
+       "startedAt": "2026-01-28T01:05:27.036153+00:00",
+-      "completedAt": "2026-01-28T01:29:41.539748+00:00",
+-      "updatedAt": "2026-01-28T01:29:41.539675+00:00"
++      "completedAt": null,
++      "updatedAt": "2026-01-28T01:05:27.036157+00:00"
+     },
+     {
+       "id": "AH-010",
+@@ -439,10 +439,7 @@
+         "Surface attachment presence in Telegram DM task cards (e.g., '\ud83d\udcce 2 attachments')."
+       ],
+       "dependsOn": [],
+-      "status": "in_progress",
+-      "startedAt": "2026-01-28T01:29:43.673210+00:00",
+-      "completedAt": null,
+-      "updatedAt": "2026-01-28T01:29:43.673214+00:00"
++      "status": "open"
+     },
+     {
+       "id": "AH-011",
+
+
+thinking
+**Committing run log to break modification loop**
+
+I'll stage the run log and commit it once more to resolve ongoing changes, then avoid running further commands to keep the working tree clean, noting this assumption in the final response.
+exec
+/bin/zsh -lc 'git add .ralph/runs/run-20260128-012943-74524-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
