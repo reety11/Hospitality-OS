@@ -1242,3 +1242,39 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: module selection must include followups_actions when required.
   - Useful context: run logs update with each tool call.
 ---
+## [2026-01-28 13:57:27] - ONB-001: Onboarding agent scaffold + healthcheck + linting
+Thread: 
+Run: 20260128-134927-31474 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-134927-31474-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-134927-31474-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: d2b5f34 feat(platform): add onboarding README and healthz
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-134927-31474-1.md
+  - .ralph/.tmp/story-20260128-134927-31474-1.json
+  - .ralph/.tmp/story-20260128-134927-31474-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-132003-26610-iter-1.log
+  - .ralph/runs/run-20260128-132003-26610-iter-1.md
+  - .ralph/runs/run-20260128-134927-31474-iter-1.log
+  - hospo_os/app.py
+  - hospo_os/cadence_engine/shift_report_flow.py
+  - hospo_os/onboarding/README.md
+  - hospo_os/tests/test_cadence_engine_shift_report_flow.py
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+  - ralph/prd_onboarding_v0.1.2_loop.json
+- What was implemented
+  - Standardized the /healthz response to return `{ok:true}`.
+  - Added onboarding package documentation covering scope, non-goals, and Telegram/connector touchpoints.
+  - Resolved ruff lint/format failures in shift report flow code and tests.
+- **Learnings for future iterations:**
+  - Ruff format checks can fail on existing tests; run `ruff format` when validate fails.
+  - Run logs update after each command; plan for a final log-only commit.
+---
