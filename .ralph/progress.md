@@ -195,3 +195,39 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Schema repair attempts default to tenant llm_runtime; keep tests explicit when forcing fallback.
   - Draft expiry uses telegram dm_confirmation defaults even for email captures.
 ---
+## [2026-01-28 01:02:47] - AH-008: Telegram DM confirmation UX: draft preview + Confirm/Edit/Cancel
+Thread: 
+Run: 20260128-002942-61844 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-002942-61844-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-002942-61844-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 8d3bc8c feat(action-hub): add DM draft confirmation
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-002942-61844-1.md
+  - .ralph/.tmp/story-20260128-002942-61844-1.json
+  - .ralph/.tmp/story-20260128-002942-61844-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-000650-57444-iter-1.log
+  - .ralph/runs/run-20260128-000650-57444-iter-1.md
+  - .ralph/runs/run-20260128-002942-61844-iter-1.log
+  - hospo_os/action_hub/task_drafts.py
+  - hospo_os/action_hub/tasks.py
+  - hospo_os/action_hub/telegram_confirmation.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/telegram/client.py
+  - hospo_os/tests/test_action_hub_telegram_confirmation.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Added Telegram DM draft previews with Confirm/Edit/Cancel buttons and optional group ack.
+  - Implemented callback handling for confirm/cancel/edit, including task/meta creation and audit logs.
+  - Added in-memory task/meta + Telegram outbound client plus edit-session support and tests.
+- **Learnings for future iterations:**
+  - Ruff format checks require running ruff format on new tests.
+  - Callback query idempotency should be enforced alongside update dedupe.
+---

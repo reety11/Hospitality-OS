@@ -26289,4 +26289,4534 @@ Decided to stage and commit all files, including untracked .ralph/.tmp, since re
 thinking
 **Staging all files with git add -A**
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 100ms:
+
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index 8fbcc949853399245595d9949b223d02f60d8da9..cf17941132c0139b51b48f221a3fa82dd60256f1
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -25,11 +25,17 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        raise NotImplementedError
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        raise NotImplementedError
++
+     def list_all(self) -> list[TaskDraft]:
+         raise NotImplementedError
+ 
+@@ -46,6 +52,9 @@
+         )
+         return draft
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        return self._drafts.get((tenant_id, draft_id))
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+@@ -55,6 +64,13 @@
+             return None
+         return self._drafts.get((tenant_id, draft_id))
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        self._drafts[(draft.tenant_id, draft.draft_id)] = draft
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
++        return draft
++
+     def list_all(self) -> list[TaskDraft]:
+         return list(self._drafts.values())
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 8c811e9b6233b45ebc16d8cf921530a2a855d360..279c155d54225757b0f20480baf30759d18f4fbc
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -15,7 +15,6 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+ 
+-
+ CONFIRM_ACTION = "draft_confirm"
+ EDIT_ACTION = "draft_edit"
+ CANCEL_ACTION = "draft_cancel"
+@@ -256,7 +255,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "✅ Task created.")
++        self._edit_confirmation_message(chat_id, message_id, "Task created.")
+         if actor_id:
+             self._telegram.send_message(
+                 chat_id=actor_id,
+@@ -298,7 +297,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "❌ Draft cancelled.")
++        self._edit_confirmation_message(chat_id, message_id, "Draft cancelled.")
+         self._log_audit(
+             tenant_id=draft.tenant_id,
+             site_id=draft.site_id,
+@@ -386,7 +385,10 @@
+ def build_confirmation_buttons(draft_id: str) -> list[list[TelegramInlineButton]]:
+     return [
+         [
+-            TelegramInlineButton(text="Confirm Create", callback_data=f"{CONFIRM_ACTION}:{draft_id}"),
++            TelegramInlineButton(
++                text="Confirm Create",
++                callback_data=f"{CONFIRM_ACTION}:{draft_id}",
++            ),
+             TelegramInlineButton(text="Edit", callback_data=f"{EDIT_ACTION}:{draft_id}"),
+             TelegramInlineButton(text="Cancel", callback_data=f"{CANCEL_ACTION}:{draft_id}"),
+         ]
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index d21710b8c2db60815b13c287ac873f6294e05569..295e7022395d9f680fe8c63cb718a21c4f6fcf7d
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -4,7 +4,7 @@
+ import os
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping
++from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.messaging_bindings import (
+     ChatBindingStore,
+@@ -15,19 +15,38 @@
+     SourceMessage,
+     SourceMessageStore,
+ )
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraftStore
++from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
++from hospo_os.action_hub.tasks import (
++    InMemoryTaskMetaStore,
++    InMemoryTaskStore,
++    TaskMetaStore,
++    TaskStore,
++)
++from hospo_os.action_hub.telegram_confirmation import (
++    DraftConfirmationService,
++    DraftEditSessionStore,
++    GroupAckSettings,
++)
++from hospo_os.agent_runs import InMemoryAgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
++    build_telegram_callback_key,
+     build_telegram_update_key,
+ )
++from hospo_os.llm.gemini import InMemoryLlmClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ 
+ TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
+ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
+ DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
++DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
++DEFAULT_TELEGRAM_MODE = "tag_and_command"
+ 
+ MESSAGE_KEYS = (
+     "message",
+@@ -36,6 +55,7 @@
+     "edited_channel_post",
+ )
+ GROUP_CHAT_TYPES = ("group", "supergroup")
++PolicyProvider = Callable[[str, str | None], Mapping[str, Any]]
+ 
+ 
+ class TelegramWebhookAuthError(RuntimeError):
+@@ -62,6 +82,15 @@
+         return cls(secret_token=secret, raw_bucket=bucket)
+ 
+ 
++@dataclass(frozen=True)
++class TelegramCaptureSettings:
++    enabled: bool
++    mode: str
++    bot_username: str | None
++    group_ack: GroupAckSettings
++    dm_confirmation_required: bool
++
++
+ def build_raw_update_object_path(tenant_id: str, update_id: str) -> str:
+     cleaned = tenant_id.strip()
+     if not cleaned:
+@@ -202,6 +231,13 @@
+         identity_store: IdentityStore,
+         chat_bindings: ChatBindingStore,
+         audit_log: AuditLogStore,
++        draft_service: TaskDraftService | None = None,
++        draft_store: TaskDraftStore | None = None,
++        task_store: TaskStore | None = None,
++        task_meta_store: TaskMetaStore | None = None,
++        telegram_client: TelegramClient | None = None,
++        edit_sessions: DraftEditSessionStore | None = None,
++        policy_provider: PolicyProvider | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -210,6 +246,29 @@
+         self._identity_store = identity_store
+         self._chat_bindings = chat_bindings
+         self._audit_log = audit_log
++        self._draft_service = draft_service
++        self._draft_store = draft_store
++        self._task_store = task_store
++        self._task_meta_store = task_meta_store
++        self._telegram_client = telegram_client
++        self._edit_sessions = edit_sessions
++        self._policy_provider = policy_provider
++        self._confirmation = None
++        if (
++            self._draft_store
++            and self._task_store
++            and self._task_meta_store
++            and self._telegram_client
++            and self._edit_sessions
++        ):
++            self._confirmation = DraftConfirmationService(
++                draft_store=self._draft_store,
++                task_store=self._task_store,
++                task_meta_store=self._task_meta_store,
++                telegram_client=self._telegram_client,
++                audit_log=self._audit_log,
++                edit_sessions=self._edit_sessions,
++            )
+ 
+     def handle_update(
+         self,
+@@ -231,8 +290,21 @@
+ 
+         raw_obj = self._store_raw_update(tenant_id, update_id, update)
+ 
++        callback_query = update.get("callback_query")
++        if isinstance(callback_query, Mapping):
++            return self._handle_callback_update(
++                tenant_id=tenant_id,
++                update_id=update_id,
++                raw_gcs_uri=raw_obj.gs_uri,
++                callback_query=callback_query,
++            )
++
+         command_result: dict[str, Any] | None = None
+         resolved_site_id = site_id
++        chat_type: str | None = None
++        chat_id: str | None = None
++        from_id: str | None = None
++        text: str | None = None
+         extracted = _extract_message(update)
+         if extracted:
+             _message_kind, message = extracted
+@@ -289,8 +361,168 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        action_result = None
++        if messages and self._confirmation and self._draft_service and self._draft_store:
++            action_result = self._handle_action_hub_message(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                chat_type=chat_type,
++                chat_id=chat_id,
++                from_id=from_id,
++                text=text,
++                message=messages[0],
++            )
++        if action_result:
++            response["action_hub"] = action_result
+         return response
+ 
++    def _handle_callback_update(
++        self,
++        *,
++        tenant_id: str,
++        update_id: str,
++        raw_gcs_uri: str,
++        callback_query: Mapping[str, Any],
++    ) -> dict[str, Any]:
++        callback_id = str(callback_query.get("id", "")).strip()
++        if not callback_id:
++            raise TelegramWebhookPayloadError("Missing callback_query.id")
++        callback_key = build_telegram_callback_key(tenant_id, callback_id)
++        if not self._idempotency.check_and_record(callback_key):
++            return {
++                "ok": True,
++                "update_id": update_id,
++                "raw_gcs_uri": raw_gcs_uri,
++                "deduped": True,
++                "callback": {"status": "deduped"},
++            }
++
++        data = callback_query.get("data")
++        actor = callback_query.get("from")
++        actor_id = _extract_id(actor) if isinstance(actor, Mapping) else None
++        message = callback_query.get("message")
++        chat_id = None
++        message_id = None
++        if isinstance(message, Mapping):
++            chat = message.get("chat")
++            chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
++            message_id = _extract_id(message, "message_id")
++
++        result: dict[str, Any] | None = None
++        if isinstance(data, str) and self._confirmation:
++            result = self._confirmation.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if result is None:
++            result = {"status": "ignored"}
++        return {
++            "ok": True,
++            "update_id": update_id,
++            "raw_gcs_uri": raw_gcs_uri,
++            "callback": result,
++        }
++
++    def _handle_action_hub_message(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        chat_type: str | None,
++        chat_id: str | None,
++        from_id: str | None,
++        text: str | None,
++        message: SourceMessage,
++    ) -> dict[str, Any] | None:
++        if not from_id:
++            return None
++
++        if chat_type == "private" and text:
++            edit_result = self._confirmation.handle_edit_response(
++                tenant_id=tenant_id,
++                actor_id=from_id,
++                text=text,
++            )
++            if edit_result:
++                return {"edit": edit_result}
++
++        capture_settings = self._resolve_capture_settings(tenant_id, site_id)
++        if not capture_settings.enabled:
++            return None
++        if not _is_group_chat(chat_type):
++            return None
++        if not message.site_id or not message.chat_id:
++            return None
++
++        source_type = "telegram_tagged"
++        source_record_id = message.provider_message_id
++        if self._draft_store.find_by_source(tenant_id, source_type, source_record_id):
++            return {"draft": "exists"}
++
++        bot_username = capture_settings.bot_username
++        if capture_settings.mode == "command_only":
++            bot_username = None
++
++        draft = self._draft_service.create_draft_from_tagged_message(
++            message,
++            bot_username=bot_username,
++        )
++        if not draft:
++            return None
++
++        confirmation = self._confirmation.send_confirmation(
++            draft=draft,
++            tagger_chat_id=from_id,
++            group_chat_id=message.chat_id,
++            group_ack=capture_settings.group_ack,
++        )
++        return {"draft_confirmation": confirmation}
++
++    def _resolve_capture_settings(
++        self, tenant_id: str, site_id: str | None
++    ) -> TelegramCaptureSettings:
++        policy: Mapping[str, Any] = {}
++        if self._policy_provider:
++            try:
++                policy = self._policy_provider(tenant_id, site_id) or {}
++            except Exception:
++                policy = {}
++
++        capture = policy.get("capture") if isinstance(policy, Mapping) else None
++        capture = capture if isinstance(capture, Mapping) else {}
++        telegram = capture.get("telegram") if isinstance(capture, Mapping) else None
++        telegram = telegram if isinstance(telegram, Mapping) else {}
++
++        enabled = bool(telegram.get("enabled", True))
++        mode = str(telegram.get("mode", DEFAULT_TELEGRAM_MODE))
++        bot_username = telegram.get("bot_username")
++        if bot_username is not None:
++            bot_username = str(bot_username)
++
++        group_ack = telegram.get("group_ack") if isinstance(telegram, Mapping) else None
++        group_ack = group_ack if isinstance(group_ack, Mapping) else {}
++        group_ack_enabled = bool(group_ack.get("enabled", True))
++        template = group_ack.get("template") or DEFAULT_GROUP_ACK_TEMPLATE
++        group_ack_settings = GroupAckSettings(
++            enabled=group_ack_enabled,
++            template=str(template),
++        )
++
++        dm_confirmation = telegram.get("dm_confirmation") if isinstance(telegram, Mapping) else None
++        dm_confirmation = dm_confirmation if isinstance(dm_confirmation, Mapping) else {}
++        dm_required = bool(dm_confirmation.get("required", True))
++
++        return TelegramCaptureSettings(
++            enabled=enabled,
++            mode=mode,
++            bot_username=bot_username,
++            group_ack=group_ack_settings,
++            dm_confirmation_required=dm_required,
++        )
++
+     def _validate_secret(self, secret_token: str | None) -> None:
+         if not secret_token or secret_token != self._settings.secret_token:
+             raise TelegramWebhookAuthError("Invalid webhook secret token")
+@@ -518,6 +750,26 @@
+ 
+ def build_default_telegram_handler() -> TelegramWebhookHandler:
+     settings = TelegramWebhookSettings.from_env()
++    audit_log = InMemoryAuditLogStore()
++    draft_store = InMemoryTaskDraftStore()
++    task_store = InMemoryTaskStore()
++    task_meta_store = InMemoryTaskMetaStore()
++    telegram_client = InMemoryTelegramClient()
++    edit_sessions = DraftEditSessionStore()
++    draft_settings = TaskExtractionSettings(
++        enabled=False,
++        max_output_tokens=200,
++        require_human_confirmation=True,
++        max_json_repair_attempts=0,
++        draft_expiry_days=7,
++    )
++    draft_service = TaskDraftService(
++        llm_client=InMemoryLlmClient([]),
++        draft_store=draft_store,
++        agent_runs=InMemoryAgentRunStore(),
++        audit_log=audit_log,
++        settings=draft_settings,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=InMemoryGcsClient(),
+@@ -525,5 +777,11 @@
+         source_messages=InMemorySourceMessageStore(),
+         identity_store=IdentityStore(),
+         chat_bindings=InMemoryChatBindingStore(),
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log,
++        draft_service=draft_service,
++        draft_store=draft_store,
++        task_store=task_store,
++        task_meta_store=task_meta_store,
++        telegram_client=telegram_client,
++        edit_sessions=edit_sessions,
+     )
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 8bf1c149be13116a3aa8daaf1423ec748f4c954f..26e0e98e09152c3e685cfca0a5a997f805552e7f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,7 +1,6 @@
+ from __future__ import annotations
+ 
+ import json
+-from datetime import datetime, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+@@ -58,13 +57,15 @@
+     }
+ 
+ 
+-def _build_handler() -> tuple[
+-    TelegramWebhookHandler,
+-    InMemoryTaskDraftStore,
+-    InMemoryTaskStore,
+-    InMemoryTaskMetaStore,
+-    InMemoryTelegramClient,
+-]:
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTaskDraftStore,
++        InMemoryTaskStore,
++        InMemoryTaskMetaStore,
++        InMemoryTelegramClient,
++    ]
++):
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     source_messages = InMemorySourceMessageStore()
+@@ -190,7 +191,8 @@
+         secret_token="secret",
+     )
+     draft = draft_store.list_all()[0]
+-    dm_message_id = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42").message_id
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
+ 
+     callback_update = {
+         "update_id": 102,
+
+
+thinking
+**Composing conventional commit message**
+
+I'm crafting a concise feat commit with scope `action-hub` and a clear, imperative subject under 50 characters, plus a detailed body highlighting added DM draft confirmation features, testing, and referencing AH-008 before committing.
+exec
+/bin/zsh -lc 'git commit -m "feat(action-hub): add DM draft confirmation
+
+- Send DM draft previews with confirm/edit/cancel buttons
+- Handle callbacks to confirm/cancel/edit drafts
+- Create in-memory tasks/meta + telegram client
+- Add tests for confirmation flows
+
+Reference: AH-008"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 85ms:
+[main 8d3bc8c] feat(action-hub): add DM draft confirmation
+ 15 files changed, 28221 insertions(+), 7 deletions(-)
+ create mode 100644 .ralph/.tmp/prompt-20260128-002942-61844-1.md
+ create mode 100644 .ralph/.tmp/story-20260128-002942-61844-1.json
+ create mode 100644 .ralph/.tmp/story-20260128-002942-61844-1.md
+ create mode 100644 .ralph/runs/run-20260128-000650-57444-iter-1.md
+ create mode 100644 .ralph/runs/run-20260128-002942-61844-iter-1.log
+ create mode 100644 hospo_os/action_hub/tasks.py
+ create mode 100644 hospo_os/action_hub/telegram_confirmation.py
+ create mode 100644 hospo_os/telegram/client.py
+ create mode 100644 hospo_os/tests/test_action_hub_telegram_confirmation.py
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index 8fbcc949853399245595d9949b223d02f60d8da9..cf17941132c0139b51b48f221a3fa82dd60256f1
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -25,11 +25,17 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        raise NotImplementedError
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        raise NotImplementedError
++
+     def list_all(self) -> list[TaskDraft]:
+         raise NotImplementedError
+ 
+@@ -46,6 +52,9 @@
+         )
+         return draft
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        return self._drafts.get((tenant_id, draft_id))
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+@@ -55,6 +64,13 @@
+             return None
+         return self._drafts.get((tenant_id, draft_id))
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        self._drafts[(draft.tenant_id, draft.draft_id)] = draft
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
++        return draft
++
+     def list_all(self) -> list[TaskDraft]:
+         return list(self._drafts.values())
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 8c811e9b6233b45ebc16d8cf921530a2a855d360..279c155d54225757b0f20480baf30759d18f4fbc
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -15,7 +15,6 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+ 
+-
+ CONFIRM_ACTION = "draft_confirm"
+ EDIT_ACTION = "draft_edit"
+ CANCEL_ACTION = "draft_cancel"
+@@ -256,7 +255,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "✅ Task created.")
++        self._edit_confirmation_message(chat_id, message_id, "Task created.")
+         if actor_id:
+             self._telegram.send_message(
+                 chat_id=actor_id,
+@@ -298,7 +297,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "❌ Draft cancelled.")
++        self._edit_confirmation_message(chat_id, message_id, "Draft cancelled.")
+         self._log_audit(
+             tenant_id=draft.tenant_id,
+             site_id=draft.site_id,
+@@ -386,7 +385,10 @@
+ def build_confirmation_buttons(draft_id: str) -> list[list[TelegramInlineButton]]:
+     return [
+         [
+-            TelegramInlineButton(text="Confirm Create", callback_data=f"{CONFIRM_ACTION}:{draft_id}"),
++            TelegramInlineButton(
++                text="Confirm Create",
++                callback_data=f"{CONFIRM_ACTION}:{draft_id}",
++            ),
+             TelegramInlineButton(text="Edit", callback_data=f"{EDIT_ACTION}:{draft_id}"),
+             TelegramInlineButton(text="Cancel", callback_data=f"{CANCEL_ACTION}:{draft_id}"),
+         ]
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index d21710b8c2db60815b13c287ac873f6294e05569..295e7022395d9f680fe8c63cb718a21c4f6fcf7d
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -4,7 +4,7 @@
+ import os
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping
++from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.messaging_bindings import (
+     ChatBindingStore,
+@@ -15,19 +15,38 @@
+     SourceMessage,
+     SourceMessageStore,
+ )
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraftStore
++from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
++from hospo_os.action_hub.tasks import (
++    InMemoryTaskMetaStore,
++    InMemoryTaskStore,
++    TaskMetaStore,
++    TaskStore,
++)
++from hospo_os.action_hub.telegram_confirmation import (
++    DraftConfirmationService,
++    DraftEditSessionStore,
++    GroupAckSettings,
++)
++from hospo_os.agent_runs import InMemoryAgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
++    build_telegram_callback_key,
+     build_telegram_update_key,
+ )
++from hospo_os.llm.gemini import InMemoryLlmClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ 
+ TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
+ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
+ DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
++DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
++DEFAULT_TELEGRAM_MODE = "tag_and_command"
+ 
+ MESSAGE_KEYS = (
+     "message",
+@@ -36,6 +55,7 @@
+     "edited_channel_post",
+ )
+ GROUP_CHAT_TYPES = ("group", "supergroup")
++PolicyProvider = Callable[[str, str | None], Mapping[str, Any]]
+ 
+ 
+ class TelegramWebhookAuthError(RuntimeError):
+@@ -62,6 +82,15 @@
+         return cls(secret_token=secret, raw_bucket=bucket)
+ 
+ 
++@dataclass(frozen=True)
++class TelegramCaptureSettings:
++    enabled: bool
++    mode: str
++    bot_username: str | None
++    group_ack: GroupAckSettings
++    dm_confirmation_required: bool
++
++
+ def build_raw_update_object_path(tenant_id: str, update_id: str) -> str:
+     cleaned = tenant_id.strip()
+     if not cleaned:
+@@ -202,6 +231,13 @@
+         identity_store: IdentityStore,
+         chat_bindings: ChatBindingStore,
+         audit_log: AuditLogStore,
++        draft_service: TaskDraftService | None = None,
++        draft_store: TaskDraftStore | None = None,
++        task_store: TaskStore | None = None,
++        task_meta_store: TaskMetaStore | None = None,
++        telegram_client: TelegramClient | None = None,
++        edit_sessions: DraftEditSessionStore | None = None,
++        policy_provider: PolicyProvider | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -210,6 +246,29 @@
+         self._identity_store = identity_store
+         self._chat_bindings = chat_bindings
+         self._audit_log = audit_log
++        self._draft_service = draft_service
++        self._draft_store = draft_store
++        self._task_store = task_store
++        self._task_meta_store = task_meta_store
++        self._telegram_client = telegram_client
++        self._edit_sessions = edit_sessions
++        self._policy_provider = policy_provider
++        self._confirmation = None
++        if (
++            self._draft_store
++            and self._task_store
++            and self._task_meta_store
++            and self._telegram_client
++            and self._edit_sessions
++        ):
++            self._confirmation = DraftConfirmationService(
++                draft_store=self._draft_store,
++                task_store=self._task_store,
++                task_meta_store=self._task_meta_store,
++                telegram_client=self._telegram_client,
++                audit_log=self._audit_log,
++                edit_sessions=self._edit_sessions,
++            )
+ 
+     def handle_update(
+         self,
+@@ -231,8 +290,21 @@
+ 
+         raw_obj = self._store_raw_update(tenant_id, update_id, update)
+ 
++        callback_query = update.get("callback_query")
++        if isinstance(callback_query, Mapping):
++            return self._handle_callback_update(
++                tenant_id=tenant_id,
++                update_id=update_id,
++                raw_gcs_uri=raw_obj.gs_uri,
++                callback_query=callback_query,
++            )
++
+         command_result: dict[str, Any] | None = None
+         resolved_site_id = site_id
++        chat_type: str | None = None
++        chat_id: str | None = None
++        from_id: str | None = None
++        text: str | None = None
+         extracted = _extract_message(update)
+         if extracted:
+             _message_kind, message = extracted
+@@ -289,8 +361,168 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        action_result = None
++        if messages and self._confirmation and self._draft_service and self._draft_store:
++            action_result = self._handle_action_hub_message(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                chat_type=chat_type,
++                chat_id=chat_id,
++                from_id=from_id,
++                text=text,
++                message=messages[0],
++            )
++        if action_result:
++            response["action_hub"] = action_result
+         return response
+ 
++    def _handle_callback_update(
++        self,
++        *,
++        tenant_id: str,
++        update_id: str,
++        raw_gcs_uri: str,
++        callback_query: Mapping[str, Any],
++    ) -> dict[str, Any]:
++        callback_id = str(callback_query.get("id", "")).strip()
++        if not callback_id:
++            raise TelegramWebhookPayloadError("Missing callback_query.id")
++        callback_key = build_telegram_callback_key(tenant_id, callback_id)
++        if not self._idempotency.check_and_record(callback_key):
++            return {
++                "ok": True,
++                "update_id": update_id,
++                "raw_gcs_uri": raw_gcs_uri,
++                "deduped": True,
++                "callback": {"status": "deduped"},
++            }
++
++        data = callback_query.get("data")
++        actor = callback_query.get("from")
++        actor_id = _extract_id(actor) if isinstance(actor, Mapping) else None
++        message = callback_query.get("message")
++        chat_id = None
++        message_id = None
++        if isinstance(message, Mapping):
++            chat = message.get("chat")
++            chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
++            message_id = _extract_id(message, "message_id")
++
++        result: dict[str, Any] | None = None
++        if isinstance(data, str) and self._confirmation:
++            result = self._confirmation.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if result is None:
++            result = {"status": "ignored"}
++        return {
++            "ok": True,
++            "update_id": update_id,
++            "raw_gcs_uri": raw_gcs_uri,
++            "callback": result,
++        }
++
++    def _handle_action_hub_message(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        chat_type: str | None,
++        chat_id: str | None,
++        from_id: str | None,
++        text: str | None,
++        message: SourceMessage,
++    ) -> dict[str, Any] | None:
++        if not from_id:
++            return None
++
++        if chat_type == "private" and text:
++            edit_result = self._confirmation.handle_edit_response(
++                tenant_id=tenant_id,
++                actor_id=from_id,
++                text=text,
++            )
++            if edit_result:
++                return {"edit": edit_result}
++
++        capture_settings = self._resolve_capture_settings(tenant_id, site_id)
++        if not capture_settings.enabled:
++            return None
++        if not _is_group_chat(chat_type):
++            return None
++        if not message.site_id or not message.chat_id:
++            return None
++
++        source_type = "telegram_tagged"
++        source_record_id = message.provider_message_id
++        if self._draft_store.find_by_source(tenant_id, source_type, source_record_id):
++            return {"draft": "exists"}
++
++        bot_username = capture_settings.bot_username
++        if capture_settings.mode == "command_only":
++            bot_username = None
++
++        draft = self._draft_service.create_draft_from_tagged_message(
++            message,
++            bot_username=bot_username,
++        )
++        if not draft:
++            return None
++
++        confirmation = self._confirmation.send_confirmation(
++            draft=draft,
++            tagger_chat_id=from_id,
++            group_chat_id=message.chat_id,
++            group_ack=capture_settings.group_ack,
++        )
++        return {"draft_confirmation": confirmation}
++
++    def _resolve_capture_settings(
++        self, tenant_id: str, site_id: str | None
++    ) -> TelegramCaptureSettings:
++        policy: Mapping[str, Any] = {}
++        if self._policy_provider:
++            try:
++                policy = self._policy_provider(tenant_id, site_id) or {}
++            except Exception:
++                policy = {}
++
++        capture = policy.get("capture") if isinstance(policy, Mapping) else None
++        capture = capture if isinstance(capture, Mapping) else {}
++        telegram = capture.get("telegram") if isinstance(capture, Mapping) else None
++        telegram = telegram if isinstance(telegram, Mapping) else {}
++
++        enabled = bool(telegram.get("enabled", True))
++        mode = str(telegram.get("mode", DEFAULT_TELEGRAM_MODE))
++        bot_username = telegram.get("bot_username")
++        if bot_username is not None:
++            bot_username = str(bot_username)
++
++        group_ack = telegram.get("group_ack") if isinstance(telegram, Mapping) else None
++        group_ack = group_ack if isinstance(group_ack, Mapping) else {}
++        group_ack_enabled = bool(group_ack.get("enabled", True))
++        template = group_ack.get("template") or DEFAULT_GROUP_ACK_TEMPLATE
++        group_ack_settings = GroupAckSettings(
++            enabled=group_ack_enabled,
++            template=str(template),
++        )
++
++        dm_confirmation = telegram.get("dm_confirmation") if isinstance(telegram, Mapping) else None
++        dm_confirmation = dm_confirmation if isinstance(dm_confirmation, Mapping) else {}
++        dm_required = bool(dm_confirmation.get("required", True))
++
++        return TelegramCaptureSettings(
++            enabled=enabled,
++            mode=mode,
++            bot_username=bot_username,
++            group_ack=group_ack_settings,
++            dm_confirmation_required=dm_required,
++        )
++
+     def _validate_secret(self, secret_token: str | None) -> None:
+         if not secret_token or secret_token != self._settings.secret_token:
+             raise TelegramWebhookAuthError("Invalid webhook secret token")
+@@ -518,6 +750,26 @@
+ 
+ def build_default_telegram_handler() -> TelegramWebhookHandler:
+     settings = TelegramWebhookSettings.from_env()
++    audit_log = InMemoryAuditLogStore()
++    draft_store = InMemoryTaskDraftStore()
++    task_store = InMemoryTaskStore()
++    task_meta_store = InMemoryTaskMetaStore()
++    telegram_client = InMemoryTelegramClient()
++    edit_sessions = DraftEditSessionStore()
++    draft_settings = TaskExtractionSettings(
++        enabled=False,
++        max_output_tokens=200,
++        require_human_confirmation=True,
++        max_json_repair_attempts=0,
++        draft_expiry_days=7,
++    )
++    draft_service = TaskDraftService(
++        llm_client=InMemoryLlmClient([]),
++        draft_store=draft_store,
++        agent_runs=InMemoryAgentRunStore(),
++        audit_log=audit_log,
++        settings=draft_settings,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=InMemoryGcsClient(),
+@@ -525,5 +777,11 @@
+         source_messages=InMemorySourceMessageStore(),
+         identity_store=IdentityStore(),
+         chat_bindings=InMemoryChatBindingStore(),
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log,
++        draft_service=draft_service,
++        draft_store=draft_store,
++        task_store=task_store,
++        task_meta_store=task_meta_store,
++        telegram_client=telegram_client,
++        edit_sessions=edit_sessions,
+     )
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 8bf1c149be13116a3aa8daaf1423ec748f4c954f..26e0e98e09152c3e685cfca0a5a997f805552e7f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,7 +1,6 @@
+ from __future__ import annotations
+ 
+ import json
+-from datetime import datetime, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+@@ -58,13 +57,15 @@
+     }
+ 
+ 
+-def _build_handler() -> tuple[
+-    TelegramWebhookHandler,
+-    InMemoryTaskDraftStore,
+-    InMemoryTaskStore,
+-    InMemoryTaskMetaStore,
+-    InMemoryTelegramClient,
+-]:
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTaskDraftStore,
++        InMemoryTaskStore,
++        InMemoryTaskMetaStore,
++        InMemoryTelegramClient,
++    ]
++):
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     source_messages = InMemorySourceMessageStore()
+@@ -190,7 +191,8 @@
+         secret_token="secret",
+     )
+     draft = draft_store.list_all()[0]
+-    dm_message_id = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42").message_id
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
+ 
+     callback_update = {
+         "update_id": 102,
+
+
+thinking
+**Verifying clean git status**
+
+I'm checking the git status with porcelain output to confirm the working directory is clean after the commit.
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 52ms:
+ M .ralph/runs/run-20260128-002942-61844-iter-1.log
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index 8fbcc949853399245595d9949b223d02f60d8da9..cf17941132c0139b51b48f221a3fa82dd60256f1
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -25,11 +25,17 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        raise NotImplementedError
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        raise NotImplementedError
++
+     def list_all(self) -> list[TaskDraft]:
+         raise NotImplementedError
+ 
+@@ -46,6 +52,9 @@
+         )
+         return draft
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        return self._drafts.get((tenant_id, draft_id))
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+@@ -55,6 +64,13 @@
+             return None
+         return self._drafts.get((tenant_id, draft_id))
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        self._drafts[(draft.tenant_id, draft.draft_id)] = draft
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
++        return draft
++
+     def list_all(self) -> list[TaskDraft]:
+         return list(self._drafts.values())
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 8c811e9b6233b45ebc16d8cf921530a2a855d360..279c155d54225757b0f20480baf30759d18f4fbc
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -15,7 +15,6 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+ 
+-
+ CONFIRM_ACTION = "draft_confirm"
+ EDIT_ACTION = "draft_edit"
+ CANCEL_ACTION = "draft_cancel"
+@@ -256,7 +255,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "✅ Task created.")
++        self._edit_confirmation_message(chat_id, message_id, "Task created.")
+         if actor_id:
+             self._telegram.send_message(
+                 chat_id=actor_id,
+@@ -298,7 +297,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "❌ Draft cancelled.")
++        self._edit_confirmation_message(chat_id, message_id, "Draft cancelled.")
+         self._log_audit(
+             tenant_id=draft.tenant_id,
+             site_id=draft.site_id,
+@@ -386,7 +385,10 @@
+ def build_confirmation_buttons(draft_id: str) -> list[list[TelegramInlineButton]]:
+     return [
+         [
+-            TelegramInlineButton(text="Confirm Create", callback_data=f"{CONFIRM_ACTION}:{draft_id}"),
++            TelegramInlineButton(
++                text="Confirm Create",
++                callback_data=f"{CONFIRM_ACTION}:{draft_id}",
++            ),
+             TelegramInlineButton(text="Edit", callback_data=f"{EDIT_ACTION}:{draft_id}"),
+             TelegramInlineButton(text="Cancel", callback_data=f"{CANCEL_ACTION}:{draft_id}"),
+         ]
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index d21710b8c2db60815b13c287ac873f6294e05569..295e7022395d9f680fe8c63cb718a21c4f6fcf7d
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -4,7 +4,7 @@
+ import os
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping
++from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.messaging_bindings import (
+     ChatBindingStore,
+@@ -15,19 +15,38 @@
+     SourceMessage,
+     SourceMessageStore,
+ )
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraftStore
++from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
++from hospo_os.action_hub.tasks import (
++    InMemoryTaskMetaStore,
++    InMemoryTaskStore,
++    TaskMetaStore,
++    TaskStore,
++)
++from hospo_os.action_hub.telegram_confirmation import (
++    DraftConfirmationService,
++    DraftEditSessionStore,
++    GroupAckSettings,
++)
++from hospo_os.agent_runs import InMemoryAgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
++    build_telegram_callback_key,
+     build_telegram_update_key,
+ )
++from hospo_os.llm.gemini import InMemoryLlmClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ 
+ TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
+ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
+ DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
++DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
++DEFAULT_TELEGRAM_MODE = "tag_and_command"
+ 
+ MESSAGE_KEYS = (
+     "message",
+@@ -36,6 +55,7 @@
+     "edited_channel_post",
+ )
+ GROUP_CHAT_TYPES = ("group", "supergroup")
++PolicyProvider = Callable[[str, str | None], Mapping[str, Any]]
+ 
+ 
+ class TelegramWebhookAuthError(RuntimeError):
+@@ -62,6 +82,15 @@
+         return cls(secret_token=secret, raw_bucket=bucket)
+ 
+ 
++@dataclass(frozen=True)
++class TelegramCaptureSettings:
++    enabled: bool
++    mode: str
++    bot_username: str | None
++    group_ack: GroupAckSettings
++    dm_confirmation_required: bool
++
++
+ def build_raw_update_object_path(tenant_id: str, update_id: str) -> str:
+     cleaned = tenant_id.strip()
+     if not cleaned:
+@@ -202,6 +231,13 @@
+         identity_store: IdentityStore,
+         chat_bindings: ChatBindingStore,
+         audit_log: AuditLogStore,
++        draft_service: TaskDraftService | None = None,
++        draft_store: TaskDraftStore | None = None,
++        task_store: TaskStore | None = None,
++        task_meta_store: TaskMetaStore | None = None,
++        telegram_client: TelegramClient | None = None,
++        edit_sessions: DraftEditSessionStore | None = None,
++        policy_provider: PolicyProvider | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -210,6 +246,29 @@
+         self._identity_store = identity_store
+         self._chat_bindings = chat_bindings
+         self._audit_log = audit_log
++        self._draft_service = draft_service
++        self._draft_store = draft_store
++        self._task_store = task_store
++        self._task_meta_store = task_meta_store
++        self._telegram_client = telegram_client
++        self._edit_sessions = edit_sessions
++        self._policy_provider = policy_provider
++        self._confirmation = None
++        if (
++            self._draft_store
++            and self._task_store
++            and self._task_meta_store
++            and self._telegram_client
++            and self._edit_sessions
++        ):
++            self._confirmation = DraftConfirmationService(
++                draft_store=self._draft_store,
++                task_store=self._task_store,
++                task_meta_store=self._task_meta_store,
++                telegram_client=self._telegram_client,
++                audit_log=self._audit_log,
++                edit_sessions=self._edit_sessions,
++            )
+ 
+     def handle_update(
+         self,
+@@ -231,8 +290,21 @@
+ 
+         raw_obj = self._store_raw_update(tenant_id, update_id, update)
+ 
++        callback_query = update.get("callback_query")
++        if isinstance(callback_query, Mapping):
++            return self._handle_callback_update(
++                tenant_id=tenant_id,
++                update_id=update_id,
++                raw_gcs_uri=raw_obj.gs_uri,
++                callback_query=callback_query,
++            )
++
+         command_result: dict[str, Any] | None = None
+         resolved_site_id = site_id
++        chat_type: str | None = None
++        chat_id: str | None = None
++        from_id: str | None = None
++        text: str | None = None
+         extracted = _extract_message(update)
+         if extracted:
+             _message_kind, message = extracted
+@@ -289,8 +361,168 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        action_result = None
++        if messages and self._confirmation and self._draft_service and self._draft_store:
++            action_result = self._handle_action_hub_message(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                chat_type=chat_type,
++                chat_id=chat_id,
++                from_id=from_id,
++                text=text,
++                message=messages[0],
++            )
++        if action_result:
++            response["action_hub"] = action_result
+         return response
+ 
++    def _handle_callback_update(
++        self,
++        *,
++        tenant_id: str,
++        update_id: str,
++        raw_gcs_uri: str,
++        callback_query: Mapping[str, Any],
++    ) -> dict[str, Any]:
++        callback_id = str(callback_query.get("id", "")).strip()
++        if not callback_id:
++            raise TelegramWebhookPayloadError("Missing callback_query.id")
++        callback_key = build_telegram_callback_key(tenant_id, callback_id)
++        if not self._idempotency.check_and_record(callback_key):
++            return {
++                "ok": True,
++                "update_id": update_id,
++                "raw_gcs_uri": raw_gcs_uri,
++                "deduped": True,
++                "callback": {"status": "deduped"},
++            }
++
++        data = callback_query.get("data")
++        actor = callback_query.get("from")
++        actor_id = _extract_id(actor) if isinstance(actor, Mapping) else None
++        message = callback_query.get("message")
++        chat_id = None
++        message_id = None
++        if isinstance(message, Mapping):
++            chat = message.get("chat")
++            chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
++            message_id = _extract_id(message, "message_id")
++
++        result: dict[str, Any] | None = None
++        if isinstance(data, str) and self._confirmation:
++            result = self._confirmation.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if result is None:
++            result = {"status": "ignored"}
++        return {
++            "ok": True,
++            "update_id": update_id,
++            "raw_gcs_uri": raw_gcs_uri,
++            "callback": result,
++        }
++
++    def _handle_action_hub_message(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        chat_type: str | None,
++        chat_id: str | None,
++        from_id: str | None,
++        text: str | None,
++        message: SourceMessage,
++    ) -> dict[str, Any] | None:
++        if not from_id:
++            return None
++
++        if chat_type == "private" and text:
++            edit_result = self._confirmation.handle_edit_response(
++                tenant_id=tenant_id,
++                actor_id=from_id,
++                text=text,
++            )
++            if edit_result:
++                return {"edit": edit_result}
++
++        capture_settings = self._resolve_capture_settings(tenant_id, site_id)
++        if not capture_settings.enabled:
++            return None
++        if not _is_group_chat(chat_type):
++            return None
++        if not message.site_id or not message.chat_id:
++            return None
++
++        source_type = "telegram_tagged"
++        source_record_id = message.provider_message_id
++        if self._draft_store.find_by_source(tenant_id, source_type, source_record_id):
++            return {"draft": "exists"}
++
++        bot_username = capture_settings.bot_username
++        if capture_settings.mode == "command_only":
++            bot_username = None
++
++        draft = self._draft_service.create_draft_from_tagged_message(
++            message,
++            bot_username=bot_username,
++        )
++        if not draft:
++            return None
++
++        confirmation = self._confirmation.send_confirmation(
++            draft=draft,
++            tagger_chat_id=from_id,
++            group_chat_id=message.chat_id,
++            group_ack=capture_settings.group_ack,
++        )
++        return {"draft_confirmation": confirmation}
++
++    def _resolve_capture_settings(
++        self, tenant_id: str, site_id: str | None
++    ) -> TelegramCaptureSettings:
++        policy: Mapping[str, Any] = {}
++        if self._policy_provider:
++            try:
++                policy = self._policy_provider(tenant_id, site_id) or {}
++            except Exception:
++                policy = {}
++
++        capture = policy.get("capture") if isinstance(policy, Mapping) else None
++        capture = capture if isinstance(capture, Mapping) else {}
++        telegram = capture.get("telegram") if isinstance(capture, Mapping) else None
++        telegram = telegram if isinstance(telegram, Mapping) else {}
++
++        enabled = bool(telegram.get("enabled", True))
++        mode = str(telegram.get("mode", DEFAULT_TELEGRAM_MODE))
++        bot_username = telegram.get("bot_username")
++        if bot_username is not None:
++            bot_username = str(bot_username)
++
++        group_ack = telegram.get("group_ack") if isinstance(telegram, Mapping) else None
++        group_ack = group_ack if isinstance(group_ack, Mapping) else {}
++        group_ack_enabled = bool(group_ack.get("enabled", True))
++        template = group_ack.get("template") or DEFAULT_GROUP_ACK_TEMPLATE
++        group_ack_settings = GroupAckSettings(
++            enabled=group_ack_enabled,
++            template=str(template),
++        )
++
++        dm_confirmation = telegram.get("dm_confirmation") if isinstance(telegram, Mapping) else None
++        dm_confirmation = dm_confirmation if isinstance(dm_confirmation, Mapping) else {}
++        dm_required = bool(dm_confirmation.get("required", True))
++
++        return TelegramCaptureSettings(
++            enabled=enabled,
++            mode=mode,
++            bot_username=bot_username,
++            group_ack=group_ack_settings,
++            dm_confirmation_required=dm_required,
++        )
++
+     def _validate_secret(self, secret_token: str | None) -> None:
+         if not secret_token or secret_token != self._settings.secret_token:
+             raise TelegramWebhookAuthError("Invalid webhook secret token")
+@@ -518,6 +750,26 @@
+ 
+ def build_default_telegram_handler() -> TelegramWebhookHandler:
+     settings = TelegramWebhookSettings.from_env()
++    audit_log = InMemoryAuditLogStore()
++    draft_store = InMemoryTaskDraftStore()
++    task_store = InMemoryTaskStore()
++    task_meta_store = InMemoryTaskMetaStore()
++    telegram_client = InMemoryTelegramClient()
++    edit_sessions = DraftEditSessionStore()
++    draft_settings = TaskExtractionSettings(
++        enabled=False,
++        max_output_tokens=200,
++        require_human_confirmation=True,
++        max_json_repair_attempts=0,
++        draft_expiry_days=7,
++    )
++    draft_service = TaskDraftService(
++        llm_client=InMemoryLlmClient([]),
++        draft_store=draft_store,
++        agent_runs=InMemoryAgentRunStore(),
++        audit_log=audit_log,
++        settings=draft_settings,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=InMemoryGcsClient(),
+@@ -525,5 +777,11 @@
+         source_messages=InMemorySourceMessageStore(),
+         identity_store=IdentityStore(),
+         chat_bindings=InMemoryChatBindingStore(),
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log,
++        draft_service=draft_service,
++        draft_store=draft_store,
++        task_store=task_store,
++        task_meta_store=task_meta_store,
++        telegram_client=telegram_client,
++        edit_sessions=edit_sessions,
+     )
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 8bf1c149be13116a3aa8daaf1423ec748f4c954f..26e0e98e09152c3e685cfca0a5a997f805552e7f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,7 +1,6 @@
+ from __future__ import annotations
+ 
+ import json
+-from datetime import datetime, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+@@ -58,13 +57,15 @@
+     }
+ 
+ 
+-def _build_handler() -> tuple[
+-    TelegramWebhookHandler,
+-    InMemoryTaskDraftStore,
+-    InMemoryTaskStore,
+-    InMemoryTaskMetaStore,
+-    InMemoryTelegramClient,
+-]:
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTaskDraftStore,
++        InMemoryTaskStore,
++        InMemoryTaskMetaStore,
++        InMemoryTelegramClient,
++    ]
++):
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     source_messages = InMemorySourceMessageStore()
+@@ -190,7 +191,8 @@
+         secret_token="secret",
+     )
+     draft = draft_store.list_all()[0]
+-    dm_message_id = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42").message_id
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
+ 
+     callback_update = {
+         "update_id": 102,
+
+
+thinking
+**Planning second commit for logs**
+
+The run log was modified after the first commit, so the working tree isn't clean as required; I'll stage and commit these log updates in a second commit and capture the commit hash and subject as specified.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 58ms:
+8d3bc8c feat(action-hub): add DM draft confirmation
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index 8fbcc949853399245595d9949b223d02f60d8da9..cf17941132c0139b51b48f221a3fa82dd60256f1
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -25,11 +25,17 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        raise NotImplementedError
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        raise NotImplementedError
++
+     def list_all(self) -> list[TaskDraft]:
+         raise NotImplementedError
+ 
+@@ -46,6 +52,9 @@
+         )
+         return draft
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        return self._drafts.get((tenant_id, draft_id))
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+@@ -55,6 +64,13 @@
+             return None
+         return self._drafts.get((tenant_id, draft_id))
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        self._drafts[(draft.tenant_id, draft.draft_id)] = draft
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
++        return draft
++
+     def list_all(self) -> list[TaskDraft]:
+         return list(self._drafts.values())
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 8c811e9b6233b45ebc16d8cf921530a2a855d360..279c155d54225757b0f20480baf30759d18f4fbc
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -15,7 +15,6 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+ 
+-
+ CONFIRM_ACTION = "draft_confirm"
+ EDIT_ACTION = "draft_edit"
+ CANCEL_ACTION = "draft_cancel"
+@@ -256,7 +255,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "✅ Task created.")
++        self._edit_confirmation_message(chat_id, message_id, "Task created.")
+         if actor_id:
+             self._telegram.send_message(
+                 chat_id=actor_id,
+@@ -298,7 +297,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "❌ Draft cancelled.")
++        self._edit_confirmation_message(chat_id, message_id, "Draft cancelled.")
+         self._log_audit(
+             tenant_id=draft.tenant_id,
+             site_id=draft.site_id,
+@@ -386,7 +385,10 @@
+ def build_confirmation_buttons(draft_id: str) -> list[list[TelegramInlineButton]]:
+     return [
+         [
+-            TelegramInlineButton(text="Confirm Create", callback_data=f"{CONFIRM_ACTION}:{draft_id}"),
++            TelegramInlineButton(
++                text="Confirm Create",
++                callback_data=f"{CONFIRM_ACTION}:{draft_id}",
++            ),
+             TelegramInlineButton(text="Edit", callback_data=f"{EDIT_ACTION}:{draft_id}"),
+             TelegramInlineButton(text="Cancel", callback_data=f"{CANCEL_ACTION}:{draft_id}"),
+         ]
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index d21710b8c2db60815b13c287ac873f6294e05569..295e7022395d9f680fe8c63cb718a21c4f6fcf7d
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -4,7 +4,7 @@
+ import os
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping
++from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.messaging_bindings import (
+     ChatBindingStore,
+@@ -15,19 +15,38 @@
+     SourceMessage,
+     SourceMessageStore,
+ )
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraftStore
++from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
++from hospo_os.action_hub.tasks import (
++    InMemoryTaskMetaStore,
++    InMemoryTaskStore,
++    TaskMetaStore,
++    TaskStore,
++)
++from hospo_os.action_hub.telegram_confirmation import (
++    DraftConfirmationService,
++    DraftEditSessionStore,
++    GroupAckSettings,
++)
++from hospo_os.agent_runs import InMemoryAgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
++    build_telegram_callback_key,
+     build_telegram_update_key,
+ )
++from hospo_os.llm.gemini import InMemoryLlmClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ 
+ TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
+ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
+ DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
++DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
++DEFAULT_TELEGRAM_MODE = "tag_and_command"
+ 
+ MESSAGE_KEYS = (
+     "message",
+@@ -36,6 +55,7 @@
+     "edited_channel_post",
+ )
+ GROUP_CHAT_TYPES = ("group", "supergroup")
++PolicyProvider = Callable[[str, str | None], Mapping[str, Any]]
+ 
+ 
+ class TelegramWebhookAuthError(RuntimeError):
+@@ -62,6 +82,15 @@
+         return cls(secret_token=secret, raw_bucket=bucket)
+ 
+ 
++@dataclass(frozen=True)
++class TelegramCaptureSettings:
++    enabled: bool
++    mode: str
++    bot_username: str | None
++    group_ack: GroupAckSettings
++    dm_confirmation_required: bool
++
++
+ def build_raw_update_object_path(tenant_id: str, update_id: str) -> str:
+     cleaned = tenant_id.strip()
+     if not cleaned:
+@@ -202,6 +231,13 @@
+         identity_store: IdentityStore,
+         chat_bindings: ChatBindingStore,
+         audit_log: AuditLogStore,
++        draft_service: TaskDraftService | None = None,
++        draft_store: TaskDraftStore | None = None,
++        task_store: TaskStore | None = None,
++        task_meta_store: TaskMetaStore | None = None,
++        telegram_client: TelegramClient | None = None,
++        edit_sessions: DraftEditSessionStore | None = None,
++        policy_provider: PolicyProvider | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -210,6 +246,29 @@
+         self._identity_store = identity_store
+         self._chat_bindings = chat_bindings
+         self._audit_log = audit_log
++        self._draft_service = draft_service
++        self._draft_store = draft_store
++        self._task_store = task_store
++        self._task_meta_store = task_meta_store
++        self._telegram_client = telegram_client
++        self._edit_sessions = edit_sessions
++        self._policy_provider = policy_provider
++        self._confirmation = None
++        if (
++            self._draft_store
++            and self._task_store
++            and self._task_meta_store
++            and self._telegram_client
++            and self._edit_sessions
++        ):
++            self._confirmation = DraftConfirmationService(
++                draft_store=self._draft_store,
++                task_store=self._task_store,
++                task_meta_store=self._task_meta_store,
++                telegram_client=self._telegram_client,
++                audit_log=self._audit_log,
++                edit_sessions=self._edit_sessions,
++            )
+ 
+     def handle_update(
+         self,
+@@ -231,8 +290,21 @@
+ 
+         raw_obj = self._store_raw_update(tenant_id, update_id, update)
+ 
++        callback_query = update.get("callback_query")
++        if isinstance(callback_query, Mapping):
++            return self._handle_callback_update(
++                tenant_id=tenant_id,
++                update_id=update_id,
++                raw_gcs_uri=raw_obj.gs_uri,
++                callback_query=callback_query,
++            )
++
+         command_result: dict[str, Any] | None = None
+         resolved_site_id = site_id
++        chat_type: str | None = None
++        chat_id: str | None = None
++        from_id: str | None = None
++        text: str | None = None
+         extracted = _extract_message(update)
+         if extracted:
+             _message_kind, message = extracted
+@@ -289,8 +361,168 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        action_result = None
++        if messages and self._confirmation and self._draft_service and self._draft_store:
++            action_result = self._handle_action_hub_message(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                chat_type=chat_type,
++                chat_id=chat_id,
++                from_id=from_id,
++                text=text,
++                message=messages[0],
++            )
++        if action_result:
++            response["action_hub"] = action_result
+         return response
+ 
++    def _handle_callback_update(
++        self,
++        *,
++        tenant_id: str,
++        update_id: str,
++        raw_gcs_uri: str,
++        callback_query: Mapping[str, Any],
++    ) -> dict[str, Any]:
++        callback_id = str(callback_query.get("id", "")).strip()
++        if not callback_id:
++            raise TelegramWebhookPayloadError("Missing callback_query.id")
++        callback_key = build_telegram_callback_key(tenant_id, callback_id)
++        if not self._idempotency.check_and_record(callback_key):
++            return {
++                "ok": True,
++                "update_id": update_id,
++                "raw_gcs_uri": raw_gcs_uri,
++                "deduped": True,
++                "callback": {"status": "deduped"},
++            }
++
++        data = callback_query.get("data")
++        actor = callback_query.get("from")
++        actor_id = _extract_id(actor) if isinstance(actor, Mapping) else None
++        message = callback_query.get("message")
++        chat_id = None
++        message_id = None
++        if isinstance(message, Mapping):
++            chat = message.get("chat")
++            chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
++            message_id = _extract_id(message, "message_id")
++
++        result: dict[str, Any] | None = None
++        if isinstance(data, str) and self._confirmation:
++            result = self._confirmation.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if result is None:
++            result = {"status": "ignored"}
++        return {
++            "ok": True,
++            "update_id": update_id,
++            "raw_gcs_uri": raw_gcs_uri,
++            "callback": result,
++        }
++
++    def _handle_action_hub_message(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        chat_type: str | None,
++        chat_id: str | None,
++        from_id: str | None,
++        text: str | None,
++        message: SourceMessage,
++    ) -> dict[str, Any] | None:
++        if not from_id:
++            return None
++
++        if chat_type == "private" and text:
++            edit_result = self._confirmation.handle_edit_response(
++                tenant_id=tenant_id,
++                actor_id=from_id,
++                text=text,
++            )
++            if edit_result:
++                return {"edit": edit_result}
++
++        capture_settings = self._resolve_capture_settings(tenant_id, site_id)
++        if not capture_settings.enabled:
++            return None
++        if not _is_group_chat(chat_type):
++            return None
++        if not message.site_id or not message.chat_id:
++            return None
++
++        source_type = "telegram_tagged"
++        source_record_id = message.provider_message_id
++        if self._draft_store.find_by_source(tenant_id, source_type, source_record_id):
++            return {"draft": "exists"}
++
++        bot_username = capture_settings.bot_username
++        if capture_settings.mode == "command_only":
++            bot_username = None
++
++        draft = self._draft_service.create_draft_from_tagged_message(
++            message,
++            bot_username=bot_username,
++        )
++        if not draft:
++            return None
++
++        confirmation = self._confirmation.send_confirmation(
++            draft=draft,
++            tagger_chat_id=from_id,
++            group_chat_id=message.chat_id,
++            group_ack=capture_settings.group_ack,
++        )
++        return {"draft_confirmation": confirmation}
++
++    def _resolve_capture_settings(
++        self, tenant_id: str, site_id: str | None
++    ) -> TelegramCaptureSettings:
++        policy: Mapping[str, Any] = {}
++        if self._policy_provider:
++            try:
++                policy = self._policy_provider(tenant_id, site_id) or {}
++            except Exception:
++                policy = {}
++
++        capture = policy.get("capture") if isinstance(policy, Mapping) else None
++        capture = capture if isinstance(capture, Mapping) else {}
++        telegram = capture.get("telegram") if isinstance(capture, Mapping) else None
++        telegram = telegram if isinstance(telegram, Mapping) else {}
++
++        enabled = bool(telegram.get("enabled", True))
++        mode = str(telegram.get("mode", DEFAULT_TELEGRAM_MODE))
++        bot_username = telegram.get("bot_username")
++        if bot_username is not None:
++            bot_username = str(bot_username)
++
++        group_ack = telegram.get("group_ack") if isinstance(telegram, Mapping) else None
++        group_ack = group_ack if isinstance(group_ack, Mapping) else {}
++        group_ack_enabled = bool(group_ack.get("enabled", True))
++        template = group_ack.get("template") or DEFAULT_GROUP_ACK_TEMPLATE
++        group_ack_settings = GroupAckSettings(
++            enabled=group_ack_enabled,
++            template=str(template),
++        )
++
++        dm_confirmation = telegram.get("dm_confirmation") if isinstance(telegram, Mapping) else None
++        dm_confirmation = dm_confirmation if isinstance(dm_confirmation, Mapping) else {}
++        dm_required = bool(dm_confirmation.get("required", True))
++
++        return TelegramCaptureSettings(
++            enabled=enabled,
++            mode=mode,
++            bot_username=bot_username,
++            group_ack=group_ack_settings,
++            dm_confirmation_required=dm_required,
++        )
++
+     def _validate_secret(self, secret_token: str | None) -> None:
+         if not secret_token or secret_token != self._settings.secret_token:
+             raise TelegramWebhookAuthError("Invalid webhook secret token")
+@@ -518,6 +750,26 @@
+ 
+ def build_default_telegram_handler() -> TelegramWebhookHandler:
+     settings = TelegramWebhookSettings.from_env()
++    audit_log = InMemoryAuditLogStore()
++    draft_store = InMemoryTaskDraftStore()
++    task_store = InMemoryTaskStore()
++    task_meta_store = InMemoryTaskMetaStore()
++    telegram_client = InMemoryTelegramClient()
++    edit_sessions = DraftEditSessionStore()
++    draft_settings = TaskExtractionSettings(
++        enabled=False,
++        max_output_tokens=200,
++        require_human_confirmation=True,
++        max_json_repair_attempts=0,
++        draft_expiry_days=7,
++    )
++    draft_service = TaskDraftService(
++        llm_client=InMemoryLlmClient([]),
++        draft_store=draft_store,
++        agent_runs=InMemoryAgentRunStore(),
++        audit_log=audit_log,
++        settings=draft_settings,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=InMemoryGcsClient(),
+@@ -525,5 +777,11 @@
+         source_messages=InMemorySourceMessageStore(),
+         identity_store=IdentityStore(),
+         chat_bindings=InMemoryChatBindingStore(),
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log,
++        draft_service=draft_service,
++        draft_store=draft_store,
++        task_store=task_store,
++        task_meta_store=task_meta_store,
++        telegram_client=telegram_client,
++        edit_sessions=edit_sessions,
+     )
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 8bf1c149be13116a3aa8daaf1423ec748f4c954f..26e0e98e09152c3e685cfca0a5a997f805552e7f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,7 +1,6 @@
+ from __future__ import annotations
+ 
+ import json
+-from datetime import datetime, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+@@ -58,13 +57,15 @@
+     }
+ 
+ 
+-def _build_handler() -> tuple[
+-    TelegramWebhookHandler,
+-    InMemoryTaskDraftStore,
+-    InMemoryTaskStore,
+-    InMemoryTaskMetaStore,
+-    InMemoryTelegramClient,
+-]:
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTaskDraftStore,
++        InMemoryTaskStore,
++        InMemoryTaskMetaStore,
++        InMemoryTelegramClient,
++    ]
++):
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     source_messages = InMemorySourceMessageStore()
+@@ -190,7 +191,8 @@
+         secret_token="secret",
+     )
+     draft = draft_store.list_all()[0]
+-    dm_message_id = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42").message_id
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
+ 
+     callback_update = {
+         "update_id": 102,
+
+
+thinking
+**Preparing progress log update**
+
+Tests passed successfully; next, I'll gather the files changed and review recent progress log entries to append a new entry in the correct format.
+exec
+/bin/zsh -lc 'tail -n 40 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 50ms:
+  - Resolved group chat site_id via bindings so unbound chats remain ingested without drafts.
+  - Added webhook tests for binding success/denial and unbound group chat behavior.
+- **Learnings for future iterations:**
+  - ./scripts/validate.sh enforces ruff format and pytest together.
+  - Group chat site_id resolution now prefers chat bindings over query params.
+---
+## [2026-01-28 00:25:08] - AH-007: LLM task extraction: create Task Card drafts from explicit capture signals
+Thread: 
+Run: 20260128-000650-57444 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-000650-57444-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-000650-57444-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 4e58547 feat(action-hub): add LLM task draft extraction
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-000650-57444-1.md
+  - .ralph/.tmp/story-20260128-000650-57444-1.json
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index 8fbcc949853399245595d9949b223d02f60d8da9..cf17941132c0139b51b48f221a3fa82dd60256f1
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -25,11 +25,17 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        raise NotImplementedError
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        raise NotImplementedError
++
+     def list_all(self) -> list[TaskDraft]:
+         raise NotImplementedError
+ 
+@@ -46,6 +52,9 @@
+         )
+         return draft
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        return self._drafts.get((tenant_id, draft_id))
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+@@ -55,6 +64,13 @@
+             return None
+         return self._drafts.get((tenant_id, draft_id))
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        self._drafts[(draft.tenant_id, draft.draft_id)] = draft
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
++        return draft
++
+     def list_all(self) -> list[TaskDraft]:
+         return list(self._drafts.values())
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 8c811e9b6233b45ebc16d8cf921530a2a855d360..279c155d54225757b0f20480baf30759d18f4fbc
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -15,7 +15,6 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+ 
+-
+ CONFIRM_ACTION = "draft_confirm"
+ EDIT_ACTION = "draft_edit"
+ CANCEL_ACTION = "draft_cancel"
+@@ -256,7 +255,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "✅ Task created.")
++        self._edit_confirmation_message(chat_id, message_id, "Task created.")
+         if actor_id:
+             self._telegram.send_message(
+                 chat_id=actor_id,
+@@ -298,7 +297,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "❌ Draft cancelled.")
++        self._edit_confirmation_message(chat_id, message_id, "Draft cancelled.")
+         self._log_audit(
+             tenant_id=draft.tenant_id,
+             site_id=draft.site_id,
+@@ -386,7 +385,10 @@
+ def build_confirmation_buttons(draft_id: str) -> list[list[TelegramInlineButton]]:
+     return [
+         [
+-            TelegramInlineButton(text="Confirm Create", callback_data=f"{CONFIRM_ACTION}:{draft_id}"),
++            TelegramInlineButton(
++                text="Confirm Create",
++                callback_data=f"{CONFIRM_ACTION}:{draft_id}",
++            ),
+             TelegramInlineButton(text="Edit", callback_data=f"{EDIT_ACTION}:{draft_id}"),
+             TelegramInlineButton(text="Cancel", callback_data=f"{CANCEL_ACTION}:{draft_id}"),
+         ]
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index d21710b8c2db60815b13c287ac873f6294e05569..295e7022395d9f680fe8c63cb718a21c4f6fcf7d
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -4,7 +4,7 @@
+ import os
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping
++from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.messaging_bindings import (
+     ChatBindingStore,
+@@ -15,19 +15,38 @@
+     SourceMessage,
+     SourceMessageStore,
+ )
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraftStore
++from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
++from hospo_os.action_hub.tasks import (
++    InMemoryTaskMetaStore,
++    InMemoryTaskStore,
++    TaskMetaStore,
++    TaskStore,
++)
++from hospo_os.action_hub.telegram_confirmation import (
++    DraftConfirmationService,
++    DraftEditSessionStore,
++    GroupAckSettings,
++)
++from hospo_os.agent_runs import InMemoryAgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
++    build_telegram_callback_key,
+     build_telegram_update_key,
+ )
++from hospo_os.llm.gemini import InMemoryLlmClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ 
+ TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
+ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
+ DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
++DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
++DEFAULT_TELEGRAM_MODE = "tag_and_command"
+ 
+ MESSAGE_KEYS = (
+     "message",
+@@ -36,6 +55,7 @@
+     "edited_channel_post",
+ )
+ GROUP_CHAT_TYPES = ("group", "supergroup")
++PolicyProvider = Callable[[str, str | None], Mapping[str, Any]]
+ 
+ 
+ class TelegramWebhookAuthError(RuntimeError):
+@@ -62,6 +82,15 @@
+         return cls(secret_token=secret, raw_bucket=bucket)
+ 
+ 
++@dataclass(frozen=True)
++class TelegramCaptureSettings:
++    enabled: bool
++    mode: str
++    bot_username: str | None
++    group_ack: GroupAckSettings
++    dm_confirmation_required: bool
++
++
+ def build_raw_update_object_path(tenant_id: str, update_id: str) -> str:
+     cleaned = tenant_id.strip()
+     if not cleaned:
+@@ -202,6 +231,13 @@
+         identity_store: IdentityStore,
+         chat_bindings: ChatBindingStore,
+         audit_log: AuditLogStore,
++        draft_service: TaskDraftService | None = None,
++        draft_store: TaskDraftStore | None = None,
++        task_store: TaskStore | None = None,
++        task_meta_store: TaskMetaStore | None = None,
++        telegram_client: TelegramClient | None = None,
++        edit_sessions: DraftEditSessionStore | None = None,
++        policy_provider: PolicyProvider | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -210,6 +246,29 @@
+         self._identity_store = identity_store
+         self._chat_bindings = chat_bindings
+         self._audit_log = audit_log
++        self._draft_service = draft_service
++        self._draft_store = draft_store
++        self._task_store = task_store
++        self._task_meta_store = task_meta_store
++        self._telegram_client = telegram_client
++        self._edit_sessions = edit_sessions
++        self._policy_provider = policy_provider
++        self._confirmation = None
++        if (
++            self._draft_store
++            and self._task_store
++            and self._task_meta_store
++            and self._telegram_client
++            and self._edit_sessions
++        ):
++            self._confirmation = DraftConfirmationService(
++                draft_store=self._draft_store,
++                task_store=self._task_store,
++                task_meta_store=self._task_meta_store,
++                telegram_client=self._telegram_client,
++                audit_log=self._audit_log,
++                edit_sessions=self._edit_sessions,
++            )
+ 
+     def handle_update(
+         self,
+@@ -231,8 +290,21 @@
+ 
+         raw_obj = self._store_raw_update(tenant_id, update_id, update)
+ 
++        callback_query = update.get("callback_query")
++        if isinstance(callback_query, Mapping):
++            return self._handle_callback_update(
++                tenant_id=tenant_id,
++                update_id=update_id,
++                raw_gcs_uri=raw_obj.gs_uri,
++                callback_query=callback_query,
++            )
++
+         command_result: dict[str, Any] | None = None
+         resolved_site_id = site_id
++        chat_type: str | None = None
++        chat_id: str | None = None
++        from_id: str | None = None
++        text: str | None = None
+         extracted = _extract_message(update)
+         if extracted:
+             _message_kind, message = extracted
+@@ -289,8 +361,168 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        action_result = None
++        if messages and self._confirmation and self._draft_service and self._draft_store:
++            action_result = self._handle_action_hub_message(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                chat_type=chat_type,
++                chat_id=chat_id,
++                from_id=from_id,
++                text=text,
++                message=messages[0],
++            )
++        if action_result:
++            response["action_hub"] = action_result
+         return response
+ 
++    def _handle_callback_update(
++        self,
++        *,
++        tenant_id: str,
++        update_id: str,
++        raw_gcs_uri: str,
++        callback_query: Mapping[str, Any],
++    ) -> dict[str, Any]:
++        callback_id = str(callback_query.get("id", "")).strip()
++        if not callback_id:
++            raise TelegramWebhookPayloadError("Missing callback_query.id")
++        callback_key = build_telegram_callback_key(tenant_id, callback_id)
++        if not self._idempotency.check_and_record(callback_key):
++            return {
++                "ok": True,
++                "update_id": update_id,
++                "raw_gcs_uri": raw_gcs_uri,
++                "deduped": True,
++                "callback": {"status": "deduped"},
++            }
++
++        data = callback_query.get("data")
++        actor = callback_query.get("from")
++        actor_id = _extract_id(actor) if isinstance(actor, Mapping) else None
++        message = callback_query.get("message")
++        chat_id = None
++        message_id = None
++        if isinstance(message, Mapping):
++            chat = message.get("chat")
++            chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
++            message_id = _extract_id(message, "message_id")
++
++        result: dict[str, Any] | None = None
++        if isinstance(data, str) and self._confirmation:
++            result = self._confirmation.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if result is None:
++            result = {"status": "ignored"}
++        return {
++            "ok": True,
++            "update_id": update_id,
++            "raw_gcs_uri": raw_gcs_uri,
++            "callback": result,
++        }
++
++    def _handle_action_hub_message(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        chat_type: str | None,
++        chat_id: str | None,
++        from_id: str | None,
++        text: str | None,
++        message: SourceMessage,
++    ) -> dict[str, Any] | None:
++        if not from_id:
++            return None
++
++        if chat_type == "private" and text:
++            edit_result = self._confirmation.handle_edit_response(
++                tenant_id=tenant_id,
++                actor_id=from_id,
++                text=text,
++            )
++            if edit_result:
++                return {"edit": edit_result}
++
++        capture_settings = self._resolve_capture_settings(tenant_id, site_id)
++        if not capture_settings.enabled:
++            return None
++        if not _is_group_chat(chat_type):
++            return None
++        if not message.site_id or not message.chat_id:
++            return None
++
++        source_type = "telegram_tagged"
++        source_record_id = message.provider_message_id
++        if self._draft_store.find_by_source(tenant_id, source_type, source_record_id):
++            return {"draft": "exists"}
++
++        bot_username = capture_settings.bot_username
++        if capture_settings.mode == "command_only":
++            bot_username = None
++
++        draft = self._draft_service.create_draft_from_tagged_message(
++            message,
++            bot_username=bot_username,
++        )
++        if not draft:
++            return None
++
++        confirmation = self._confirmation.send_confirmation(
++            draft=draft,
++            tagger_chat_id=from_id,
++            group_chat_id=message.chat_id,
++            group_ack=capture_settings.group_ack,
++        )
++        return {"draft_confirmation": confirmation}
++
++    def _resolve_capture_settings(
++        self, tenant_id: str, site_id: str | None
++    ) -> TelegramCaptureSettings:
++        policy: Mapping[str, Any] = {}
++        if self._policy_provider:
++            try:
++                policy = self._policy_provider(tenant_id, site_id) or {}
++            except Exception:
++                policy = {}
++
++        capture = policy.get("capture") if isinstance(policy, Mapping) else None
++        capture = capture if isinstance(capture, Mapping) else {}
++        telegram = capture.get("telegram") if isinstance(capture, Mapping) else None
++        telegram = telegram if isinstance(telegram, Mapping) else {}
++
++        enabled = bool(telegram.get("enabled", True))
++        mode = str(telegram.get("mode", DEFAULT_TELEGRAM_MODE))
++        bot_username = telegram.get("bot_username")
++        if bot_username is not None:
++            bot_username = str(bot_username)
++
++        group_ack = telegram.get("group_ack") if isinstance(telegram, Mapping) else None
++        group_ack = group_ack if isinstance(group_ack, Mapping) else {}
++        group_ack_enabled = bool(group_ack.get("enabled", True))
++        template = group_ack.get("template") or DEFAULT_GROUP_ACK_TEMPLATE
++        group_ack_settings = GroupAckSettings(
++            enabled=group_ack_enabled,
++            template=str(template),
++        )
++
++        dm_confirmation = telegram.get("dm_confirmation") if isinstance(telegram, Mapping) else None
++        dm_confirmation = dm_confirmation if isinstance(dm_confirmation, Mapping) else {}
++        dm_required = bool(dm_confirmation.get("required", True))
++
++        return TelegramCaptureSettings(
++            enabled=enabled,
++            mode=mode,
++            bot_username=bot_username,
++            group_ack=group_ack_settings,
++            dm_confirmation_required=dm_required,
++        )
++
+     def _validate_secret(self, secret_token: str | None) -> None:
+         if not secret_token or secret_token != self._settings.secret_token:
+             raise TelegramWebhookAuthError("Invalid webhook secret token")
+@@ -518,6 +750,26 @@
+ 
+ def build_default_telegram_handler() -> TelegramWebhookHandler:
+     settings = TelegramWebhookSettings.from_env()
++    audit_log = InMemoryAuditLogStore()
++    draft_store = InMemoryTaskDraftStore()
++    task_store = InMemoryTaskStore()
++    task_meta_store = InMemoryTaskMetaStore()
++    telegram_client = InMemoryTelegramClient()
++    edit_sessions = DraftEditSessionStore()
++    draft_settings = TaskExtractionSettings(
++        enabled=False,
++        max_output_tokens=200,
++        require_human_confirmation=True,
++        max_json_repair_attempts=0,
++        draft_expiry_days=7,
++    )
++    draft_service = TaskDraftService(
++        llm_client=InMemoryLlmClient([]),
++        draft_store=draft_store,
++        agent_runs=InMemoryAgentRunStore(),
++        audit_log=audit_log,
++        settings=draft_settings,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=InMemoryGcsClient(),
+@@ -525,5 +777,11 @@
+         source_messages=InMemorySourceMessageStore(),
+         identity_store=IdentityStore(),
+         chat_bindings=InMemoryChatBindingStore(),
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log,
++        draft_service=draft_service,
++        draft_store=draft_store,
++        task_store=task_store,
++        task_meta_store=task_meta_store,
++        telegram_client=telegram_client,
++        edit_sessions=edit_sessions,
+     )
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 8bf1c149be13116a3aa8daaf1423ec748f4c954f..26e0e98e09152c3e685cfca0a5a997f805552e7f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,7 +1,6 @@
+ from __future__ import annotations
+ 
+ import json
+-from datetime import datetime, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+@@ -58,13 +57,15 @@
+     }
+ 
+ 
+-def _build_handler() -> tuple[
+-    TelegramWebhookHandler,
+-    InMemoryTaskDraftStore,
+-    InMemoryTaskStore,
+-    InMemoryTaskMetaStore,
+-    InMemoryTelegramClient,
+-]:
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTaskDraftStore,
++        InMemoryTaskStore,
++        InMemoryTaskMetaStore,
++        InMemoryTelegramClient,
++    ]
++):
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     source_messages = InMemorySourceMessageStore()
+@@ -190,7 +191,8 @@
+         secret_token="secret",
+     )
+     draft = draft_store.list_all()[0]
+-    dm_message_id = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42").message_id
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
+ 
+     callback_update = {
+         "update_id": 102,
+
+
+
+thinking
+**Finalizing progress entry details**
+
+I clarified that the progress log must append a new entry referencing the run log path and the run summary path even if the summary file doesn't yet exist. I'll leave the "Thread" field blank since there's no session ID. I'll include the current commit hash with subject, note the post-commit status after final commit as clean, and will compile the list of changed files after committing before updating the progress log.
+thinking
+**Gathering full changed file list for progress**
+
+I confirmed the progress entry must list all changed files from both commits, including run log modifications and various new and modified files under .ralph and hospo_os. I'll verify with `git status` after final commit and collect the current date/time to timestamp the progress log entry before appending it.
+exec
+/bin/zsh -lc 'date "+%Y-%m-%d %H:%M:%S"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 132ms:
+2026-01-28 01:02:47
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index 8fbcc949853399245595d9949b223d02f60d8da9..cf17941132c0139b51b48f221a3fa82dd60256f1
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -25,11 +25,17 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        raise NotImplementedError
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        raise NotImplementedError
++
+     def list_all(self) -> list[TaskDraft]:
+         raise NotImplementedError
+ 
+@@ -46,6 +52,9 @@
+         )
+         return draft
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        return self._drafts.get((tenant_id, draft_id))
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+@@ -55,6 +64,13 @@
+             return None
+         return self._drafts.get((tenant_id, draft_id))
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        self._drafts[(draft.tenant_id, draft.draft_id)] = draft
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
++        return draft
++
+     def list_all(self) -> list[TaskDraft]:
+         return list(self._drafts.values())
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 8c811e9b6233b45ebc16d8cf921530a2a855d360..279c155d54225757b0f20480baf30759d18f4fbc
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -15,7 +15,6 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+ 
+-
+ CONFIRM_ACTION = "draft_confirm"
+ EDIT_ACTION = "draft_edit"
+ CANCEL_ACTION = "draft_cancel"
+@@ -256,7 +255,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "✅ Task created.")
++        self._edit_confirmation_message(chat_id, message_id, "Task created.")
+         if actor_id:
+             self._telegram.send_message(
+                 chat_id=actor_id,
+@@ -298,7 +297,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "❌ Draft cancelled.")
++        self._edit_confirmation_message(chat_id, message_id, "Draft cancelled.")
+         self._log_audit(
+             tenant_id=draft.tenant_id,
+             site_id=draft.site_id,
+@@ -386,7 +385,10 @@
+ def build_confirmation_buttons(draft_id: str) -> list[list[TelegramInlineButton]]:
+     return [
+         [
+-            TelegramInlineButton(text="Confirm Create", callback_data=f"{CONFIRM_ACTION}:{draft_id}"),
++            TelegramInlineButton(
++                text="Confirm Create",
++                callback_data=f"{CONFIRM_ACTION}:{draft_id}",
++            ),
+             TelegramInlineButton(text="Edit", callback_data=f"{EDIT_ACTION}:{draft_id}"),
+             TelegramInlineButton(text="Cancel", callback_data=f"{CANCEL_ACTION}:{draft_id}"),
+         ]
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index d21710b8c2db60815b13c287ac873f6294e05569..295e7022395d9f680fe8c63cb718a21c4f6fcf7d
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -4,7 +4,7 @@
+ import os
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping
++from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.messaging_bindings import (
+     ChatBindingStore,
+@@ -15,19 +15,38 @@
+     SourceMessage,
+     SourceMessageStore,
+ )
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraftStore
++from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
++from hospo_os.action_hub.tasks import (
++    InMemoryTaskMetaStore,
++    InMemoryTaskStore,
++    TaskMetaStore,
++    TaskStore,
++)
++from hospo_os.action_hub.telegram_confirmation import (
++    DraftConfirmationService,
++    DraftEditSessionStore,
++    GroupAckSettings,
++)
++from hospo_os.agent_runs import InMemoryAgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
++    build_telegram_callback_key,
+     build_telegram_update_key,
+ )
++from hospo_os.llm.gemini import InMemoryLlmClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ 
+ TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
+ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
+ DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
++DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
++DEFAULT_TELEGRAM_MODE = "tag_and_command"
+ 
+ MESSAGE_KEYS = (
+     "message",
+@@ -36,6 +55,7 @@
+     "edited_channel_post",
+ )
+ GROUP_CHAT_TYPES = ("group", "supergroup")
++PolicyProvider = Callable[[str, str | None], Mapping[str, Any]]
+ 
+ 
+ class TelegramWebhookAuthError(RuntimeError):
+@@ -62,6 +82,15 @@
+         return cls(secret_token=secret, raw_bucket=bucket)
+ 
+ 
++@dataclass(frozen=True)
++class TelegramCaptureSettings:
++    enabled: bool
++    mode: str
++    bot_username: str | None
++    group_ack: GroupAckSettings
++    dm_confirmation_required: bool
++
++
+ def build_raw_update_object_path(tenant_id: str, update_id: str) -> str:
+     cleaned = tenant_id.strip()
+     if not cleaned:
+@@ -202,6 +231,13 @@
+         identity_store: IdentityStore,
+         chat_bindings: ChatBindingStore,
+         audit_log: AuditLogStore,
++        draft_service: TaskDraftService | None = None,
++        draft_store: TaskDraftStore | None = None,
++        task_store: TaskStore | None = None,
++        task_meta_store: TaskMetaStore | None = None,
++        telegram_client: TelegramClient | None = None,
++        edit_sessions: DraftEditSessionStore | None = None,
++        policy_provider: PolicyProvider | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -210,6 +246,29 @@
+         self._identity_store = identity_store
+         self._chat_bindings = chat_bindings
+         self._audit_log = audit_log
++        self._draft_service = draft_service
++        self._draft_store = draft_store
++        self._task_store = task_store
++        self._task_meta_store = task_meta_store
++        self._telegram_client = telegram_client
++        self._edit_sessions = edit_sessions
++        self._policy_provider = policy_provider
++        self._confirmation = None
++        if (
++            self._draft_store
++            and self._task_store
++            and self._task_meta_store
++            and self._telegram_client
++            and self._edit_sessions
++        ):
++            self._confirmation = DraftConfirmationService(
++                draft_store=self._draft_store,
++                task_store=self._task_store,
++                task_meta_store=self._task_meta_store,
++                telegram_client=self._telegram_client,
++                audit_log=self._audit_log,
++                edit_sessions=self._edit_sessions,
++            )
+ 
+     def handle_update(
+         self,
+@@ -231,8 +290,21 @@
+ 
+         raw_obj = self._store_raw_update(tenant_id, update_id, update)
+ 
++        callback_query = update.get("callback_query")
++        if isinstance(callback_query, Mapping):
++            return self._handle_callback_update(
++                tenant_id=tenant_id,
++                update_id=update_id,
++                raw_gcs_uri=raw_obj.gs_uri,
++                callback_query=callback_query,
++            )
++
+         command_result: dict[str, Any] | None = None
+         resolved_site_id = site_id
++        chat_type: str | None = None
++        chat_id: str | None = None
++        from_id: str | None = None
++        text: str | None = None
+         extracted = _extract_message(update)
+         if extracted:
+             _message_kind, message = extracted
+@@ -289,8 +361,168 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        action_result = None
++        if messages and self._confirmation and self._draft_service and self._draft_store:
++            action_result = self._handle_action_hub_message(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                chat_type=chat_type,
++                chat_id=chat_id,
++                from_id=from_id,
++                text=text,
++                message=messages[0],
++            )
++        if action_result:
++            response["action_hub"] = action_result
+         return response
+ 
++    def _handle_callback_update(
++        self,
++        *,
++        tenant_id: str,
++        update_id: str,
++        raw_gcs_uri: str,
++        callback_query: Mapping[str, Any],
++    ) -> dict[str, Any]:
++        callback_id = str(callback_query.get("id", "")).strip()
++        if not callback_id:
++            raise TelegramWebhookPayloadError("Missing callback_query.id")
++        callback_key = build_telegram_callback_key(tenant_id, callback_id)
++        if not self._idempotency.check_and_record(callback_key):
++            return {
++                "ok": True,
++                "update_id": update_id,
++                "raw_gcs_uri": raw_gcs_uri,
++                "deduped": True,
++                "callback": {"status": "deduped"},
++            }
++
++        data = callback_query.get("data")
++        actor = callback_query.get("from")
++        actor_id = _extract_id(actor) if isinstance(actor, Mapping) else None
++        message = callback_query.get("message")
++        chat_id = None
++        message_id = None
++        if isinstance(message, Mapping):
++            chat = message.get("chat")
++            chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
++            message_id = _extract_id(message, "message_id")
++
++        result: dict[str, Any] | None = None
++        if isinstance(data, str) and self._confirmation:
++            result = self._confirmation.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if result is None:
++            result = {"status": "ignored"}
++        return {
++            "ok": True,
++            "update_id": update_id,
++            "raw_gcs_uri": raw_gcs_uri,
++            "callback": result,
++        }
++
++    def _handle_action_hub_message(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        chat_type: str | None,
++        chat_id: str | None,
++        from_id: str | None,
++        text: str | None,
++        message: SourceMessage,
++    ) -> dict[str, Any] | None:
++        if not from_id:
++            return None
++
++        if chat_type == "private" and text:
++            edit_result = self._confirmation.handle_edit_response(
++                tenant_id=tenant_id,
++                actor_id=from_id,
++                text=text,
++            )
++            if edit_result:
++                return {"edit": edit_result}
++
++        capture_settings = self._resolve_capture_settings(tenant_id, site_id)
++        if not capture_settings.enabled:
++            return None
++        if not _is_group_chat(chat_type):
++            return None
++        if not message.site_id or not message.chat_id:
++            return None
++
++        source_type = "telegram_tagged"
++        source_record_id = message.provider_message_id
++        if self._draft_store.find_by_source(tenant_id, source_type, source_record_id):
++            return {"draft": "exists"}
++
++        bot_username = capture_settings.bot_username
++        if capture_settings.mode == "command_only":
++            bot_username = None
++
++        draft = self._draft_service.create_draft_from_tagged_message(
++            message,
++            bot_username=bot_username,
++        )
++        if not draft:
++            return None
++
++        confirmation = self._confirmation.send_confirmation(
++            draft=draft,
++            tagger_chat_id=from_id,
++            group_chat_id=message.chat_id,
++            group_ack=capture_settings.group_ack,
++        )
++        return {"draft_confirmation": confirmation}
++
++    def _resolve_capture_settings(
++        self, tenant_id: str, site_id: str | None
++    ) -> TelegramCaptureSettings:
++        policy: Mapping[str, Any] = {}
++        if self._policy_provider:
++            try:
++                policy = self._policy_provider(tenant_id, site_id) or {}
++            except Exception:
++                policy = {}
++
++        capture = policy.get("capture") if isinstance(policy, Mapping) else None
++        capture = capture if isinstance(capture, Mapping) else {}
++        telegram = capture.get("telegram") if isinstance(capture, Mapping) else None
++        telegram = telegram if isinstance(telegram, Mapping) else {}
++
++        enabled = bool(telegram.get("enabled", True))
++        mode = str(telegram.get("mode", DEFAULT_TELEGRAM_MODE))
++        bot_username = telegram.get("bot_username")
++        if bot_username is not None:
++            bot_username = str(bot_username)
++
++        group_ack = telegram.get("group_ack") if isinstance(telegram, Mapping) else None
++        group_ack = group_ack if isinstance(group_ack, Mapping) else {}
++        group_ack_enabled = bool(group_ack.get("enabled", True))
++        template = group_ack.get("template") or DEFAULT_GROUP_ACK_TEMPLATE
++        group_ack_settings = GroupAckSettings(
++            enabled=group_ack_enabled,
++            template=str(template),
++        )
++
++        dm_confirmation = telegram.get("dm_confirmation") if isinstance(telegram, Mapping) else None
++        dm_confirmation = dm_confirmation if isinstance(dm_confirmation, Mapping) else {}
++        dm_required = bool(dm_confirmation.get("required", True))
++
++        return TelegramCaptureSettings(
++            enabled=enabled,
++            mode=mode,
++            bot_username=bot_username,
++            group_ack=group_ack_settings,
++            dm_confirmation_required=dm_required,
++        )
++
+     def _validate_secret(self, secret_token: str | None) -> None:
+         if not secret_token or secret_token != self._settings.secret_token:
+             raise TelegramWebhookAuthError("Invalid webhook secret token")
+@@ -518,6 +750,26 @@
+ 
+ def build_default_telegram_handler() -> TelegramWebhookHandler:
+     settings = TelegramWebhookSettings.from_env()
++    audit_log = InMemoryAuditLogStore()
++    draft_store = InMemoryTaskDraftStore()
++    task_store = InMemoryTaskStore()
++    task_meta_store = InMemoryTaskMetaStore()
++    telegram_client = InMemoryTelegramClient()
++    edit_sessions = DraftEditSessionStore()
++    draft_settings = TaskExtractionSettings(
++        enabled=False,
++        max_output_tokens=200,
++        require_human_confirmation=True,
++        max_json_repair_attempts=0,
++        draft_expiry_days=7,
++    )
++    draft_service = TaskDraftService(
++        llm_client=InMemoryLlmClient([]),
++        draft_store=draft_store,
++        agent_runs=InMemoryAgentRunStore(),
++        audit_log=audit_log,
++        settings=draft_settings,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=InMemoryGcsClient(),
+@@ -525,5 +777,11 @@
+         source_messages=InMemorySourceMessageStore(),
+         identity_store=IdentityStore(),
+         chat_bindings=InMemoryChatBindingStore(),
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log,
++        draft_service=draft_service,
++        draft_store=draft_store,
++        task_store=task_store,
++        task_meta_store=task_meta_store,
++        telegram_client=telegram_client,
++        edit_sessions=edit_sessions,
+     )
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 8bf1c149be13116a3aa8daaf1423ec748f4c954f..26e0e98e09152c3e685cfca0a5a997f805552e7f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,7 +1,6 @@
+ from __future__ import annotations
+ 
+ import json
+-from datetime import datetime, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+@@ -58,13 +57,15 @@
+     }
+ 
+ 
+-def _build_handler() -> tuple[
+-    TelegramWebhookHandler,
+-    InMemoryTaskDraftStore,
+-    InMemoryTaskStore,
+-    InMemoryTaskMetaStore,
+-    InMemoryTelegramClient,
+-]:
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTaskDraftStore,
++        InMemoryTaskStore,
++        InMemoryTaskMetaStore,
++        InMemoryTelegramClient,
++    ]
++):
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     source_messages = InMemorySourceMessageStore()
+@@ -190,7 +191,8 @@
+         secret_token="secret",
+     )
+     draft = draft_store.list_all()[0]
+-    dm_message_id = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42").message_id
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
+ 
+     callback_update = {
+         "update_id": 102,
+
+
+
+thinking
+**Compiling progress log entry details**
+
+I'm gathering the full list of changed files across commits and preparing to append a formatted progress log entry including the verification command run and all relevant file changes.
+thinking
+**Drafting implementation and learnings for progress log**
+
+I'm preparing to detail the DM preview, callback handling, task/meta stores, and tests implemented, plus notes on validation enforcement and callback idempotency for the progress log entry before appending it.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-01-28 01:02:47] - AH-008: Telegram DM confirmation UX: draft preview + Confirm/Edit/Cancel
+Thread: 
+Run: 20260128-002942-61844 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-002942-61844-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-002942-61844-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 8d3bc8c feat(action-hub): add DM draft confirmation
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-002942-61844-1.md
+  - .ralph/.tmp/story-20260128-002942-61844-1.json
+  - .ralph/.tmp/story-20260128-002942-61844-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-000650-57444-iter-1.log
+  - .ralph/runs/run-20260128-000650-57444-iter-1.md
+  - .ralph/runs/run-20260128-002942-61844-iter-1.log
+  - hospo_os/action_hub/task_drafts.py
+  - hospo_os/action_hub/tasks.py
+  - hospo_os/action_hub/telegram_confirmation.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/telegram/client.py
+  - hospo_os/tests/test_action_hub_telegram_confirmation.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Added Telegram DM draft previews with Confirm/Edit/Cancel buttons and optional group ack.
+  - Implemented callback handling for confirm/cancel/edit, including task/meta creation and audit logs.
+  - Added in-memory task/meta + Telegram outbound client plus edit-session support and tests.
+- **Learnings for future iterations:**
+  - Ruff format checks require running ruff format on new tests.
+  - Callback query idempotency should be enforced alongside update dedupe.
+---
+EOF
+" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 51ms:
+
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index 8fbcc949853399245595d9949b223d02f60d8da9..cf17941132c0139b51b48f221a3fa82dd60256f1
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -25,11 +25,17 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        raise NotImplementedError
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        raise NotImplementedError
++
+     def list_all(self) -> list[TaskDraft]:
+         raise NotImplementedError
+ 
+@@ -46,6 +52,9 @@
+         )
+         return draft
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        return self._drafts.get((tenant_id, draft_id))
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+@@ -55,6 +64,13 @@
+             return None
+         return self._drafts.get((tenant_id, draft_id))
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        self._drafts[(draft.tenant_id, draft.draft_id)] = draft
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
++        return draft
++
+     def list_all(self) -> list[TaskDraft]:
+         return list(self._drafts.values())
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 8c811e9b6233b45ebc16d8cf921530a2a855d360..279c155d54225757b0f20480baf30759d18f4fbc
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -15,7 +15,6 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+ 
+-
+ CONFIRM_ACTION = "draft_confirm"
+ EDIT_ACTION = "draft_edit"
+ CANCEL_ACTION = "draft_cancel"
+@@ -256,7 +255,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "✅ Task created.")
++        self._edit_confirmation_message(chat_id, message_id, "Task created.")
+         if actor_id:
+             self._telegram.send_message(
+                 chat_id=actor_id,
+@@ -298,7 +297,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "❌ Draft cancelled.")
++        self._edit_confirmation_message(chat_id, message_id, "Draft cancelled.")
+         self._log_audit(
+             tenant_id=draft.tenant_id,
+             site_id=draft.site_id,
+@@ -386,7 +385,10 @@
+ def build_confirmation_buttons(draft_id: str) -> list[list[TelegramInlineButton]]:
+     return [
+         [
+-            TelegramInlineButton(text="Confirm Create", callback_data=f"{CONFIRM_ACTION}:{draft_id}"),
++            TelegramInlineButton(
++                text="Confirm Create",
++                callback_data=f"{CONFIRM_ACTION}:{draft_id}",
++            ),
+             TelegramInlineButton(text="Edit", callback_data=f"{EDIT_ACTION}:{draft_id}"),
+             TelegramInlineButton(text="Cancel", callback_data=f"{CANCEL_ACTION}:{draft_id}"),
+         ]
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index d21710b8c2db60815b13c287ac873f6294e05569..295e7022395d9f680fe8c63cb718a21c4f6fcf7d
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -4,7 +4,7 @@
+ import os
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping
++from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.messaging_bindings import (
+     ChatBindingStore,
+@@ -15,19 +15,38 @@
+     SourceMessage,
+     SourceMessageStore,
+ )
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraftStore
++from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
++from hospo_os.action_hub.tasks import (
++    InMemoryTaskMetaStore,
++    InMemoryTaskStore,
++    TaskMetaStore,
++    TaskStore,
++)
++from hospo_os.action_hub.telegram_confirmation import (
++    DraftConfirmationService,
++    DraftEditSessionStore,
++    GroupAckSettings,
++)
++from hospo_os.agent_runs import InMemoryAgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
++    build_telegram_callback_key,
+     build_telegram_update_key,
+ )
++from hospo_os.llm.gemini import InMemoryLlmClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ 
+ TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
+ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
+ DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
++DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
++DEFAULT_TELEGRAM_MODE = "tag_and_command"
+ 
+ MESSAGE_KEYS = (
+     "message",
+@@ -36,6 +55,7 @@
+     "edited_channel_post",
+ )
+ GROUP_CHAT_TYPES = ("group", "supergroup")
++PolicyProvider = Callable[[str, str | None], Mapping[str, Any]]
+ 
+ 
+ class TelegramWebhookAuthError(RuntimeError):
+@@ -62,6 +82,15 @@
+         return cls(secret_token=secret, raw_bucket=bucket)
+ 
+ 
++@dataclass(frozen=True)
++class TelegramCaptureSettings:
++    enabled: bool
++    mode: str
++    bot_username: str | None
++    group_ack: GroupAckSettings
++    dm_confirmation_required: bool
++
++
+ def build_raw_update_object_path(tenant_id: str, update_id: str) -> str:
+     cleaned = tenant_id.strip()
+     if not cleaned:
+@@ -202,6 +231,13 @@
+         identity_store: IdentityStore,
+         chat_bindings: ChatBindingStore,
+         audit_log: AuditLogStore,
++        draft_service: TaskDraftService | None = None,
++        draft_store: TaskDraftStore | None = None,
++        task_store: TaskStore | None = None,
++        task_meta_store: TaskMetaStore | None = None,
++        telegram_client: TelegramClient | None = None,
++        edit_sessions: DraftEditSessionStore | None = None,
++        policy_provider: PolicyProvider | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -210,6 +246,29 @@
+         self._identity_store = identity_store
+         self._chat_bindings = chat_bindings
+         self._audit_log = audit_log
++        self._draft_service = draft_service
++        self._draft_store = draft_store
++        self._task_store = task_store
++        self._task_meta_store = task_meta_store
++        self._telegram_client = telegram_client
++        self._edit_sessions = edit_sessions
++        self._policy_provider = policy_provider
++        self._confirmation = None
++        if (
++            self._draft_store
++            and self._task_store
++            and self._task_meta_store
++            and self._telegram_client
++            and self._edit_sessions
++        ):
++            self._confirmation = DraftConfirmationService(
++                draft_store=self._draft_store,
++                task_store=self._task_store,
++                task_meta_store=self._task_meta_store,
++                telegram_client=self._telegram_client,
++                audit_log=self._audit_log,
++                edit_sessions=self._edit_sessions,
++            )
+ 
+     def handle_update(
+         self,
+@@ -231,8 +290,21 @@
+ 
+         raw_obj = self._store_raw_update(tenant_id, update_id, update)
+ 
++        callback_query = update.get("callback_query")
++        if isinstance(callback_query, Mapping):
++            return self._handle_callback_update(
++                tenant_id=tenant_id,
++                update_id=update_id,
++                raw_gcs_uri=raw_obj.gs_uri,
++                callback_query=callback_query,
++            )
++
+         command_result: dict[str, Any] | None = None
+         resolved_site_id = site_id
++        chat_type: str | None = None
++        chat_id: str | None = None
++        from_id: str | None = None
++        text: str | None = None
+         extracted = _extract_message(update)
+         if extracted:
+             _message_kind, message = extracted
+@@ -289,8 +361,168 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        action_result = None
++        if messages and self._confirmation and self._draft_service and self._draft_store:
++            action_result = self._handle_action_hub_message(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                chat_type=chat_type,
++                chat_id=chat_id,
++                from_id=from_id,
++                text=text,
++                message=messages[0],
++            )
++        if action_result:
++            response["action_hub"] = action_result
+         return response
+ 
++    def _handle_callback_update(
++        self,
++        *,
++        tenant_id: str,
++        update_id: str,
++        raw_gcs_uri: str,
++        callback_query: Mapping[str, Any],
++    ) -> dict[str, Any]:
++        callback_id = str(callback_query.get("id", "")).strip()
++        if not callback_id:
++            raise TelegramWebhookPayloadError("Missing callback_query.id")
++        callback_key = build_telegram_callback_key(tenant_id, callback_id)
++        if not self._idempotency.check_and_record(callback_key):
++            return {
++                "ok": True,
++                "update_id": update_id,
++                "raw_gcs_uri": raw_gcs_uri,
++                "deduped": True,
++                "callback": {"status": "deduped"},
++            }
++
++        data = callback_query.get("data")
++        actor = callback_query.get("from")
++        actor_id = _extract_id(actor) if isinstance(actor, Mapping) else None
++        message = callback_query.get("message")
++        chat_id = None
++        message_id = None
++        if isinstance(message, Mapping):
++            chat = message.get("chat")
++            chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
++            message_id = _extract_id(message, "message_id")
++
++        result: dict[str, Any] | None = None
++        if isinstance(data, str) and self._confirmation:
++            result = self._confirmation.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if result is None:
++            result = {"status": "ignored"}
++        return {
++            "ok": True,
++            "update_id": update_id,
++            "raw_gcs_uri": raw_gcs_uri,
++            "callback": result,
++        }
++
++    def _handle_action_hub_message(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        chat_type: str | None,
++        chat_id: str | None,
++        from_id: str | None,
++        text: str | None,
++        message: SourceMessage,
++    ) -> dict[str, Any] | None:
++        if not from_id:
++            return None
++
++        if chat_type == "private" and text:
++            edit_result = self._confirmation.handle_edit_response(
++                tenant_id=tenant_id,
++                actor_id=from_id,
++                text=text,
++            )
++            if edit_result:
++                return {"edit": edit_result}
++
++        capture_settings = self._resolve_capture_settings(tenant_id, site_id)
++        if not capture_settings.enabled:
++            return None
++        if not _is_group_chat(chat_type):
++            return None
++        if not message.site_id or not message.chat_id:
++            return None
++
++        source_type = "telegram_tagged"
++        source_record_id = message.provider_message_id
++        if self._draft_store.find_by_source(tenant_id, source_type, source_record_id):
++            return {"draft": "exists"}
++
++        bot_username = capture_settings.bot_username
++        if capture_settings.mode == "command_only":
++            bot_username = None
++
++        draft = self._draft_service.create_draft_from_tagged_message(
++            message,
++            bot_username=bot_username,
++        )
++        if not draft:
++            return None
++
++        confirmation = self._confirmation.send_confirmation(
++            draft=draft,
++            tagger_chat_id=from_id,
++            group_chat_id=message.chat_id,
++            group_ack=capture_settings.group_ack,
++        )
++        return {"draft_confirmation": confirmation}
++
++    def _resolve_capture_settings(
++        self, tenant_id: str, site_id: str | None
++    ) -> TelegramCaptureSettings:
++        policy: Mapping[str, Any] = {}
++        if self._policy_provider:
++            try:
++                policy = self._policy_provider(tenant_id, site_id) or {}
++            except Exception:
++                policy = {}
++
++        capture = policy.get("capture") if isinstance(policy, Mapping) else None
++        capture = capture if isinstance(capture, Mapping) else {}
++        telegram = capture.get("telegram") if isinstance(capture, Mapping) else None
++        telegram = telegram if isinstance(telegram, Mapping) else {}
++
++        enabled = bool(telegram.get("enabled", True))
++        mode = str(telegram.get("mode", DEFAULT_TELEGRAM_MODE))
++        bot_username = telegram.get("bot_username")
++        if bot_username is not None:
++            bot_username = str(bot_username)
++
++        group_ack = telegram.get("group_ack") if isinstance(telegram, Mapping) else None
++        group_ack = group_ack if isinstance(group_ack, Mapping) else {}
++        group_ack_enabled = bool(group_ack.get("enabled", True))
++        template = group_ack.get("template") or DEFAULT_GROUP_ACK_TEMPLATE
++        group_ack_settings = GroupAckSettings(
++            enabled=group_ack_enabled,
++            template=str(template),
++        )
++
++        dm_confirmation = telegram.get("dm_confirmation") if isinstance(telegram, Mapping) else None
++        dm_confirmation = dm_confirmation if isinstance(dm_confirmation, Mapping) else {}
++        dm_required = bool(dm_confirmation.get("required", True))
++
++        return TelegramCaptureSettings(
++            enabled=enabled,
++            mode=mode,
++            bot_username=bot_username,
++            group_ack=group_ack_settings,
++            dm_confirmation_required=dm_required,
++        )
++
+     def _validate_secret(self, secret_token: str | None) -> None:
+         if not secret_token or secret_token != self._settings.secret_token:
+             raise TelegramWebhookAuthError("Invalid webhook secret token")
+@@ -518,6 +750,26 @@
+ 
+ def build_default_telegram_handler() -> TelegramWebhookHandler:
+     settings = TelegramWebhookSettings.from_env()
++    audit_log = InMemoryAuditLogStore()
++    draft_store = InMemoryTaskDraftStore()
++    task_store = InMemoryTaskStore()
++    task_meta_store = InMemoryTaskMetaStore()
++    telegram_client = InMemoryTelegramClient()
++    edit_sessions = DraftEditSessionStore()
++    draft_settings = TaskExtractionSettings(
++        enabled=False,
++        max_output_tokens=200,
++        require_human_confirmation=True,
++        max_json_repair_attempts=0,
++        draft_expiry_days=7,
++    )
++    draft_service = TaskDraftService(
++        llm_client=InMemoryLlmClient([]),
++        draft_store=draft_store,
++        agent_runs=InMemoryAgentRunStore(),
++        audit_log=audit_log,
++        settings=draft_settings,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=InMemoryGcsClient(),
+@@ -525,5 +777,11 @@
+         source_messages=InMemorySourceMessageStore(),
+         identity_store=IdentityStore(),
+         chat_bindings=InMemoryChatBindingStore(),
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log,
++        draft_service=draft_service,
++        draft_store=draft_store,
++        task_store=task_store,
++        task_meta_store=task_meta_store,
++        telegram_client=telegram_client,
++        edit_sessions=edit_sessions,
+     )
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 8bf1c149be13116a3aa8daaf1423ec748f4c954f..26e0e98e09152c3e685cfca0a5a997f805552e7f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,7 +1,6 @@
+ from __future__ import annotations
+ 
+ import json
+-from datetime import datetime, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+@@ -58,13 +57,15 @@
+     }
+ 
+ 
+-def _build_handler() -> tuple[
+-    TelegramWebhookHandler,
+-    InMemoryTaskDraftStore,
+-    InMemoryTaskStore,
+-    InMemoryTaskMetaStore,
+-    InMemoryTelegramClient,
+-]:
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTaskDraftStore,
++        InMemoryTaskStore,
++        InMemoryTaskMetaStore,
++        InMemoryTelegramClient,
++    ]
++):
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     source_messages = InMemorySourceMessageStore()
+@@ -190,7 +191,8 @@
+         secret_token="secret",
+     )
+     draft = draft_store.list_all()[0]
+-    dm_message_id = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42").message_id
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
+ 
+     callback_update = {
+         "update_id": 102,
+
+
+thinking
+**Planning activity logging**
+
+I will add activity logging immediately after updating the progress log using the ralph log as specified.
+exec
+/bin/zsh -lc 'ralph log "Updated progress log for AH-008"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 91ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index 8fbcc949853399245595d9949b223d02f60d8da9..cf17941132c0139b51b48f221a3fa82dd60256f1
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -25,11 +25,17 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        raise NotImplementedError
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        raise NotImplementedError
++
+     def list_all(self) -> list[TaskDraft]:
+         raise NotImplementedError
+ 
+@@ -46,6 +52,9 @@
+         )
+         return draft
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        return self._drafts.get((tenant_id, draft_id))
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+@@ -55,6 +64,13 @@
+             return None
+         return self._drafts.get((tenant_id, draft_id))
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        self._drafts[(draft.tenant_id, draft.draft_id)] = draft
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
++        return draft
++
+     def list_all(self) -> list[TaskDraft]:
+         return list(self._drafts.values())
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 8c811e9b6233b45ebc16d8cf921530a2a855d360..279c155d54225757b0f20480baf30759d18f4fbc
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -15,7 +15,6 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+ 
+-
+ CONFIRM_ACTION = "draft_confirm"
+ EDIT_ACTION = "draft_edit"
+ CANCEL_ACTION = "draft_cancel"
+@@ -256,7 +255,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "✅ Task created.")
++        self._edit_confirmation_message(chat_id, message_id, "Task created.")
+         if actor_id:
+             self._telegram.send_message(
+                 chat_id=actor_id,
+@@ -298,7 +297,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "❌ Draft cancelled.")
++        self._edit_confirmation_message(chat_id, message_id, "Draft cancelled.")
+         self._log_audit(
+             tenant_id=draft.tenant_id,
+             site_id=draft.site_id,
+@@ -386,7 +385,10 @@
+ def build_confirmation_buttons(draft_id: str) -> list[list[TelegramInlineButton]]:
+     return [
+         [
+-            TelegramInlineButton(text="Confirm Create", callback_data=f"{CONFIRM_ACTION}:{draft_id}"),
++            TelegramInlineButton(
++                text="Confirm Create",
++                callback_data=f"{CONFIRM_ACTION}:{draft_id}",
++            ),
+             TelegramInlineButton(text="Edit", callback_data=f"{EDIT_ACTION}:{draft_id}"),
+             TelegramInlineButton(text="Cancel", callback_data=f"{CANCEL_ACTION}:{draft_id}"),
+         ]
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index d21710b8c2db60815b13c287ac873f6294e05569..295e7022395d9f680fe8c63cb718a21c4f6fcf7d
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -4,7 +4,7 @@
+ import os
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping
++from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.messaging_bindings import (
+     ChatBindingStore,
+@@ -15,19 +15,38 @@
+     SourceMessage,
+     SourceMessageStore,
+ )
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraftStore
++from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
++from hospo_os.action_hub.tasks import (
++    InMemoryTaskMetaStore,
++    InMemoryTaskStore,
++    TaskMetaStore,
++    TaskStore,
++)
++from hospo_os.action_hub.telegram_confirmation import (
++    DraftConfirmationService,
++    DraftEditSessionStore,
++    GroupAckSettings,
++)
++from hospo_os.agent_runs import InMemoryAgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
++    build_telegram_callback_key,
+     build_telegram_update_key,
+ )
++from hospo_os.llm.gemini import InMemoryLlmClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ 
+ TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
+ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
+ DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
++DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
++DEFAULT_TELEGRAM_MODE = "tag_and_command"
+ 
+ MESSAGE_KEYS = (
+     "message",
+@@ -36,6 +55,7 @@
+     "edited_channel_post",
+ )
+ GROUP_CHAT_TYPES = ("group", "supergroup")
++PolicyProvider = Callable[[str, str | None], Mapping[str, Any]]
+ 
+ 
+ class TelegramWebhookAuthError(RuntimeError):
+@@ -62,6 +82,15 @@
+         return cls(secret_token=secret, raw_bucket=bucket)
+ 
+ 
++@dataclass(frozen=True)
++class TelegramCaptureSettings:
++    enabled: bool
++    mode: str
++    bot_username: str | None
++    group_ack: GroupAckSettings
++    dm_confirmation_required: bool
++
++
+ def build_raw_update_object_path(tenant_id: str, update_id: str) -> str:
+     cleaned = tenant_id.strip()
+     if not cleaned:
+@@ -202,6 +231,13 @@
+         identity_store: IdentityStore,
+         chat_bindings: ChatBindingStore,
+         audit_log: AuditLogStore,
++        draft_service: TaskDraftService | None = None,
++        draft_store: TaskDraftStore | None = None,
++        task_store: TaskStore | None = None,
++        task_meta_store: TaskMetaStore | None = None,
++        telegram_client: TelegramClient | None = None,
++        edit_sessions: DraftEditSessionStore | None = None,
++        policy_provider: PolicyProvider | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -210,6 +246,29 @@
+         self._identity_store = identity_store
+         self._chat_bindings = chat_bindings
+         self._audit_log = audit_log
++        self._draft_service = draft_service
++        self._draft_store = draft_store
++        self._task_store = task_store
++        self._task_meta_store = task_meta_store
++        self._telegram_client = telegram_client
++        self._edit_sessions = edit_sessions
++        self._policy_provider = policy_provider
++        self._confirmation = None
++        if (
++            self._draft_store
++            and self._task_store
++            and self._task_meta_store
++            and self._telegram_client
++            and self._edit_sessions
++        ):
++            self._confirmation = DraftConfirmationService(
++                draft_store=self._draft_store,
++                task_store=self._task_store,
++                task_meta_store=self._task_meta_store,
++                telegram_client=self._telegram_client,
++                audit_log=self._audit_log,
++                edit_sessions=self._edit_sessions,
++            )
+ 
+     def handle_update(
+         self,
+@@ -231,8 +290,21 @@
+ 
+         raw_obj = self._store_raw_update(tenant_id, update_id, update)
+ 
++        callback_query = update.get("callback_query")
++        if isinstance(callback_query, Mapping):
++            return self._handle_callback_update(
++                tenant_id=tenant_id,
++                update_id=update_id,
++                raw_gcs_uri=raw_obj.gs_uri,
++                callback_query=callback_query,
++            )
++
+         command_result: dict[str, Any] | None = None
+         resolved_site_id = site_id
++        chat_type: str | None = None
++        chat_id: str | None = None
++        from_id: str | None = None
++        text: str | None = None
+         extracted = _extract_message(update)
+         if extracted:
+             _message_kind, message = extracted
+@@ -289,8 +361,168 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        action_result = None
++        if messages and self._confirmation and self._draft_service and self._draft_store:
++            action_result = self._handle_action_hub_message(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                chat_type=chat_type,
++                chat_id=chat_id,
++                from_id=from_id,
++                text=text,
++                message=messages[0],
++            )
++        if action_result:
++            response["action_hub"] = action_result
+         return response
+ 
++    def _handle_callback_update(
++        self,
++        *,
++        tenant_id: str,
++        update_id: str,
++        raw_gcs_uri: str,
++        callback_query: Mapping[str, Any],
++    ) -> dict[str, Any]:
++        callback_id = str(callback_query.get("id", "")).strip()
++        if not callback_id:
++            raise TelegramWebhookPayloadError("Missing callback_query.id")
++        callback_key = build_telegram_callback_key(tenant_id, callback_id)
++        if not self._idempotency.check_and_record(callback_key):
++            return {
++                "ok": True,
++                "update_id": update_id,
++                "raw_gcs_uri": raw_gcs_uri,
++                "deduped": True,
++                "callback": {"status": "deduped"},
++            }
++
++        data = callback_query.get("data")
++        actor = callback_query.get("from")
++        actor_id = _extract_id(actor) if isinstance(actor, Mapping) else None
++        message = callback_query.get("message")
++        chat_id = None
++        message_id = None
++        if isinstance(message, Mapping):
++            chat = message.get("chat")
++            chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
++            message_id = _extract_id(message, "message_id")
++
++        result: dict[str, Any] | None = None
++        if isinstance(data, str) and self._confirmation:
++            result = self._confirmation.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if result is None:
++            result = {"status": "ignored"}
++        return {
++            "ok": True,
++            "update_id": update_id,
++            "raw_gcs_uri": raw_gcs_uri,
++            "callback": result,
++        }
++
++    def _handle_action_hub_message(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        chat_type: str | None,
++        chat_id: str | None,
++        from_id: str | None,
++        text: str | None,
++        message: SourceMessage,
++    ) -> dict[str, Any] | None:
++        if not from_id:
++            return None
++
++        if chat_type == "private" and text:
++            edit_result = self._confirmation.handle_edit_response(
++                tenant_id=tenant_id,
++                actor_id=from_id,
++                text=text,
++            )
++            if edit_result:
++                return {"edit": edit_result}
++
++        capture_settings = self._resolve_capture_settings(tenant_id, site_id)
++        if not capture_settings.enabled:
++            return None
++        if not _is_group_chat(chat_type):
++            return None
++        if not message.site_id or not message.chat_id:
++            return None
++
++        source_type = "telegram_tagged"
++        source_record_id = message.provider_message_id
++        if self._draft_store.find_by_source(tenant_id, source_type, source_record_id):
++            return {"draft": "exists"}
++
++        bot_username = capture_settings.bot_username
++        if capture_settings.mode == "command_only":
++            bot_username = None
++
++        draft = self._draft_service.create_draft_from_tagged_message(
++            message,
++            bot_username=bot_username,
++        )
++        if not draft:
++            return None
++
++        confirmation = self._confirmation.send_confirmation(
++            draft=draft,
++            tagger_chat_id=from_id,
++            group_chat_id=message.chat_id,
++            group_ack=capture_settings.group_ack,
++        )
++        return {"draft_confirmation": confirmation}
++
++    def _resolve_capture_settings(
++        self, tenant_id: str, site_id: str | None
++    ) -> TelegramCaptureSettings:
++        policy: Mapping[str, Any] = {}
++        if self._policy_provider:
++            try:
++                policy = self._policy_provider(tenant_id, site_id) or {}
++            except Exception:
++                policy = {}
++
++        capture = policy.get("capture") if isinstance(policy, Mapping) else None
++        capture = capture if isinstance(capture, Mapping) else {}
++        telegram = capture.get("telegram") if isinstance(capture, Mapping) else None
++        telegram = telegram if isinstance(telegram, Mapping) else {}
++
++        enabled = bool(telegram.get("enabled", True))
++        mode = str(telegram.get("mode", DEFAULT_TELEGRAM_MODE))
++        bot_username = telegram.get("bot_username")
++        if bot_username is not None:
++            bot_username = str(bot_username)
++
++        group_ack = telegram.get("group_ack") if isinstance(telegram, Mapping) else None
++        group_ack = group_ack if isinstance(group_ack, Mapping) else {}
++        group_ack_enabled = bool(group_ack.get("enabled", True))
++        template = group_ack.get("template") or DEFAULT_GROUP_ACK_TEMPLATE
++        group_ack_settings = GroupAckSettings(
++            enabled=group_ack_enabled,
++            template=str(template),
++        )
++
++        dm_confirmation = telegram.get("dm_confirmation") if isinstance(telegram, Mapping) else None
++        dm_confirmation = dm_confirmation if isinstance(dm_confirmation, Mapping) else {}
++        dm_required = bool(dm_confirmation.get("required", True))
++
++        return TelegramCaptureSettings(
++            enabled=enabled,
++            mode=mode,
++            bot_username=bot_username,
++            group_ack=group_ack_settings,
++            dm_confirmation_required=dm_required,
++        )
++
+     def _validate_secret(self, secret_token: str | None) -> None:
+         if not secret_token or secret_token != self._settings.secret_token:
+             raise TelegramWebhookAuthError("Invalid webhook secret token")
+@@ -518,6 +750,26 @@
+ 
+ def build_default_telegram_handler() -> TelegramWebhookHandler:
+     settings = TelegramWebhookSettings.from_env()
++    audit_log = InMemoryAuditLogStore()
++    draft_store = InMemoryTaskDraftStore()
++    task_store = InMemoryTaskStore()
++    task_meta_store = InMemoryTaskMetaStore()
++    telegram_client = InMemoryTelegramClient()
++    edit_sessions = DraftEditSessionStore()
++    draft_settings = TaskExtractionSettings(
++        enabled=False,
++        max_output_tokens=200,
++        require_human_confirmation=True,
++        max_json_repair_attempts=0,
++        draft_expiry_days=7,
++    )
++    draft_service = TaskDraftService(
++        llm_client=InMemoryLlmClient([]),
++        draft_store=draft_store,
++        agent_runs=InMemoryAgentRunStore(),
++        audit_log=audit_log,
++        settings=draft_settings,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=InMemoryGcsClient(),
+@@ -525,5 +777,11 @@
+         source_messages=InMemorySourceMessageStore(),
+         identity_store=IdentityStore(),
+         chat_bindings=InMemoryChatBindingStore(),
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log,
++        draft_service=draft_service,
++        draft_store=draft_store,
++        task_store=task_store,
++        task_meta_store=task_meta_store,
++        telegram_client=telegram_client,
++        edit_sessions=edit_sessions,
+     )
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 8bf1c149be13116a3aa8daaf1423ec748f4c954f..26e0e98e09152c3e685cfca0a5a997f805552e7f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,7 +1,6 @@
+ from __future__ import annotations
+ 
+ import json
+-from datetime import datetime, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+@@ -58,13 +57,15 @@
+     }
+ 
+ 
+-def _build_handler() -> tuple[
+-    TelegramWebhookHandler,
+-    InMemoryTaskDraftStore,
+-    InMemoryTaskStore,
+-    InMemoryTaskMetaStore,
+-    InMemoryTelegramClient,
+-]:
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTaskDraftStore,
++        InMemoryTaskStore,
++        InMemoryTaskMetaStore,
++        InMemoryTelegramClient,
++    ]
++):
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     source_messages = InMemorySourceMessageStore()
+@@ -190,7 +191,8 @@
+         secret_token="secret",
+     )
+     draft = draft_store.list_all()[0]
+-    dm_message_id = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42").message_id
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
+ 
+     callback_update = {
+         "update_id": 102,
+
+
+thinking
+**Staging new log updates**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 61ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260128-002942-61844-iter-1.log
+file update:
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index 8fbcc949853399245595d9949b223d02f60d8da9..cf17941132c0139b51b48f221a3fa82dd60256f1
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -25,11 +25,17 @@
+     def create(self, draft: TaskDraft) -> TaskDraft:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        raise NotImplementedError
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+         raise NotImplementedError
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        raise NotImplementedError
++
+     def list_all(self) -> list[TaskDraft]:
+         raise NotImplementedError
+ 
+@@ -46,6 +52,9 @@
+         )
+         return draft
+ 
++    def get(self, tenant_id: str, draft_id: str) -> TaskDraft | None:
++        return self._drafts.get((tenant_id, draft_id))
++
+     def find_by_source(
+         self, tenant_id: str, source_type: str, source_record_id: str
+     ) -> TaskDraft | None:
+@@ -55,6 +64,13 @@
+             return None
+         return self._drafts.get((tenant_id, draft_id))
+ 
++    def update(self, draft: TaskDraft) -> TaskDraft:
++        self._drafts[(draft.tenant_id, draft.draft_id)] = draft
++        self._source_index[(draft.tenant_id, draft.source_type, draft.source_record_id)] = (
++            draft.draft_id
++        )
++        return draft
++
+     def list_all(self) -> list[TaskDraft]:
+         return list(self._drafts.values())
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 8c811e9b6233b45ebc16d8cf921530a2a855d360..279c155d54225757b0f20480baf30759d18f4fbc
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -15,7 +15,6 @@
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+ 
+-
+ CONFIRM_ACTION = "draft_confirm"
+ EDIT_ACTION = "draft_edit"
+ CANCEL_ACTION = "draft_cancel"
+@@ -256,7 +255,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "✅ Task created.")
++        self._edit_confirmation_message(chat_id, message_id, "Task created.")
+         if actor_id:
+             self._telegram.send_message(
+                 chat_id=actor_id,
+@@ -298,7 +297,7 @@
+             expires_at=draft.expires_at,
+         )
+         self._draft_store.update(updated)
+-        self._edit_confirmation_message(chat_id, message_id, "❌ Draft cancelled.")
++        self._edit_confirmation_message(chat_id, message_id, "Draft cancelled.")
+         self._log_audit(
+             tenant_id=draft.tenant_id,
+             site_id=draft.site_id,
+@@ -386,7 +385,10 @@
+ def build_confirmation_buttons(draft_id: str) -> list[list[TelegramInlineButton]]:
+     return [
+         [
+-            TelegramInlineButton(text="Confirm Create", callback_data=f"{CONFIRM_ACTION}:{draft_id}"),
++            TelegramInlineButton(
++                text="Confirm Create",
++                callback_data=f"{CONFIRM_ACTION}:{draft_id}",
++            ),
+             TelegramInlineButton(text="Edit", callback_data=f"{EDIT_ACTION}:{draft_id}"),
+             TelegramInlineButton(text="Cancel", callback_data=f"{CANCEL_ACTION}:{draft_id}"),
+         ]
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index d21710b8c2db60815b13c287ac873f6294e05569..295e7022395d9f680fe8c63cb718a21c4f6fcf7d
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -4,7 +4,7 @@
+ import os
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping
++from typing import Any, Callable, Mapping
+ 
+ from hospo_os.action_hub.messaging_bindings import (
+     ChatBindingStore,
+@@ -15,19 +15,38 @@
+     SourceMessage,
+     SourceMessageStore,
+ )
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraftStore
++from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
++from hospo_os.action_hub.tasks import (
++    InMemoryTaskMetaStore,
++    InMemoryTaskStore,
++    TaskMetaStore,
++    TaskStore,
++)
++from hospo_os.action_hub.telegram_confirmation import (
++    DraftConfirmationService,
++    DraftEditSessionStore,
++    GroupAckSettings,
++)
++from hospo_os.agent_runs import InMemoryAgentRunStore
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError
+ from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+ from hospo_os.idempotency.store import (
+     IdempotencyStore,
+     build_provider_message_key,
++    build_telegram_callback_key,
+     build_telegram_update_key,
+ )
++from hospo_os.llm.gemini import InMemoryLlmClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ 
+ TELEGRAM_SECRET_HEADER = "x-telegram-bot-api-secret-token"
+ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
+ DEFAULT_SECRET_ENV = "HOSPO_TELEGRAM_WEBHOOK_SECRET"
++DEFAULT_GROUP_ACK_TEMPLATE = "Picked up - check DM to confirm."
++DEFAULT_TELEGRAM_MODE = "tag_and_command"
+ 
+ MESSAGE_KEYS = (
+     "message",
+@@ -36,6 +55,7 @@
+     "edited_channel_post",
+ )
+ GROUP_CHAT_TYPES = ("group", "supergroup")
++PolicyProvider = Callable[[str, str | None], Mapping[str, Any]]
+ 
+ 
+ class TelegramWebhookAuthError(RuntimeError):
+@@ -62,6 +82,15 @@
+         return cls(secret_token=secret, raw_bucket=bucket)
+ 
+ 
++@dataclass(frozen=True)
++class TelegramCaptureSettings:
++    enabled: bool
++    mode: str
++    bot_username: str | None
++    group_ack: GroupAckSettings
++    dm_confirmation_required: bool
++
++
+ def build_raw_update_object_path(tenant_id: str, update_id: str) -> str:
+     cleaned = tenant_id.strip()
+     if not cleaned:
+@@ -202,6 +231,13 @@
+         identity_store: IdentityStore,
+         chat_bindings: ChatBindingStore,
+         audit_log: AuditLogStore,
++        draft_service: TaskDraftService | None = None,
++        draft_store: TaskDraftStore | None = None,
++        task_store: TaskStore | None = None,
++        task_meta_store: TaskMetaStore | None = None,
++        telegram_client: TelegramClient | None = None,
++        edit_sessions: DraftEditSessionStore | None = None,
++        policy_provider: PolicyProvider | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -210,6 +246,29 @@
+         self._identity_store = identity_store
+         self._chat_bindings = chat_bindings
+         self._audit_log = audit_log
++        self._draft_service = draft_service
++        self._draft_store = draft_store
++        self._task_store = task_store
++        self._task_meta_store = task_meta_store
++        self._telegram_client = telegram_client
++        self._edit_sessions = edit_sessions
++        self._policy_provider = policy_provider
++        self._confirmation = None
++        if (
++            self._draft_store
++            and self._task_store
++            and self._task_meta_store
++            and self._telegram_client
++            and self._edit_sessions
++        ):
++            self._confirmation = DraftConfirmationService(
++                draft_store=self._draft_store,
++                task_store=self._task_store,
++                task_meta_store=self._task_meta_store,
++                telegram_client=self._telegram_client,
++                audit_log=self._audit_log,
++                edit_sessions=self._edit_sessions,
++            )
+ 
+     def handle_update(
+         self,
+@@ -231,8 +290,21 @@
+ 
+         raw_obj = self._store_raw_update(tenant_id, update_id, update)
+ 
++        callback_query = update.get("callback_query")
++        if isinstance(callback_query, Mapping):
++            return self._handle_callback_update(
++                tenant_id=tenant_id,
++                update_id=update_id,
++                raw_gcs_uri=raw_obj.gs_uri,
++                callback_query=callback_query,
++            )
++
+         command_result: dict[str, Any] | None = None
+         resolved_site_id = site_id
++        chat_type: str | None = None
++        chat_id: str | None = None
++        from_id: str | None = None
++        text: str | None = None
+         extracted = _extract_message(update)
+         if extracted:
+             _message_kind, message = extracted
+@@ -289,8 +361,168 @@
+         }
+         if command_result:
+             response["command"] = command_result
++        action_result = None
++        if messages and self._confirmation and self._draft_service and self._draft_store:
++            action_result = self._handle_action_hub_message(
++                tenant_id=tenant_id,
++                site_id=resolved_site_id,
++                chat_type=chat_type,
++                chat_id=chat_id,
++                from_id=from_id,
++                text=text,
++                message=messages[0],
++            )
++        if action_result:
++            response["action_hub"] = action_result
+         return response
+ 
++    def _handle_callback_update(
++        self,
++        *,
++        tenant_id: str,
++        update_id: str,
++        raw_gcs_uri: str,
++        callback_query: Mapping[str, Any],
++    ) -> dict[str, Any]:
++        callback_id = str(callback_query.get("id", "")).strip()
++        if not callback_id:
++            raise TelegramWebhookPayloadError("Missing callback_query.id")
++        callback_key = build_telegram_callback_key(tenant_id, callback_id)
++        if not self._idempotency.check_and_record(callback_key):
++            return {
++                "ok": True,
++                "update_id": update_id,
++                "raw_gcs_uri": raw_gcs_uri,
++                "deduped": True,
++                "callback": {"status": "deduped"},
++            }
++
++        data = callback_query.get("data")
++        actor = callback_query.get("from")
++        actor_id = _extract_id(actor) if isinstance(actor, Mapping) else None
++        message = callback_query.get("message")
++        chat_id = None
++        message_id = None
++        if isinstance(message, Mapping):
++            chat = message.get("chat")
++            chat_id = _extract_id(chat) if isinstance(chat, Mapping) else None
++            message_id = _extract_id(message, "message_id")
++
++        result: dict[str, Any] | None = None
++        if isinstance(data, str) and self._confirmation:
++            result = self._confirmation.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if result is None:
++            result = {"status": "ignored"}
++        return {
++            "ok": True,
++            "update_id": update_id,
++            "raw_gcs_uri": raw_gcs_uri,
++            "callback": result,
++        }
++
++    def _handle_action_hub_message(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str | None,
++        chat_type: str | None,
++        chat_id: str | None,
++        from_id: str | None,
++        text: str | None,
++        message: SourceMessage,
++    ) -> dict[str, Any] | None:
++        if not from_id:
++            return None
++
++        if chat_type == "private" and text:
++            edit_result = self._confirmation.handle_edit_response(
++                tenant_id=tenant_id,
++                actor_id=from_id,
++                text=text,
++            )
++            if edit_result:
++                return {"edit": edit_result}
++
++        capture_settings = self._resolve_capture_settings(tenant_id, site_id)
++        if not capture_settings.enabled:
++            return None
++        if not _is_group_chat(chat_type):
++            return None
++        if not message.site_id or not message.chat_id:
++            return None
++
++        source_type = "telegram_tagged"
++        source_record_id = message.provider_message_id
++        if self._draft_store.find_by_source(tenant_id, source_type, source_record_id):
++            return {"draft": "exists"}
++
++        bot_username = capture_settings.bot_username
++        if capture_settings.mode == "command_only":
++            bot_username = None
++
++        draft = self._draft_service.create_draft_from_tagged_message(
++            message,
++            bot_username=bot_username,
++        )
++        if not draft:
++            return None
++
++        confirmation = self._confirmation.send_confirmation(
++            draft=draft,
++            tagger_chat_id=from_id,
++            group_chat_id=message.chat_id,
++            group_ack=capture_settings.group_ack,
++        )
++        return {"draft_confirmation": confirmation}
++
++    def _resolve_capture_settings(
++        self, tenant_id: str, site_id: str | None
++    ) -> TelegramCaptureSettings:
++        policy: Mapping[str, Any] = {}
++        if self._policy_provider:
++            try:
++                policy = self._policy_provider(tenant_id, site_id) or {}
++            except Exception:
++                policy = {}
++
++        capture = policy.get("capture") if isinstance(policy, Mapping) else None
++        capture = capture if isinstance(capture, Mapping) else {}
++        telegram = capture.get("telegram") if isinstance(capture, Mapping) else None
++        telegram = telegram if isinstance(telegram, Mapping) else {}
++
++        enabled = bool(telegram.get("enabled", True))
++        mode = str(telegram.get("mode", DEFAULT_TELEGRAM_MODE))
++        bot_username = telegram.get("bot_username")
++        if bot_username is not None:
++            bot_username = str(bot_username)
++
++        group_ack = telegram.get("group_ack") if isinstance(telegram, Mapping) else None
++        group_ack = group_ack if isinstance(group_ack, Mapping) else {}
++        group_ack_enabled = bool(group_ack.get("enabled", True))
++        template = group_ack.get("template") or DEFAULT_GROUP_ACK_TEMPLATE
++        group_ack_settings = GroupAckSettings(
++            enabled=group_ack_enabled,
++            template=str(template),
++        )
++
++        dm_confirmation = telegram.get("dm_confirmation") if isinstance(telegram, Mapping) else None
++        dm_confirmation = dm_confirmation if isinstance(dm_confirmation, Mapping) else {}
++        dm_required = bool(dm_confirmation.get("required", True))
++
++        return TelegramCaptureSettings(
++            enabled=enabled,
++            mode=mode,
++            bot_username=bot_username,
++            group_ack=group_ack_settings,
++            dm_confirmation_required=dm_required,
++        )
++
+     def _validate_secret(self, secret_token: str | None) -> None:
+         if not secret_token or secret_token != self._settings.secret_token:
+             raise TelegramWebhookAuthError("Invalid webhook secret token")
+@@ -518,6 +750,26 @@
+ 
+ def build_default_telegram_handler() -> TelegramWebhookHandler:
+     settings = TelegramWebhookSettings.from_env()
++    audit_log = InMemoryAuditLogStore()
++    draft_store = InMemoryTaskDraftStore()
++    task_store = InMemoryTaskStore()
++    task_meta_store = InMemoryTaskMetaStore()
++    telegram_client = InMemoryTelegramClient()
++    edit_sessions = DraftEditSessionStore()
++    draft_settings = TaskExtractionSettings(
++        enabled=False,
++        max_output_tokens=200,
++        require_human_confirmation=True,
++        max_json_repair_attempts=0,
++        draft_expiry_days=7,
++    )
++    draft_service = TaskDraftService(
++        llm_client=InMemoryLlmClient([]),
++        draft_store=draft_store,
++        agent_runs=InMemoryAgentRunStore(),
++        audit_log=audit_log,
++        settings=draft_settings,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=InMemoryGcsClient(),
+@@ -525,5 +777,11 @@
+         source_messages=InMemorySourceMessageStore(),
+         identity_store=IdentityStore(),
+         chat_bindings=InMemoryChatBindingStore(),
+-        audit_log=InMemoryAuditLogStore(),
++        audit_log=audit_log,
++        draft_service=draft_service,
++        draft_store=draft_store,
++        task_store=task_store,
++        task_meta_store=task_meta_store,
++        telegram_client=telegram_client,
++        edit_sessions=edit_sessions,
+     )
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 8bf1c149be13116a3aa8daaf1423ec748f4c954f..26e0e98e09152c3e685cfca0a5a997f805552e7f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,7 +1,6 @@
+ from __future__ import annotations
+ 
+ import json
+-from datetime import datetime, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+@@ -58,13 +57,15 @@
+     }
+ 
+ 
+-def _build_handler() -> tuple[
+-    TelegramWebhookHandler,
+-    InMemoryTaskDraftStore,
+-    InMemoryTaskStore,
+-    InMemoryTaskMetaStore,
+-    InMemoryTelegramClient,
+-]:
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTaskDraftStore,
++        InMemoryTaskStore,
++        InMemoryTaskMetaStore,
++        InMemoryTelegramClient,
++    ]
++):
+     gcs = InMemoryGcsClient()
+     idempotency = IdempotencyStore()
+     source_messages = InMemorySourceMessageStore()
+@@ -190,7 +191,8 @@
+         secret_token="secret",
+     )
+     draft = draft_store.list_all()[0]
+-    dm_message_id = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42").message_id
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
+ 
+     callback_update = {
+         "update_id": 102,
+
+
+thinking
+**Preparing second commit**
+
+I'm staging the remaining changed files to commit with a message like "chore(ralph): update run logs" including progress details in the commit body.
+exec
+/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260128-002942-61844-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
