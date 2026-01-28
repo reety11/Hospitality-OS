@@ -924,3 +924,39 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Guard config lookups in DM flows to default gracefully when tenant config is missing.
   - Share identity stores across handlers to keep claim authorization consistent.
 ---
+## [2026-01-28 08:52:21] - CE-007: Shift report module templates (max N=7) + typed responses + evidence bundle
+Thread:
+Run: 20260128-082054-71748 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-082054-71748-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-082054-71748-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 0174e93 feat(shift-reports): add module templates flow
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-082054-71748-1.md
+  - .ralph/.tmp/story-20260128-082054-71748-1.json
+  - .ralph/.tmp/story-20260128-082054-71748-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-075145-63985-iter-1.log
+  - .ralph/runs/run-20260128-075145-63985-iter-1.md
+  - .ralph/runs/run-20260128-082054-71748-iter-1.log
+  - hospo_os/cadence_engine/config.py
+  - hospo_os/cadence_engine/shift_report_flow.py
+  - hospo_os/cadence_engine/shift_report_modules.py
+  - hospo_os/cadence_engine/telegram_inbound.py
+  - hospo_os/tests/test_cadence_engine_config.py
+  - hospo_os/tests/test_cadence_engine_shift_report_flow.py
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+- What was implemented
+  - Added shift report module library and module sequencing with typed responses and metrics prompts.
+  - Enforced followups module selection in config validation and blocked submission until modules are complete.
+  - Captured evidence bundles from metric sources and attachments; added module flow tests and followups validation.
+- **Learnings for future iterations:**
+  - Resume tests must reflect required module completion before submission.
+  - Keep module prompts from overriding primary status in DM flow responses.
+---
