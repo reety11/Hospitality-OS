@@ -31211,4 +31211,1776 @@ thinking
 
 I'm preparing to commit changes to the activity log, progress log, and run log by staging them all.
 exec
-/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260128-153842-53596-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260128-153842-53596-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 79ms:
+
+file update:
+diff --git a/hospo_os/onboarding/connectors.py b/hospo_os/onboarding/connectors.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..337ec93814014294ef74a1f2d50733828c6c7779
+--- /dev/null
++++ b/hospo_os/onboarding/connectors.py
+@@ -0,0 +1,315 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, replace
++from datetime import datetime, timezone
++from typing import Any, Iterable, Mapping
++from uuid import uuid4
++
++from hospo_os.event_log import EventLogEntry, EventLogStore
++from hospo_os.onboarding.state_machine import build_connector_auth_idempotency_key
++from hospo_os.storage.secrets import SecretManager, SecretNotFoundError
++
++CONNECTOR_OPENTABLE = "opentable"
++CONNECTOR_TOAST = "toast"
++CONNECTOR_XERO = "xero"
++SUPPORTED_CONNECTORS = {
++    CONNECTOR_OPENTABLE,
++    CONNECTOR_TOAST,
++    CONNECTOR_XERO,
++}
++
++CONNECTOR_STATUS_HEALTHY = "healthy"
++CONNECTOR_STATUS_UNHEALTHY = "unhealthy"
++
++
++@dataclass(frozen=True)
++class ConnectorHealthQuery:
++    name: str
++    statement: str
++
++
++HEALTH_CHECK_QUERIES: dict[str, ConnectorHealthQuery] = {
++    CONNECTOR_OPENTABLE: ConnectorHealthQuery(
++        name="opentable.reservations.sample",
++        statement="GET /reservations?limit=1",
++    ),
++    CONNECTOR_TOAST: ConnectorHealthQuery(
++        name="toast.orders.sample",
++        statement="GET /orders?limit=1",
++    ),
++    CONNECTOR_XERO: ConnectorHealthQuery(
++        name="xero.organisations.sample",
++        statement="GET /organisations",
++    ),
++}
++
++
++def health_check_query(connector_name: str) -> ConnectorHealthQuery:
++    query = HEALTH_CHECK_QUERIES.get(connector_name)
++    if not query:
++        raise ValueError(f"Unsupported connector: {connector_name}")
++    return query
++
++
++@dataclass(frozen=True)
++class ConnectorReadResult:
++    ok: bool
++    payload: Mapping[str, Any] | None
++    failure_reason: str | None = None
++
++
++class ConnectorReadClient:
++    def run_read_query(
++        self,
++        *,
++        connector_name: str,
++        credentials: Mapping[str, Any],
++        query: ConnectorHealthQuery,
++    ) -> ConnectorReadResult:
++        raise NotImplementedError
++
++
++class InMemoryConnectorReadClient(ConnectorReadClient):
++    def __init__(self, outcomes: Mapping[str, ConnectorReadResult] | None = None) -> None:
++        self._outcomes = dict(outcomes) if outcomes else {}
++        self._queries: list[tuple[str, ConnectorHealthQuery, Mapping[str, Any]]] = []
++
++    def run_read_query(
++        self,
++        *,
++        connector_name: str,
++        credentials: Mapping[str, Any],
++        query: ConnectorHealthQuery,
++    ) -> ConnectorReadResult:
++        self._queries.append((connector_name, query, dict(credentials)))
++        return self._outcomes.get(
++            connector_name, ConnectorReadResult(ok=True, payload={"sample": True})
++        )
++
++    def list_queries(self) -> list[tuple[str, ConnectorHealthQuery, Mapping[str, Any]]]:
++        return list(self._queries)
++
++
++@dataclass(frozen=True)
++class ConnectorStatus:
++    tenant_id: str
++    connector_name: str
++    external_account_id: str
++    status: str
++    last_success_at: datetime | None
++    last_checked_at: datetime
++    failure_reason: str | None
++    secret_ref: str
++
++    def as_dict(self) -> dict[str, Any]:
++        return {
++            "tenant_id": self.tenant_id,
++            "connector_name": self.connector_name,
++            "external_account_id": self.external_account_id,
++            "status": self.status,
++            "last_success_at": self.last_success_at.isoformat() if self.last_success_at else None,
++            "last_checked_at": self.last_checked_at.isoformat(),
++            "failure_reason": self.failure_reason,
++            "secret_ref": self.secret_ref,
++        }
++
++
++class ConnectorStatusStore:
++    def upsert(self, status: ConnectorStatus) -> ConnectorStatus:
++        raise NotImplementedError
++
++    def get(
++        self, *, tenant_id: str, connector_name: str, external_account_id: str
++    ) -> ConnectorStatus | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[ConnectorStatus]:
++        raise NotImplementedError
++
++    def list_for_tenant(self, tenant_id: str) -> list[ConnectorStatus]:
++        raise NotImplementedError
++
++
++class InMemoryConnectorStatusStore(ConnectorStatusStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str, str], ConnectorStatus] = {}
++
++    def upsert(self, status: ConnectorStatus) -> ConnectorStatus:
++        key = (status.tenant_id, status.connector_name, status.external_account_id)
++        existing = self._records.get(key)
++        resolved = status
++        if existing and status.last_success_at is None:
++            resolved = replace(status, last_success_at=existing.last_success_at)
++        self._records[key] = resolved
++        return resolved
++
++    def get(
++        self, *, tenant_id: str, connector_name: str, external_account_id: str
++    ) -> ConnectorStatus | None:
++        return self._records.get((tenant_id, connector_name, external_account_id))
++
++    def list_all(self) -> list[ConnectorStatus]:
++        return list(self._records.values())
++
++    def list_for_tenant(self, tenant_id: str) -> list[ConnectorStatus]:
++        return [record for record in self._records.values() if record.tenant_id == tenant_id]
++
++
++class ConnectorAuthService:
++    def __init__(
++        self,
++        *,
++        secret_manager: SecretManager,
++        status_store: ConnectorStatusStore,
++        read_client: ConnectorReadClient,
++        event_store: EventLogStore | None = None,
++    ) -> None:
++        self._secret_manager = secret_manager
++        self._status_store = status_store
++        self._read_client = read_client
++        self._event_store = event_store
++
++    def authorize_connector(
++        self,
++        *,
++        tenant_id: str,
++        connector_name: str,
++        external_account_id: str,
++        credentials: Mapping[str, Any],
++        now_utc: datetime | None = None,
++    ) -> ConnectorStatus:
++        _validate_connector(connector_name)
++        now = now_utc or datetime.now(timezone.utc)
++        secret = self._secret_manager.store(
++            tenant_id=tenant_id,
++            connector_name=connector_name,
++            external_account_id=external_account_id,
++            payload=credentials,
++            created_at=now,
++        )
++        status = _run_health_check(
++            tenant_id=tenant_id,
++            connector_name=connector_name,
++            external_account_id=external_account_id,
++            secret_ref=secret.secret_ref,
++            secret_manager=self._secret_manager,
++            read_client=self._read_client,
++            status_store=self._status_store,
++            now=now,
++        )
++        self._emit_auth_event(status=status, now=now)
++        return status
++
++    def _emit_auth_event(self, *, status: ConnectorStatus, now: datetime) -> None:
++        if not self._event_store:
++            return
++        event_type = (
++            "connector.auth.succeeded"
++            if status.status == CONNECTOR_STATUS_HEALTHY
++            else "connector.auth.failed"
++        )
++        base_key = build_connector_auth_idempotency_key(
++            status.tenant_id,
++            status.connector_name,
++            status.external_account_id,
++        )
++        idempotency_key = f"{base_key}:WF-ONB-CONNECTOR-AUTH"
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=status.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=status.external_account_id,
++            correlation_id=None,
++            idempotency_key=idempotency_key,
++            payload={
++                "connector_name": status.connector_name,
++                "external_account_id": status.external_account_id,
++                "status": status.status,
++                "failure_reason": status.failure_reason,
++                "secret_ref": status.secret_ref,
++            },
++        )
++        self._event_store.record(event)
++
++
++def run_daily_connector_health_checks(
++    *,
++    secret_manager: SecretManager,
++    status_store: ConnectorStatusStore,
++    read_client: ConnectorReadClient,
++    tenant_ids: Iterable[str] | None = None,
++    now_utc: datetime | None = None,
++) -> list[ConnectorStatus]:
++    now = now_utc or datetime.now(timezone.utc)
++    if tenant_ids is None:
++        records = status_store.list_all()
++    else:
++        tenant_set = set(tenant_ids)
++        records = [record for record in status_store.list_all() if record.tenant_id in tenant_set]
++    updated: list[ConnectorStatus] = []
++    for record in records:
++        refreshed = _run_health_check(
++            tenant_id=record.tenant_id,
++            connector_name=record.connector_name,
++            external_account_id=record.external_account_id,
++            secret_ref=record.secret_ref,
++            secret_manager=secret_manager,
++            read_client=read_client,
++            status_store=status_store,
++            now=now,
++        )
++        updated.append(refreshed)
++    return updated
++
++
++def _run_health_check(
++    *,
++    tenant_id: str,
++    connector_name: str,
++    external_account_id: str,
++    secret_ref: str,
++    secret_manager: SecretManager,
++    read_client: ConnectorReadClient,
++    status_store: ConnectorStatusStore,
++    now: datetime,
++) -> ConnectorStatus:
++    failure_reason = None
++    last_success_at: datetime | None = None
++    status_value = CONNECTOR_STATUS_UNHEALTHY
++    try:
++        secret = secret_manager.fetch(secret_ref)
++        query = health_check_query(connector_name)
++        result = read_client.run_read_query(
++            connector_name=connector_name,
++            credentials=secret.payload,
++            query=query,
++        )
++        if result.ok:
++            status_value = CONNECTOR_STATUS_HEALTHY
++            last_success_at = now
++        else:
++            failure_reason = result.failure_reason or "health_check_failed"
++    except SecretNotFoundError:
++        failure_reason = "secret_missing"
++    except Exception as exc:  # noqa: BLE001 - surface connector failures
++        failure_reason = type(exc).__name__
++    status = ConnectorStatus(
++        tenant_id=tenant_id,
++        connector_name=connector_name,
++        external_account_id=external_account_id,
++        status=status_value,
++        last_success_at=last_success_at,
++        last_checked_at=now,
++        failure_reason=failure_reason,
++        secret_ref=secret_ref,
++    )
++    return status_store.upsert(status)
++
++
++def _validate_connector(connector_name: str) -> None:
++    if connector_name not in SUPPORTED_CONNECTORS:
++        raise ValueError(f"Unsupported connector: {connector_name}")
+diff --git a/hospo_os/storage/__init__.py b/hospo_os/storage/__init__.py
+index 2176414ca8e0faf576735c8e9d02bb094919a7ab..c80f67f38a6516b74b690fa06aca1558f46b834e
+--- a/hospo_os/storage/__init__.py
++++ b/hospo_os/storage/__init__.py
+@@ -1,4 +1,5 @@
+ from hospo_os.storage.bq import BqField, BqTable, add_columns_ddls, create_table_ddl, dataset_name
++from hospo_os.storage.secrets import InMemorySecretManager, SecretManager, SecretRecord
+ 
+ __all__ = [
+     "BqField",
+@@ -6,4 +7,7 @@
+     "add_columns_ddls",
+     "create_table_ddl",
+     "dataset_name",
++    "InMemorySecretManager",
++    "SecretManager",
++    "SecretRecord",
+ ]
+diff --git a/hospo_os/storage/secrets.py b/hospo_os/storage/secrets.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9186fd0ffc7cbf0c73a5384430617f6f7c5abf36
+--- /dev/null
++++ b/hospo_os/storage/secrets.py
+@@ -0,0 +1,82 @@
++from __future__ import annotations
++
++from dataclasses import dataclass
++from datetime import datetime, timezone
++from typing import Any, Mapping
++from uuid import uuid4
++
++
++class SecretNotFoundError(KeyError):
++    pass
++
++
++@dataclass(frozen=True)
++class SecretRecord:
++    secret_ref: str
++    tenant_id: str
++    connector_name: str
++    external_account_id: str
++    payload: Mapping[str, Any]
++    created_at: datetime
++
++    def as_dict(self) -> dict[str, Any]:
++        return {
++            "secret_ref": self.secret_ref,
++            "tenant_id": self.tenant_id,
++            "connector_name": self.connector_name,
++            "external_account_id": self.external_account_id,
++            "payload": dict(self.payload),
++            "created_at": self.created_at.isoformat(),
++        }
++
++
++class SecretManager:
++    def store(
++        self,
++        *,
++        tenant_id: str,
++        connector_name: str,
++        external_account_id: str,
++        payload: Mapping[str, Any],
++        created_at: datetime | None = None,
++    ) -> SecretRecord:
++        raise NotImplementedError
++
++    def fetch(self, secret_ref: str) -> SecretRecord:
++        raise NotImplementedError
++
++
++class InMemorySecretManager(SecretManager):
++    def __init__(self) -> None:
++        self._secrets: dict[str, SecretRecord] = {}
++
++    def store(
++        self,
++        *,
++        tenant_id: str,
++        connector_name: str,
++        external_account_id: str,
++        payload: Mapping[str, Any],
++        created_at: datetime | None = None,
++    ) -> SecretRecord:
++        issued_at = created_at or datetime.now(timezone.utc)
++        secret_ref = f"secret://{tenant_id}/{connector_name}/{external_account_id}/{uuid4().hex}"
++        record = SecretRecord(
++            secret_ref=secret_ref,
++            tenant_id=tenant_id,
++            connector_name=connector_name,
++            external_account_id=external_account_id,
++            payload=dict(payload),
++            created_at=issued_at,
++        )
++        self._secrets[secret_ref] = record
++        return record
++
++    def fetch(self, secret_ref: str) -> SecretRecord:
++        record = self._secrets.get(secret_ref)
++        if not record:
++            raise SecretNotFoundError(f"Secret ref not found: {secret_ref}")
++        return record
++
++    def list_refs(self) -> list[str]:
++        return list(self._secrets.keys())
+diff --git a/hospo_os/tests/test_onboarding_connector_health.py b/hospo_os/tests/test_onboarding_connector_health.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f8c7e259fcf470dbf347bdbf0cee8adf4230ea6e
+--- /dev/null
++++ b/hospo_os/tests/test_onboarding_connector_health.py
+@@ -0,0 +1,147 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.event_log import InMemoryEventLogStore
++from hospo_os.onboarding.connectors import (
++    CONNECTOR_OPENTABLE,
++    CONNECTOR_STATUS_HEALTHY,
++    CONNECTOR_STATUS_UNHEALTHY,
++    ConnectorAuthService,
++    ConnectorReadResult,
++    ConnectorStatus,
++    InMemoryConnectorReadClient,
++    InMemoryConnectorStatusStore,
++    health_check_query,
++    run_daily_connector_health_checks,
++)
++from hospo_os.storage.secrets import InMemorySecretManager
++
++
++def test_connector_auth_stores_secret_and_emits_success() -> None:
++    now = datetime(2026, 1, 1, 9, 0, 0, tzinfo=timezone.utc)
++    secret_manager = InMemorySecretManager()
++    status_store = InMemoryConnectorStatusStore()
++    read_client = InMemoryConnectorReadClient(
++        outcomes={
++            CONNECTOR_OPENTABLE: ConnectorReadResult(ok=True, payload={"ok": True}),
++        }
++    )
++    event_store = InMemoryEventLogStore()
++    service = ConnectorAuthService(
++        secret_manager=secret_manager,
++        status_store=status_store,
++        read_client=read_client,
++        event_store=event_store,
++    )
++
++    status = service.authorize_connector(
++        tenant_id="tenant-1",
++        connector_name=CONNECTOR_OPENTABLE,
++        external_account_id="acct-1",
++        credentials={"access_token": "secret-token"},
++        now_utc=now,
++    )
++
++    assert status.status == CONNECTOR_STATUS_HEALTHY
++    assert status.last_success_at == now
++    assert status.secret_ref in secret_manager.list_refs()
++
++    stored = status_store.get(
++        tenant_id="tenant-1",
++        connector_name=CONNECTOR_OPENTABLE,
++        external_account_id="acct-1",
++    )
++    assert stored == status
++
++    events = event_store.list_all()
++    assert len(events) == 1
++    assert events[0].event_type == "connector.auth.succeeded"
++    assert "access_token" not in events[0].payload
++
++    queries = read_client.list_queries()
++    assert queries
++    connector_name, query, credentials = queries[0]
++    assert connector_name == CONNECTOR_OPENTABLE
++    assert query == health_check_query(CONNECTOR_OPENTABLE)
++    assert credentials["access_token"] == "secret-token"
++
++
++def test_connector_auth_failure_records_status_and_event() -> None:
++    now = datetime(2026, 1, 1, 9, 5, 0, tzinfo=timezone.utc)
++    secret_manager = InMemorySecretManager()
++    status_store = InMemoryConnectorStatusStore()
++    read_client = InMemoryConnectorReadClient(
++        outcomes={
++            CONNECTOR_OPENTABLE: ConnectorReadResult(
++                ok=False, payload=None, failure_reason="invalid_credentials"
++            ),
++        }
++    )
++    event_store = InMemoryEventLogStore()
++    service = ConnectorAuthService(
++        secret_manager=secret_manager,
++        status_store=status_store,
++        read_client=read_client,
++        event_store=event_store,
++    )
++
++    status = service.authorize_connector(
++        tenant_id="tenant-1",
++        connector_name=CONNECTOR_OPENTABLE,
++        external_account_id="acct-1",
++        credentials={"access_token": "bad-token"},
++        now_utc=now,
++    )
++
++    assert status.status == CONNECTOR_STATUS_UNHEALTHY
++    assert status.failure_reason == "invalid_credentials"
++    assert status.last_success_at is None
++
++    events = event_store.list_all()
++    assert len(events) == 1
++    assert events[0].event_type == "connector.auth.failed"
++
++
++def test_daily_health_check_uses_existing_secret() -> None:
++    now = datetime(2026, 1, 2, 8, 0, 0, tzinfo=timezone.utc)
++    secret_manager = InMemorySecretManager()
++    status_store = InMemoryConnectorStatusStore()
++    read_client = InMemoryConnectorReadClient(
++        outcomes={
++            CONNECTOR_OPENTABLE: ConnectorReadResult(ok=True, payload={"ok": True}),
++        }
++    )
++
++    secret = secret_manager.store(
++        tenant_id="tenant-1",
++        connector_name=CONNECTOR_OPENTABLE,
++        external_account_id="acct-1",
++        payload={"access_token": "stored-token"},
++        created_at=now,
++    )
++    status_store.upsert(
++        ConnectorStatus(
++            tenant_id="tenant-1",
++            connector_name=CONNECTOR_OPENTABLE,
++            external_account_id="acct-1",
++            status=CONNECTOR_STATUS_UNHEALTHY,
++            last_success_at=None,
++            last_checked_at=now,
++            failure_reason="previous_failure",
++            secret_ref=secret.secret_ref,
++        )
++    )
++    initial_refs = set(secret_manager.list_refs())
++
++    results = run_daily_connector_health_checks(
++        secret_manager=secret_manager,
++        status_store=status_store,
++        read_client=read_client,
++        tenant_ids=["tenant-1"],
++        now_utc=now,
++    )
++
++    assert set(secret_manager.list_refs()) == initial_refs
++    assert results
++    assert results[0].secret_ref == secret.secret_ref
+
+
+thinking
+**Committing progress log update**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update progress log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 58ms:
+[main 96fcff4] chore(ralph): update progress log
+ 3 files changed, 7221 insertions(+), 1 deletion(-)
+file update:
+diff --git a/hospo_os/onboarding/connectors.py b/hospo_os/onboarding/connectors.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..337ec93814014294ef74a1f2d50733828c6c7779
+--- /dev/null
++++ b/hospo_os/onboarding/connectors.py
+@@ -0,0 +1,315 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, replace
++from datetime import datetime, timezone
++from typing import Any, Iterable, Mapping
++from uuid import uuid4
++
++from hospo_os.event_log import EventLogEntry, EventLogStore
++from hospo_os.onboarding.state_machine import build_connector_auth_idempotency_key
++from hospo_os.storage.secrets import SecretManager, SecretNotFoundError
++
++CONNECTOR_OPENTABLE = "opentable"
++CONNECTOR_TOAST = "toast"
++CONNECTOR_XERO = "xero"
++SUPPORTED_CONNECTORS = {
++    CONNECTOR_OPENTABLE,
++    CONNECTOR_TOAST,
++    CONNECTOR_XERO,
++}
++
++CONNECTOR_STATUS_HEALTHY = "healthy"
++CONNECTOR_STATUS_UNHEALTHY = "unhealthy"
++
++
++@dataclass(frozen=True)
++class ConnectorHealthQuery:
++    name: str
++    statement: str
++
++
++HEALTH_CHECK_QUERIES: dict[str, ConnectorHealthQuery] = {
++    CONNECTOR_OPENTABLE: ConnectorHealthQuery(
++        name="opentable.reservations.sample",
++        statement="GET /reservations?limit=1",
++    ),
++    CONNECTOR_TOAST: ConnectorHealthQuery(
++        name="toast.orders.sample",
++        statement="GET /orders?limit=1",
++    ),
++    CONNECTOR_XERO: ConnectorHealthQuery(
++        name="xero.organisations.sample",
++        statement="GET /organisations",
++    ),
++}
++
++
++def health_check_query(connector_name: str) -> ConnectorHealthQuery:
++    query = HEALTH_CHECK_QUERIES.get(connector_name)
++    if not query:
++        raise ValueError(f"Unsupported connector: {connector_name}")
++    return query
++
++
++@dataclass(frozen=True)
++class ConnectorReadResult:
++    ok: bool
++    payload: Mapping[str, Any] | None
++    failure_reason: str | None = None
++
++
++class ConnectorReadClient:
++    def run_read_query(
++        self,
++        *,
++        connector_name: str,
++        credentials: Mapping[str, Any],
++        query: ConnectorHealthQuery,
++    ) -> ConnectorReadResult:
++        raise NotImplementedError
++
++
++class InMemoryConnectorReadClient(ConnectorReadClient):
++    def __init__(self, outcomes: Mapping[str, ConnectorReadResult] | None = None) -> None:
++        self._outcomes = dict(outcomes) if outcomes else {}
++        self._queries: list[tuple[str, ConnectorHealthQuery, Mapping[str, Any]]] = []
++
++    def run_read_query(
++        self,
++        *,
++        connector_name: str,
++        credentials: Mapping[str, Any],
++        query: ConnectorHealthQuery,
++    ) -> ConnectorReadResult:
++        self._queries.append((connector_name, query, dict(credentials)))
++        return self._outcomes.get(
++            connector_name, ConnectorReadResult(ok=True, payload={"sample": True})
++        )
++
++    def list_queries(self) -> list[tuple[str, ConnectorHealthQuery, Mapping[str, Any]]]:
++        return list(self._queries)
++
++
++@dataclass(frozen=True)
++class ConnectorStatus:
++    tenant_id: str
++    connector_name: str
++    external_account_id: str
++    status: str
++    last_success_at: datetime | None
++    last_checked_at: datetime
++    failure_reason: str | None
++    secret_ref: str
++
++    def as_dict(self) -> dict[str, Any]:
++        return {
++            "tenant_id": self.tenant_id,
++            "connector_name": self.connector_name,
++            "external_account_id": self.external_account_id,
++            "status": self.status,
++            "last_success_at": self.last_success_at.isoformat() if self.last_success_at else None,
++            "last_checked_at": self.last_checked_at.isoformat(),
++            "failure_reason": self.failure_reason,
++            "secret_ref": self.secret_ref,
++        }
++
++
++class ConnectorStatusStore:
++    def upsert(self, status: ConnectorStatus) -> ConnectorStatus:
++        raise NotImplementedError
++
++    def get(
++        self, *, tenant_id: str, connector_name: str, external_account_id: str
++    ) -> ConnectorStatus | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[ConnectorStatus]:
++        raise NotImplementedError
++
++    def list_for_tenant(self, tenant_id: str) -> list[ConnectorStatus]:
++        raise NotImplementedError
++
++
++class InMemoryConnectorStatusStore(ConnectorStatusStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str, str], ConnectorStatus] = {}
++
++    def upsert(self, status: ConnectorStatus) -> ConnectorStatus:
++        key = (status.tenant_id, status.connector_name, status.external_account_id)
++        existing = self._records.get(key)
++        resolved = status
++        if existing and status.last_success_at is None:
++            resolved = replace(status, last_success_at=existing.last_success_at)
++        self._records[key] = resolved
++        return resolved
++
++    def get(
++        self, *, tenant_id: str, connector_name: str, external_account_id: str
++    ) -> ConnectorStatus | None:
++        return self._records.get((tenant_id, connector_name, external_account_id))
++
++    def list_all(self) -> list[ConnectorStatus]:
++        return list(self._records.values())
++
++    def list_for_tenant(self, tenant_id: str) -> list[ConnectorStatus]:
++        return [record for record in self._records.values() if record.tenant_id == tenant_id]
++
++
++class ConnectorAuthService:
++    def __init__(
++        self,
++        *,
++        secret_manager: SecretManager,
++        status_store: ConnectorStatusStore,
++        read_client: ConnectorReadClient,
++        event_store: EventLogStore | None = None,
++    ) -> None:
++        self._secret_manager = secret_manager
++        self._status_store = status_store
++        self._read_client = read_client
++        self._event_store = event_store
++
++    def authorize_connector(
++        self,
++        *,
++        tenant_id: str,
++        connector_name: str,
++        external_account_id: str,
++        credentials: Mapping[str, Any],
++        now_utc: datetime | None = None,
++    ) -> ConnectorStatus:
++        _validate_connector(connector_name)
++        now = now_utc or datetime.now(timezone.utc)
++        secret = self._secret_manager.store(
++            tenant_id=tenant_id,
++            connector_name=connector_name,
++            external_account_id=external_account_id,
++            payload=credentials,
++            created_at=now,
++        )
++        status = _run_health_check(
++            tenant_id=tenant_id,
++            connector_name=connector_name,
++            external_account_id=external_account_id,
++            secret_ref=secret.secret_ref,
++            secret_manager=self._secret_manager,
++            read_client=self._read_client,
++            status_store=self._status_store,
++            now=now,
++        )
++        self._emit_auth_event(status=status, now=now)
++        return status
++
++    def _emit_auth_event(self, *, status: ConnectorStatus, now: datetime) -> None:
++        if not self._event_store:
++            return
++        event_type = (
++            "connector.auth.succeeded"
++            if status.status == CONNECTOR_STATUS_HEALTHY
++            else "connector.auth.failed"
++        )
++        base_key = build_connector_auth_idempotency_key(
++            status.tenant_id,
++            status.connector_name,
++            status.external_account_id,
++        )
++        idempotency_key = f"{base_key}:WF-ONB-CONNECTOR-AUTH"
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=status.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=status.external_account_id,
++            correlation_id=None,
++            idempotency_key=idempotency_key,
++            payload={
++                "connector_name": status.connector_name,
++                "external_account_id": status.external_account_id,
++                "status": status.status,
++                "failure_reason": status.failure_reason,
++                "secret_ref": status.secret_ref,
++            },
++        )
++        self._event_store.record(event)
++
++
++def run_daily_connector_health_checks(
++    *,
++    secret_manager: SecretManager,
++    status_store: ConnectorStatusStore,
++    read_client: ConnectorReadClient,
++    tenant_ids: Iterable[str] | None = None,
++    now_utc: datetime | None = None,
++) -> list[ConnectorStatus]:
++    now = now_utc or datetime.now(timezone.utc)
++    if tenant_ids is None:
++        records = status_store.list_all()
++    else:
++        tenant_set = set(tenant_ids)
++        records = [record for record in status_store.list_all() if record.tenant_id in tenant_set]
++    updated: list[ConnectorStatus] = []
++    for record in records:
++        refreshed = _run_health_check(
++            tenant_id=record.tenant_id,
++            connector_name=record.connector_name,
++            external_account_id=record.external_account_id,
++            secret_ref=record.secret_ref,
++            secret_manager=secret_manager,
++            read_client=read_client,
++            status_store=status_store,
++            now=now,
++        )
++        updated.append(refreshed)
++    return updated
++
++
++def _run_health_check(
++    *,
++    tenant_id: str,
++    connector_name: str,
++    external_account_id: str,
++    secret_ref: str,
++    secret_manager: SecretManager,
++    read_client: ConnectorReadClient,
++    status_store: ConnectorStatusStore,
++    now: datetime,
++) -> ConnectorStatus:
++    failure_reason = None
++    last_success_at: datetime | None = None
++    status_value = CONNECTOR_STATUS_UNHEALTHY
++    try:
++        secret = secret_manager.fetch(secret_ref)
++        query = health_check_query(connector_name)
++        result = read_client.run_read_query(
++            connector_name=connector_name,
++            credentials=secret.payload,
++            query=query,
++        )
++        if result.ok:
++            status_value = CONNECTOR_STATUS_HEALTHY
++            last_success_at = now
++        else:
++            failure_reason = result.failure_reason or "health_check_failed"
++    except SecretNotFoundError:
++        failure_reason = "secret_missing"
++    except Exception as exc:  # noqa: BLE001 - surface connector failures
++        failure_reason = type(exc).__name__
++    status = ConnectorStatus(
++        tenant_id=tenant_id,
++        connector_name=connector_name,
++        external_account_id=external_account_id,
++        status=status_value,
++        last_success_at=last_success_at,
++        last_checked_at=now,
++        failure_reason=failure_reason,
++        secret_ref=secret_ref,
++    )
++    return status_store.upsert(status)
++
++
++def _validate_connector(connector_name: str) -> None:
++    if connector_name not in SUPPORTED_CONNECTORS:
++        raise ValueError(f"Unsupported connector: {connector_name}")
+diff --git a/hospo_os/storage/__init__.py b/hospo_os/storage/__init__.py
+index 2176414ca8e0faf576735c8e9d02bb094919a7ab..c80f67f38a6516b74b690fa06aca1558f46b834e
+--- a/hospo_os/storage/__init__.py
++++ b/hospo_os/storage/__init__.py
+@@ -1,4 +1,5 @@
+ from hospo_os.storage.bq import BqField, BqTable, add_columns_ddls, create_table_ddl, dataset_name
++from hospo_os.storage.secrets import InMemorySecretManager, SecretManager, SecretRecord
+ 
+ __all__ = [
+     "BqField",
+@@ -6,4 +7,7 @@
+     "add_columns_ddls",
+     "create_table_ddl",
+     "dataset_name",
++    "InMemorySecretManager",
++    "SecretManager",
++    "SecretRecord",
+ ]
+diff --git a/hospo_os/storage/secrets.py b/hospo_os/storage/secrets.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9186fd0ffc7cbf0c73a5384430617f6f7c5abf36
+--- /dev/null
++++ b/hospo_os/storage/secrets.py
+@@ -0,0 +1,82 @@
++from __future__ import annotations
++
++from dataclasses import dataclass
++from datetime import datetime, timezone
++from typing import Any, Mapping
++from uuid import uuid4
++
++
++class SecretNotFoundError(KeyError):
++    pass
++
++
++@dataclass(frozen=True)
++class SecretRecord:
++    secret_ref: str
++    tenant_id: str
++    connector_name: str
++    external_account_id: str
++    payload: Mapping[str, Any]
++    created_at: datetime
++
++    def as_dict(self) -> dict[str, Any]:
++        return {
++            "secret_ref": self.secret_ref,
++            "tenant_id": self.tenant_id,
++            "connector_name": self.connector_name,
++            "external_account_id": self.external_account_id,
++            "payload": dict(self.payload),
++            "created_at": self.created_at.isoformat(),
++        }
++
++
++class SecretManager:
++    def store(
++        self,
++        *,
++        tenant_id: str,
++        connector_name: str,
++        external_account_id: str,
++        payload: Mapping[str, Any],
++        created_at: datetime | None = None,
++    ) -> SecretRecord:
++        raise NotImplementedError
++
++    def fetch(self, secret_ref: str) -> SecretRecord:
++        raise NotImplementedError
++
++
++class InMemorySecretManager(SecretManager):
++    def __init__(self) -> None:
++        self._secrets: dict[str, SecretRecord] = {}
++
++    def store(
++        self,
++        *,
++        tenant_id: str,
++        connector_name: str,
++        external_account_id: str,
++        payload: Mapping[str, Any],
++        created_at: datetime | None = None,
++    ) -> SecretRecord:
++        issued_at = created_at or datetime.now(timezone.utc)
++        secret_ref = f"secret://{tenant_id}/{connector_name}/{external_account_id}/{uuid4().hex}"
++        record = SecretRecord(
++            secret_ref=secret_ref,
++            tenant_id=tenant_id,
++            connector_name=connector_name,
++            external_account_id=external_account_id,
++            payload=dict(payload),
++            created_at=issued_at,
++        )
++        self._secrets[secret_ref] = record
++        return record
++
++    def fetch(self, secret_ref: str) -> SecretRecord:
++        record = self._secrets.get(secret_ref)
++        if not record:
++            raise SecretNotFoundError(f"Secret ref not found: {secret_ref}")
++        return record
++
++    def list_refs(self) -> list[str]:
++        return list(self._secrets.keys())
+diff --git a/hospo_os/tests/test_onboarding_connector_health.py b/hospo_os/tests/test_onboarding_connector_health.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f8c7e259fcf470dbf347bdbf0cee8adf4230ea6e
+--- /dev/null
++++ b/hospo_os/tests/test_onboarding_connector_health.py
+@@ -0,0 +1,147 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.event_log import InMemoryEventLogStore
++from hospo_os.onboarding.connectors import (
++    CONNECTOR_OPENTABLE,
++    CONNECTOR_STATUS_HEALTHY,
++    CONNECTOR_STATUS_UNHEALTHY,
++    ConnectorAuthService,
++    ConnectorReadResult,
++    ConnectorStatus,
++    InMemoryConnectorReadClient,
++    InMemoryConnectorStatusStore,
++    health_check_query,
++    run_daily_connector_health_checks,
++)
++from hospo_os.storage.secrets import InMemorySecretManager
++
++
++def test_connector_auth_stores_secret_and_emits_success() -> None:
++    now = datetime(2026, 1, 1, 9, 0, 0, tzinfo=timezone.utc)
++    secret_manager = InMemorySecretManager()
++    status_store = InMemoryConnectorStatusStore()
++    read_client = InMemoryConnectorReadClient(
++        outcomes={
++            CONNECTOR_OPENTABLE: ConnectorReadResult(ok=True, payload={"ok": True}),
++        }
++    )
++    event_store = InMemoryEventLogStore()
++    service = ConnectorAuthService(
++        secret_manager=secret_manager,
++        status_store=status_store,
++        read_client=read_client,
++        event_store=event_store,
++    )
++
++    status = service.authorize_connector(
++        tenant_id="tenant-1",
++        connector_name=CONNECTOR_OPENTABLE,
++        external_account_id="acct-1",
++        credentials={"access_token": "secret-token"},
++        now_utc=now,
++    )
++
++    assert status.status == CONNECTOR_STATUS_HEALTHY
++    assert status.last_success_at == now
++    assert status.secret_ref in secret_manager.list_refs()
++
++    stored = status_store.get(
++        tenant_id="tenant-1",
++        connector_name=CONNECTOR_OPENTABLE,
++        external_account_id="acct-1",
++    )
++    assert stored == status
++
++    events = event_store.list_all()
++    assert len(events) == 1
++    assert events[0].event_type == "connector.auth.succeeded"
++    assert "access_token" not in events[0].payload
++
++    queries = read_client.list_queries()
++    assert queries
++    connector_name, query, credentials = queries[0]
++    assert connector_name == CONNECTOR_OPENTABLE
++    assert query == health_check_query(CONNECTOR_OPENTABLE)
++    assert credentials["access_token"] == "secret-token"
++
++
++def test_connector_auth_failure_records_status_and_event() -> None:
++    now = datetime(2026, 1, 1, 9, 5, 0, tzinfo=timezone.utc)
++    secret_manager = InMemorySecretManager()
++    status_store = InMemoryConnectorStatusStore()
++    read_client = InMemoryConnectorReadClient(
++        outcomes={
++            CONNECTOR_OPENTABLE: ConnectorReadResult(
++                ok=False, payload=None, failure_reason="invalid_credentials"
++            ),
++        }
++    )
++    event_store = InMemoryEventLogStore()
++    service = ConnectorAuthService(
++        secret_manager=secret_manager,
++        status_store=status_store,
++        read_client=read_client,
++        event_store=event_store,
++    )
++
++    status = service.authorize_connector(
++        tenant_id="tenant-1",
++        connector_name=CONNECTOR_OPENTABLE,
++        external_account_id="acct-1",
++        credentials={"access_token": "bad-token"},
++        now_utc=now,
++    )
++
++    assert status.status == CONNECTOR_STATUS_UNHEALTHY
++    assert status.failure_reason == "invalid_credentials"
++    assert status.last_success_at is None
++
++    events = event_store.list_all()
++    assert len(events) == 1
++    assert events[0].event_type == "connector.auth.failed"
++
++
++def test_daily_health_check_uses_existing_secret() -> None:
++    now = datetime(2026, 1, 2, 8, 0, 0, tzinfo=timezone.utc)
++    secret_manager = InMemorySecretManager()
++    status_store = InMemoryConnectorStatusStore()
++    read_client = InMemoryConnectorReadClient(
++        outcomes={
++            CONNECTOR_OPENTABLE: ConnectorReadResult(ok=True, payload={"ok": True}),
++        }
++    )
++
++    secret = secret_manager.store(
++        tenant_id="tenant-1",
++        connector_name=CONNECTOR_OPENTABLE,
++        external_account_id="acct-1",
++        payload={"access_token": "stored-token"},
++        created_at=now,
++    )
++    status_store.upsert(
++        ConnectorStatus(
++            tenant_id="tenant-1",
++            connector_name=CONNECTOR_OPENTABLE,
++            external_account_id="acct-1",
++            status=CONNECTOR_STATUS_UNHEALTHY,
++            last_success_at=None,
++            last_checked_at=now,
++            failure_reason="previous_failure",
++            secret_ref=secret.secret_ref,
++        )
++    )
++    initial_refs = set(secret_manager.list_refs())
++
++    results = run_daily_connector_health_checks(
++        secret_manager=secret_manager,
++        status_store=status_store,
++        read_client=read_client,
++        tenant_ids=["tenant-1"],
++        now_utc=now,
++    )
++
++    assert set(secret_manager.list_refs()) == initial_refs
++    assert results
++    assert results[0].secret_ref == secret.secret_ref
+
+
+thinking
+**Checking status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 61ms:
+ M .ralph/runs/run-20260128-153842-53596-iter-1.log
+file update:
+diff --git a/hospo_os/onboarding/connectors.py b/hospo_os/onboarding/connectors.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..337ec93814014294ef74a1f2d50733828c6c7779
+--- /dev/null
++++ b/hospo_os/onboarding/connectors.py
+@@ -0,0 +1,315 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, replace
++from datetime import datetime, timezone
++from typing import Any, Iterable, Mapping
++from uuid import uuid4
++
++from hospo_os.event_log import EventLogEntry, EventLogStore
++from hospo_os.onboarding.state_machine import build_connector_auth_idempotency_key
++from hospo_os.storage.secrets import SecretManager, SecretNotFoundError
++
++CONNECTOR_OPENTABLE = "opentable"
++CONNECTOR_TOAST = "toast"
++CONNECTOR_XERO = "xero"
++SUPPORTED_CONNECTORS = {
++    CONNECTOR_OPENTABLE,
++    CONNECTOR_TOAST,
++    CONNECTOR_XERO,
++}
++
++CONNECTOR_STATUS_HEALTHY = "healthy"
++CONNECTOR_STATUS_UNHEALTHY = "unhealthy"
++
++
++@dataclass(frozen=True)
++class ConnectorHealthQuery:
++    name: str
++    statement: str
++
++
++HEALTH_CHECK_QUERIES: dict[str, ConnectorHealthQuery] = {
++    CONNECTOR_OPENTABLE: ConnectorHealthQuery(
++        name="opentable.reservations.sample",
++        statement="GET /reservations?limit=1",
++    ),
++    CONNECTOR_TOAST: ConnectorHealthQuery(
++        name="toast.orders.sample",
++        statement="GET /orders?limit=1",
++    ),
++    CONNECTOR_XERO: ConnectorHealthQuery(
++        name="xero.organisations.sample",
++        statement="GET /organisations",
++    ),
++}
++
++
++def health_check_query(connector_name: str) -> ConnectorHealthQuery:
++    query = HEALTH_CHECK_QUERIES.get(connector_name)
++    if not query:
++        raise ValueError(f"Unsupported connector: {connector_name}")
++    return query
++
++
++@dataclass(frozen=True)
++class ConnectorReadResult:
++    ok: bool
++    payload: Mapping[str, Any] | None
++    failure_reason: str | None = None
++
++
++class ConnectorReadClient:
++    def run_read_query(
++        self,
++        *,
++        connector_name: str,
++        credentials: Mapping[str, Any],
++        query: ConnectorHealthQuery,
++    ) -> ConnectorReadResult:
++        raise NotImplementedError
++
++
++class InMemoryConnectorReadClient(ConnectorReadClient):
++    def __init__(self, outcomes: Mapping[str, ConnectorReadResult] | None = None) -> None:
++        self._outcomes = dict(outcomes) if outcomes else {}
++        self._queries: list[tuple[str, ConnectorHealthQuery, Mapping[str, Any]]] = []
++
++    def run_read_query(
++        self,
++        *,
++        connector_name: str,
++        credentials: Mapping[str, Any],
++        query: ConnectorHealthQuery,
++    ) -> ConnectorReadResult:
++        self._queries.append((connector_name, query, dict(credentials)))
++        return self._outcomes.get(
++            connector_name, ConnectorReadResult(ok=True, payload={"sample": True})
++        )
++
++    def list_queries(self) -> list[tuple[str, ConnectorHealthQuery, Mapping[str, Any]]]:
++        return list(self._queries)
++
++
++@dataclass(frozen=True)
++class ConnectorStatus:
++    tenant_id: str
++    connector_name: str
++    external_account_id: str
++    status: str
++    last_success_at: datetime | None
++    last_checked_at: datetime
++    failure_reason: str | None
++    secret_ref: str
++
++    def as_dict(self) -> dict[str, Any]:
++        return {
++            "tenant_id": self.tenant_id,
++            "connector_name": self.connector_name,
++            "external_account_id": self.external_account_id,
++            "status": self.status,
++            "last_success_at": self.last_success_at.isoformat() if self.last_success_at else None,
++            "last_checked_at": self.last_checked_at.isoformat(),
++            "failure_reason": self.failure_reason,
++            "secret_ref": self.secret_ref,
++        }
++
++
++class ConnectorStatusStore:
++    def upsert(self, status: ConnectorStatus) -> ConnectorStatus:
++        raise NotImplementedError
++
++    def get(
++        self, *, tenant_id: str, connector_name: str, external_account_id: str
++    ) -> ConnectorStatus | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[ConnectorStatus]:
++        raise NotImplementedError
++
++    def list_for_tenant(self, tenant_id: str) -> list[ConnectorStatus]:
++        raise NotImplementedError
++
++
++class InMemoryConnectorStatusStore(ConnectorStatusStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str, str], ConnectorStatus] = {}
++
++    def upsert(self, status: ConnectorStatus) -> ConnectorStatus:
++        key = (status.tenant_id, status.connector_name, status.external_account_id)
++        existing = self._records.get(key)
++        resolved = status
++        if existing and status.last_success_at is None:
++            resolved = replace(status, last_success_at=existing.last_success_at)
++        self._records[key] = resolved
++        return resolved
++
++    def get(
++        self, *, tenant_id: str, connector_name: str, external_account_id: str
++    ) -> ConnectorStatus | None:
++        return self._records.get((tenant_id, connector_name, external_account_id))
++
++    def list_all(self) -> list[ConnectorStatus]:
++        return list(self._records.values())
++
++    def list_for_tenant(self, tenant_id: str) -> list[ConnectorStatus]:
++        return [record for record in self._records.values() if record.tenant_id == tenant_id]
++
++
++class ConnectorAuthService:
++    def __init__(
++        self,
++        *,
++        secret_manager: SecretManager,
++        status_store: ConnectorStatusStore,
++        read_client: ConnectorReadClient,
++        event_store: EventLogStore | None = None,
++    ) -> None:
++        self._secret_manager = secret_manager
++        self._status_store = status_store
++        self._read_client = read_client
++        self._event_store = event_store
++
++    def authorize_connector(
++        self,
++        *,
++        tenant_id: str,
++        connector_name: str,
++        external_account_id: str,
++        credentials: Mapping[str, Any],
++        now_utc: datetime | None = None,
++    ) -> ConnectorStatus:
++        _validate_connector(connector_name)
++        now = now_utc or datetime.now(timezone.utc)
++        secret = self._secret_manager.store(
++            tenant_id=tenant_id,
++            connector_name=connector_name,
++            external_account_id=external_account_id,
++            payload=credentials,
++            created_at=now,
++        )
++        status = _run_health_check(
++            tenant_id=tenant_id,
++            connector_name=connector_name,
++            external_account_id=external_account_id,
++            secret_ref=secret.secret_ref,
++            secret_manager=self._secret_manager,
++            read_client=self._read_client,
++            status_store=self._status_store,
++            now=now,
++        )
++        self._emit_auth_event(status=status, now=now)
++        return status
++
++    def _emit_auth_event(self, *, status: ConnectorStatus, now: datetime) -> None:
++        if not self._event_store:
++            return
++        event_type = (
++            "connector.auth.succeeded"
++            if status.status == CONNECTOR_STATUS_HEALTHY
++            else "connector.auth.failed"
++        )
++        base_key = build_connector_auth_idempotency_key(
++            status.tenant_id,
++            status.connector_name,
++            status.external_account_id,
++        )
++        idempotency_key = f"{base_key}:WF-ONB-CONNECTOR-AUTH"
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=status.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=status.external_account_id,
++            correlation_id=None,
++            idempotency_key=idempotency_key,
++            payload={
++                "connector_name": status.connector_name,
++                "external_account_id": status.external_account_id,
++                "status": status.status,
++                "failure_reason": status.failure_reason,
++                "secret_ref": status.secret_ref,
++            },
++        )
++        self._event_store.record(event)
++
++
++def run_daily_connector_health_checks(
++    *,
++    secret_manager: SecretManager,
++    status_store: ConnectorStatusStore,
++    read_client: ConnectorReadClient,
++    tenant_ids: Iterable[str] | None = None,
++    now_utc: datetime | None = None,
++) -> list[ConnectorStatus]:
++    now = now_utc or datetime.now(timezone.utc)
++    if tenant_ids is None:
++        records = status_store.list_all()
++    else:
++        tenant_set = set(tenant_ids)
++        records = [record for record in status_store.list_all() if record.tenant_id in tenant_set]
++    updated: list[ConnectorStatus] = []
++    for record in records:
++        refreshed = _run_health_check(
++            tenant_id=record.tenant_id,
++            connector_name=record.connector_name,
++            external_account_id=record.external_account_id,
++            secret_ref=record.secret_ref,
++            secret_manager=secret_manager,
++            read_client=read_client,
++            status_store=status_store,
++            now=now,
++        )
++        updated.append(refreshed)
++    return updated
++
++
++def _run_health_check(
++    *,
++    tenant_id: str,
++    connector_name: str,
++    external_account_id: str,
++    secret_ref: str,
++    secret_manager: SecretManager,
++    read_client: ConnectorReadClient,
++    status_store: ConnectorStatusStore,
++    now: datetime,
++) -> ConnectorStatus:
++    failure_reason = None
++    last_success_at: datetime | None = None
++    status_value = CONNECTOR_STATUS_UNHEALTHY
++    try:
++        secret = secret_manager.fetch(secret_ref)
++        query = health_check_query(connector_name)
++        result = read_client.run_read_query(
++            connector_name=connector_name,
++            credentials=secret.payload,
++            query=query,
++        )
++        if result.ok:
++            status_value = CONNECTOR_STATUS_HEALTHY
++            last_success_at = now
++        else:
++            failure_reason = result.failure_reason or "health_check_failed"
++    except SecretNotFoundError:
++        failure_reason = "secret_missing"
++    except Exception as exc:  # noqa: BLE001 - surface connector failures
++        failure_reason = type(exc).__name__
++    status = ConnectorStatus(
++        tenant_id=tenant_id,
++        connector_name=connector_name,
++        external_account_id=external_account_id,
++        status=status_value,
++        last_success_at=last_success_at,
++        last_checked_at=now,
++        failure_reason=failure_reason,
++        secret_ref=secret_ref,
++    )
++    return status_store.upsert(status)
++
++
++def _validate_connector(connector_name: str) -> None:
++    if connector_name not in SUPPORTED_CONNECTORS:
++        raise ValueError(f"Unsupported connector: {connector_name}")
+diff --git a/hospo_os/storage/__init__.py b/hospo_os/storage/__init__.py
+index 2176414ca8e0faf576735c8e9d02bb094919a7ab..c80f67f38a6516b74b690fa06aca1558f46b834e
+--- a/hospo_os/storage/__init__.py
++++ b/hospo_os/storage/__init__.py
+@@ -1,4 +1,5 @@
+ from hospo_os.storage.bq import BqField, BqTable, add_columns_ddls, create_table_ddl, dataset_name
++from hospo_os.storage.secrets import InMemorySecretManager, SecretManager, SecretRecord
+ 
+ __all__ = [
+     "BqField",
+@@ -6,4 +7,7 @@
+     "add_columns_ddls",
+     "create_table_ddl",
+     "dataset_name",
++    "InMemorySecretManager",
++    "SecretManager",
++    "SecretRecord",
+ ]
+diff --git a/hospo_os/storage/secrets.py b/hospo_os/storage/secrets.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9186fd0ffc7cbf0c73a5384430617f6f7c5abf36
+--- /dev/null
++++ b/hospo_os/storage/secrets.py
+@@ -0,0 +1,82 @@
++from __future__ import annotations
++
++from dataclasses import dataclass
++from datetime import datetime, timezone
++from typing import Any, Mapping
++from uuid import uuid4
++
++
++class SecretNotFoundError(KeyError):
++    pass
++
++
++@dataclass(frozen=True)
++class SecretRecord:
++    secret_ref: str
++    tenant_id: str
++    connector_name: str
++    external_account_id: str
++    payload: Mapping[str, Any]
++    created_at: datetime
++
++    def as_dict(self) -> dict[str, Any]:
++        return {
++            "secret_ref": self.secret_ref,
++            "tenant_id": self.tenant_id,
++            "connector_name": self.connector_name,
++            "external_account_id": self.external_account_id,
++            "payload": dict(self.payload),
++            "created_at": self.created_at.isoformat(),
++        }
++
++
++class SecretManager:
++    def store(
++        self,
++        *,
++        tenant_id: str,
++        connector_name: str,
++        external_account_id: str,
++        payload: Mapping[str, Any],
++        created_at: datetime | None = None,
++    ) -> SecretRecord:
++        raise NotImplementedError
++
++    def fetch(self, secret_ref: str) -> SecretRecord:
++        raise NotImplementedError
++
++
++class InMemorySecretManager(SecretManager):
++    def __init__(self) -> None:
++        self._secrets: dict[str, SecretRecord] = {}
++
++    def store(
++        self,
++        *,
++        tenant_id: str,
++        connector_name: str,
++        external_account_id: str,
++        payload: Mapping[str, Any],
++        created_at: datetime | None = None,
++    ) -> SecretRecord:
++        issued_at = created_at or datetime.now(timezone.utc)
++        secret_ref = f"secret://{tenant_id}/{connector_name}/{external_account_id}/{uuid4().hex}"
++        record = SecretRecord(
++            secret_ref=secret_ref,
++            tenant_id=tenant_id,
++            connector_name=connector_name,
++            external_account_id=external_account_id,
++            payload=dict(payload),
++            created_at=issued_at,
++        )
++        self._secrets[secret_ref] = record
++        return record
++
++    def fetch(self, secret_ref: str) -> SecretRecord:
++        record = self._secrets.get(secret_ref)
++        if not record:
++            raise SecretNotFoundError(f"Secret ref not found: {secret_ref}")
++        return record
++
++    def list_refs(self) -> list[str]:
++        return list(self._secrets.keys())
+diff --git a/hospo_os/tests/test_onboarding_connector_health.py b/hospo_os/tests/test_onboarding_connector_health.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f8c7e259fcf470dbf347bdbf0cee8adf4230ea6e
+--- /dev/null
++++ b/hospo_os/tests/test_onboarding_connector_health.py
+@@ -0,0 +1,147 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.event_log import InMemoryEventLogStore
++from hospo_os.onboarding.connectors import (
++    CONNECTOR_OPENTABLE,
++    CONNECTOR_STATUS_HEALTHY,
++    CONNECTOR_STATUS_UNHEALTHY,
++    ConnectorAuthService,
++    ConnectorReadResult,
++    ConnectorStatus,
++    InMemoryConnectorReadClient,
++    InMemoryConnectorStatusStore,
++    health_check_query,
++    run_daily_connector_health_checks,
++)
++from hospo_os.storage.secrets import InMemorySecretManager
++
++
++def test_connector_auth_stores_secret_and_emits_success() -> None:
++    now = datetime(2026, 1, 1, 9, 0, 0, tzinfo=timezone.utc)
++    secret_manager = InMemorySecretManager()
++    status_store = InMemoryConnectorStatusStore()
++    read_client = InMemoryConnectorReadClient(
++        outcomes={
++            CONNECTOR_OPENTABLE: ConnectorReadResult(ok=True, payload={"ok": True}),
++        }
++    )
++    event_store = InMemoryEventLogStore()
++    service = ConnectorAuthService(
++        secret_manager=secret_manager,
++        status_store=status_store,
++        read_client=read_client,
++        event_store=event_store,
++    )
++
++    status = service.authorize_connector(
++        tenant_id="tenant-1",
++        connector_name=CONNECTOR_OPENTABLE,
++        external_account_id="acct-1",
++        credentials={"access_token": "secret-token"},
++        now_utc=now,
++    )
++
++    assert status.status == CONNECTOR_STATUS_HEALTHY
++    assert status.last_success_at == now
++    assert status.secret_ref in secret_manager.list_refs()
++
++    stored = status_store.get(
++        tenant_id="tenant-1",
++        connector_name=CONNECTOR_OPENTABLE,
++        external_account_id="acct-1",
++    )
++    assert stored == status
++
++    events = event_store.list_all()
++    assert len(events) == 1
++    assert events[0].event_type == "connector.auth.succeeded"
++    assert "access_token" not in events[0].payload
++
++    queries = read_client.list_queries()
++    assert queries
++    connector_name, query, credentials = queries[0]
++    assert connector_name == CONNECTOR_OPENTABLE
++    assert query == health_check_query(CONNECTOR_OPENTABLE)
++    assert credentials["access_token"] == "secret-token"
++
++
++def test_connector_auth_failure_records_status_and_event() -> None:
++    now = datetime(2026, 1, 1, 9, 5, 0, tzinfo=timezone.utc)
++    secret_manager = InMemorySecretManager()
++    status_store = InMemoryConnectorStatusStore()
++    read_client = InMemoryConnectorReadClient(
++        outcomes={
++            CONNECTOR_OPENTABLE: ConnectorReadResult(
++                ok=False, payload=None, failure_reason="invalid_credentials"
++            ),
++        }
++    )
++    event_store = InMemoryEventLogStore()
++    service = ConnectorAuthService(
++        secret_manager=secret_manager,
++        status_store=status_store,
++        read_client=read_client,
++        event_store=event_store,
++    )
++
++    status = service.authorize_connector(
++        tenant_id="tenant-1",
++        connector_name=CONNECTOR_OPENTABLE,
++        external_account_id="acct-1",
++        credentials={"access_token": "bad-token"},
++        now_utc=now,
++    )
++
++    assert status.status == CONNECTOR_STATUS_UNHEALTHY
++    assert status.failure_reason == "invalid_credentials"
++    assert status.last_success_at is None
++
++    events = event_store.list_all()
++    assert len(events) == 1
++    assert events[0].event_type == "connector.auth.failed"
++
++
++def test_daily_health_check_uses_existing_secret() -> None:
++    now = datetime(2026, 1, 2, 8, 0, 0, tzinfo=timezone.utc)
++    secret_manager = InMemorySecretManager()
++    status_store = InMemoryConnectorStatusStore()
++    read_client = InMemoryConnectorReadClient(
++        outcomes={
++            CONNECTOR_OPENTABLE: ConnectorReadResult(ok=True, payload={"ok": True}),
++        }
++    )
++
++    secret = secret_manager.store(
++        tenant_id="tenant-1",
++        connector_name=CONNECTOR_OPENTABLE,
++        external_account_id="acct-1",
++        payload={"access_token": "stored-token"},
++        created_at=now,
++    )
++    status_store.upsert(
++        ConnectorStatus(
++            tenant_id="tenant-1",
++            connector_name=CONNECTOR_OPENTABLE,
++            external_account_id="acct-1",
++            status=CONNECTOR_STATUS_UNHEALTHY,
++            last_success_at=None,
++            last_checked_at=now,
++            failure_reason="previous_failure",
++            secret_ref=secret.secret_ref,
++        )
++    )
++    initial_refs = set(secret_manager.list_refs())
++
++    results = run_daily_connector_health_checks(
++        secret_manager=secret_manager,
++        status_store=status_store,
++        read_client=read_client,
++        tenant_ids=["tenant-1"],
++        now_utc=now,
++    )
++
++    assert set(secret_manager.list_refs()) == initial_refs
++    assert results
++    assert results[0].secret_ref == secret.secret_ref
+
+
+
+thinking
+**Reconciling run log commits with final status**
+
+The run log may be modified by multiple commands, requiring staging and committing multiple times; to avoid endless commits, I'll plan to run all modifying commands first, then make a final commit including all changes, postponing commands that update run log until then while ensuring commit hash and status info are captured before or as part of that final commit.
+thinking
+**Planning final commits and status checks**
+
+I've clarified that run log seems updated by internal logging rather than git commands, so I'll commit run log as the final commit, then run `git status` and `git show`; if these commands modify run log, I may need one more commit, but I'll proceed to stage and commit run log now before verifying with these commands.
+exec
+/bin/zsh -lc 'git add .ralph/runs/run-20260128-153842-53596-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
