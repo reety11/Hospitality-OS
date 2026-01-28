@@ -9,7 +9,11 @@ from zoneinfo import ZoneInfo
 from hospo_os.action_hub.config import get_effective_config
 from hospo_os.action_hub.messaging_bindings import ChatBinding, ChatBindingStore
 from hospo_os.cadence_engine.config import get_effective_cadence_config
-from hospo_os.cadence_engine.shift_report_flow import build_shift_report_claim_buttons
+from hospo_os.cadence_engine.shift_report_flow import (
+    ShiftReportFlowService,
+    build_shift_report_claim_buttons,
+    build_shift_report_id,
+)
 from hospo_os.telegram.client import TelegramClient
 
 DAY_INDEX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
@@ -127,6 +131,7 @@ def run_shift_report_prompter(
     telegram_client: TelegramClient,
     chat_bindings: ChatBindingStore,
     prompt_log_store: CadencePromptLogStore,
+    shift_report_flow: ShiftReportFlowService | None = None,
     cadence_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
     effective_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
     now_utc: datetime | None = None,
@@ -135,13 +140,13 @@ def run_shift_report_prompter(
     now = now_utc or datetime.now(timezone.utc)
     cadence_config = _resolve_cadence_config(tenant_id, site_id, cadence_config_provider)
     if not _shift_reports_enabled(cadence_config):
-        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
+        _close_out_prompts_and_reports(now, prompt_log_store, telegram_client, shift_report_flow)
         return []
     effective_config = _resolve_effective_config(tenant_id, site_id, effective_config_provider)
     tz = _resolve_timezone(effective_config)
     service_windows = _service_windows_from_config(effective_config)
     if not service_windows:
-        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
+        _close_out_prompts_and_reports(now, prompt_log_store, telegram_client, shift_report_flow)
         return []
     shift_reports = (
         cadence_config.get("shift_reports") if isinstance(cadence_config, Mapping) else {}
@@ -153,7 +158,7 @@ def run_shift_report_prompter(
 
     targets = _resolve_prompt_targets(chat_bindings, tenant_id, site_id, template_mode)
     if not targets:
-        _unpin_expired_prompts(now, prompt_log_store, telegram_client)
+        _close_out_prompts_and_reports(now, prompt_log_store, telegram_client, shift_report_flow)
         return []
 
     plans = _build_due_prompt_plans(
@@ -214,7 +219,7 @@ def run_shift_report_prompter(
         prompt_log_store.create(record)
         deliveries.append(record)
 
-    _unpin_expired_prompts(now, prompt_log_store, telegram_client)
+    _close_out_prompts_and_reports(now, prompt_log_store, telegram_client, shift_report_flow)
     return deliveries
 
 
@@ -578,6 +583,48 @@ def _unpin_expired_prompts(
         prompt_log_store.update(updated)
 
 
+def _close_out_prompts_and_reports(
+    now_utc: datetime,
+    prompt_log_store: CadencePromptLogStore,
+    telegram_client: TelegramClient,
+    shift_report_flow: ShiftReportFlowService | None,
+) -> None:
+    _unpin_expired_prompts(now_utc, prompt_log_store, telegram_client)
+    if shift_report_flow:
+        _finalize_partial_shift_reports(now_utc, prompt_log_store, shift_report_flow)
+
+
+def _finalize_partial_shift_reports(
+    now_utc: datetime,
+    prompt_log_store: CadencePromptLogStore,
+    shift_report_flow: ShiftReportFlowService,
+) -> None:
+    processed: set[str] = set()
+    for record in prompt_log_store.list_all():
+        if record.prompt_type != PROMPT_TYPE:
+            continue
+        payload = record.payload_json or {}
+        deadline_utc = _parse_datetime(payload.get("deadline_utc"))
+        if not deadline_utc or now_utc < deadline_utc:
+            continue
+        site_id = payload.get("site_id")
+        service_name = payload.get("service_name")
+        service_date = _parse_date(payload.get("service_date"))
+        if not isinstance(site_id, str) or not isinstance(service_name, str) or not service_date:
+            continue
+        report_id = build_shift_report_id(site_id, service_date, service_name)
+        if report_id in processed:
+            continue
+        processed.add(report_id)
+        shift_report_flow.finalize_partial_submission(
+            tenant_id=record.tenant_id,
+            site_id=site_id,
+            service_date=service_date,
+            service_name=service_name,
+            now=now_utc,
+        )
+
+
 def _parse_datetime(value: Any) -> datetime | None:
     if not value:
         return None
@@ -588,6 +635,15 @@ def _parse_datetime(value: Any) -> datetime | None:
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
+
+
+def _parse_date(value: Any) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(str(value))
+    except ValueError:
+        return None
 
 
 def _parse_time(value: Any, default: time) -> time:

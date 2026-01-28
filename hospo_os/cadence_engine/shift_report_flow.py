@@ -4,7 +4,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 from urllib.parse import quote, unquote
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
+from hospo_os.action_hub.messaging_bindings import ChatBindingStore
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError
 from hospo_os.cadence_engine.config import get_effective_cadence_config
@@ -23,6 +25,7 @@ from hospo_os.cadence_engine.voice_transcription import (
     TRANSCRIPTION_STATUS_UNAVAILABLE,
     TranscriptionService,
 )
+from hospo_os.event_log import EventLogEntry, EventLogStore
 from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
 
 CLAIM_CALLBACK_PREFIX = "shift_report_claim"
@@ -32,13 +35,22 @@ SECTION_TYPES = ("single", "foh", "boh")
 REPORT_STATUS_CLAIMED = "claimed"
 REPORT_STATUS_IN_PROGRESS = "in_progress"
 REPORT_STATUS_SUBMITTED = "submitted_final"
+REPORT_STATUS_PARTIAL = "submitted_partial"
 
 SECTION_STATUS_OPEN = "open"
 SECTION_STATUS_CLAIMED = "claimed"
 SECTION_STATUS_IN_PROGRESS = "in_progress"
 SECTION_STATUS_SUBMITTED = "submitted"
+SECTION_STATUS_MISSING = "missing"
 
 DEFAULT_CLAIM_HOLD_MINS = 60
+SUMMARY_CHAT_PURPOSES = (
+    "shift_report_summary",
+    "shift_reports_summary",
+    "shift_report_circulation",
+)
+MAX_SUMMARY_FOLLOWUPS = 3
+MAX_SUMMARY_BULLET_LEN = 140
 
 VOICE_RESPONSE_MODE = "voice"
 TEXT_RESPONSE_MODE = "text"
@@ -269,21 +281,25 @@ class ShiftReportFlowService:
         section_store: ShiftReportSectionStore,
         session_store: ShiftReportSessionStore,
         telegram_client: TelegramClient | None,
+        chat_bindings: ChatBindingStore | None = None,
         identity_store: IdentityStore,
         audit_log: AuditLogStore,
         cadence_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
         metrics_provider: ShiftReportMetricsProvider | None = None,
         transcription_service: TranscriptionService | None = None,
+        event_store: EventLogStore | None = None,
     ) -> None:
         self._report_store = report_store
         self._section_store = section_store
         self._session_store = session_store
         self._telegram = telegram_client
+        self._chat_bindings = chat_bindings
         self._identity_store = identity_store
         self._audit_log = audit_log
         self._cadence_config_provider = cadence_config_provider or get_effective_cadence_config
         self._metrics_provider = metrics_provider
         self._transcription_service = transcription_service
+        self._event_store = event_store
 
     def handle_claim_callback(
         self,
@@ -722,6 +738,122 @@ class ShiftReportFlowService:
             "shift_report_id": request.shift_report_id,
             "section_id": request.section_id,
             "module_id": request.module_id,
+        }
+
+    def finalize_partial_submission(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str,
+        service_date: date,
+        service_name: str,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        now_utc = _ensure_utc(now)
+        shift_report_id = build_shift_report_id(site_id, service_date, service_name)
+        report = self._report_store.get(tenant_id, shift_report_id)
+        if not report:
+            return {"status": "not_found", "shift_report_id": shift_report_id}
+        if report.submitted_at:
+            return {"status": "already_submitted", "shift_report_id": shift_report_id}
+        if report.template_mode != "foh_boh_split":
+            return {"status": "not_split", "shift_report_id": shift_report_id}
+
+        sections = self._section_store.list_by_shift_report(tenant_id, shift_report_id)
+        submitted_sections = [
+            section for section in sections if section.status == SECTION_STATUS_SUBMITTED
+        ]
+        submitted_types = {section.section_type for section in submitted_sections}
+        required = {"foh", "boh"}
+        if not submitted_types:
+            return {"status": "no_submissions", "shift_report_id": shift_report_id}
+        if required.issubset(submitted_types):
+            return {"status": "already_complete", "shift_report_id": shift_report_id}
+
+        missing_sections = sorted(required.difference(submitted_types))
+        module_answers: dict[str, Any] = {
+            section.section_type: _normalise_module_answers(section.module_answers_json)
+            for section in submitted_sections
+        }
+        for missing in missing_sections:
+            module_answers[missing] = {
+                "missing": True,
+                "missing_reason": "deadline_passed",
+                "missing_at": now_utc.isoformat(),
+            }
+            existing = self._section_store.get(tenant_id, shift_report_id, missing)
+            if existing:
+                missing_section = ShiftReportSection(
+                    tenant_id=existing.tenant_id,
+                    shift_report_id=existing.shift_report_id,
+                    section_id=existing.section_id,
+                    section_type=existing.section_type,
+                    status=SECTION_STATUS_MISSING,
+                    claimed_by_user_id=existing.claimed_by_user_id,
+                    claimed_at=existing.claimed_at,
+                    started_at=existing.started_at,
+                    submitted_at=existing.submitted_at,
+                    module_answers_json=existing.module_answers_json,
+                    followups_text=existing.followups_text,
+                    audio_refs_json=existing.audio_refs_json,
+                    prompt_chat_id=existing.prompt_chat_id,
+                    claim_hold_mins=existing.claim_hold_mins,
+                    claim_hold_notified_at=existing.claim_hold_notified_at,
+                )
+                self._section_store.update(missing_section)
+            else:
+                self._section_store.create(
+                    ShiftReportSection(
+                        tenant_id=tenant_id,
+                        shift_report_id=shift_report_id,
+                        section_id=missing,
+                        section_type=missing,
+                        status=SECTION_STATUS_MISSING,
+                        claimed_by_user_id=None,
+                        claimed_at=None,
+                        started_at=None,
+                        submitted_at=None,
+                        module_answers_json=None,
+                        followups_text=None,
+                        audio_refs_json=None,
+                        prompt_chat_id=None,
+                        claim_hold_mins=DEFAULT_CLAIM_HOLD_MINS,
+                        claim_hold_notified_at=None,
+                    )
+                )
+
+        followups_text = _combine_followups(submitted_sections)
+        evidence_bundle = _build_shift_report_evidence_bundle(
+            report.shift_report_id,
+            module_answers,
+            now_utc,
+        )
+        updated_report = ShiftReportInstance(
+            tenant_id=report.tenant_id,
+            shift_report_id=report.shift_report_id,
+            site_id=report.site_id,
+            service_date=report.service_date,
+            service_name=report.service_name,
+            template_mode=report.template_mode,
+            status=REPORT_STATUS_PARTIAL,
+            created_at=report.created_at,
+            created_by_user_id=report.created_by_user_id,
+            submitted_at=now_utc,
+            module_answers_json=module_answers,
+            followups_text=followups_text,
+            evidence_bundle_json=evidence_bundle,
+        )
+        self._report_store.update(updated_report)
+        self._handle_final_submission(
+            report=updated_report,
+            sections=submitted_sections,
+            now=now_utc,
+            missing_sections=missing_sections,
+        )
+        return {
+            "status": "submitted_partial",
+            "shift_report_id": shift_report_id,
+            "missing_sections": missing_sections,
         }
 
     def _capture_module_answer(
@@ -1348,6 +1480,17 @@ class ShiftReportFlowService:
             )
         if updated_report != report:
             self._report_store.update(updated_report)
+            submitted_sections = (
+                [sec for sec in sections if sec.status == SECTION_STATUS_SUBMITTED]
+                if report.template_mode == "foh_boh_split"
+                else [updated_section]
+            )
+            self._handle_final_submission(
+                report=updated_report,
+                sections=submitted_sections,
+                now=now,
+                missing_sections=[],
+            )
 
         self._session_store.consume(report.tenant_id, actor_id)
         self._send_dm(actor_id, "Shift report submitted. Thanks!")
@@ -1495,6 +1638,173 @@ class ShiftReportFlowService:
             self._telegram.send_message(chat_id=str(chat_id), text=text)
         except Exception:
             return
+
+    def _handle_final_submission(
+        self,
+        *,
+        report: ShiftReportInstance,
+        sections: list[ShiftReportSection],
+        now: datetime,
+        missing_sections: list[str],
+    ) -> None:
+        summary = _build_shift_report_summary(
+            report=report,
+            sections=sections,
+            missing_sections=missing_sections,
+        )
+        summary_recipients = self._send_shift_report_summary(
+            report=report,
+            summary=summary,
+        )
+        if missing_sections:
+            self._notify_gm_partial(
+                report=report,
+                missing_sections=missing_sections,
+                summary_recipient_ids=summary_recipients,
+            )
+        self._emit_shift_report_event(
+            report=report,
+            sections=sections,
+            summary=summary,
+            now=now,
+            missing_sections=missing_sections,
+        )
+        self._log_audit(
+            tenant_id=report.tenant_id,
+            site_id=report.site_id,
+            actor_id=report.created_by_user_id,
+            action="shift_report_finalised",
+            status="partial" if missing_sections else "success",
+            message=None,
+            payload={
+                "shift_report_id": report.shift_report_id,
+                "status": report.status,
+                "missing_sections": missing_sections,
+            },
+        )
+
+    def _send_shift_report_summary(
+        self,
+        *,
+        report: ShiftReportInstance,
+        summary: str,
+    ) -> set[str]:
+        sent: set[str] = set()
+        group_chat_id = self._resolve_summary_group_chat_id(report.tenant_id, report.site_id)
+        if group_chat_id:
+            self._send_group_message(group_chat_id, summary)
+            return sent
+        roles = self._resolve_circulation_roles(report.tenant_id, report.site_id)
+        for role in roles:
+            bindings = self._identity_store.find_all_by_role(
+                tenant_id=report.tenant_id,
+                role=role,
+                site_id=report.site_id,
+            )
+            for binding in bindings:
+                if binding.telegram_user_id in sent:
+                    continue
+                self._send_dm(binding.telegram_user_id, summary)
+                sent.add(binding.telegram_user_id)
+        return sent
+
+    def _notify_gm_partial(
+        self,
+        *,
+        report: ShiftReportInstance,
+        missing_sections: list[str],
+        summary_recipient_ids: set[str],
+    ) -> None:
+        gm_binding = self._identity_store.find_first_by_role(
+            tenant_id=report.tenant_id,
+            role="GM",
+            site_id=report.site_id,
+        )
+        if not gm_binding:
+            return
+        if gm_binding.telegram_user_id in summary_recipient_ids:
+            return
+        label = ", ".join(section.upper() for section in missing_sections)
+        message = (
+            f"Shift report partial at deadline for {report.service_name} "
+            f"{report.service_date.isoformat()}. Missing section(s): {label}."
+        )
+        self._send_dm(gm_binding.telegram_user_id, message)
+
+    def _resolve_circulation_roles(self, tenant_id: str, site_id: str) -> list[str]:
+        try:
+            config = self._cadence_config_provider(tenant_id, site_id)
+        except Exception:
+            return []
+        circulation = config.get("circulation") if isinstance(config, Mapping) else None
+        circulation = circulation if isinstance(circulation, Mapping) else {}
+        roles = circulation.get("shift_report_recipient_roles")
+        if not isinstance(roles, list):
+            return []
+        return [str(role) for role in roles if isinstance(role, str) and role.strip()]
+
+    def _resolve_summary_group_chat_id(self, tenant_id: str, site_id: str) -> str | None:
+        if not self._chat_bindings:
+            return None
+        purposes = {purpose.lower() for purpose in SUMMARY_CHAT_PURPOSES}
+        for binding in self._chat_bindings.list_all():
+            if binding.tenant_id != tenant_id:
+                continue
+            if binding.site_id != site_id:
+                continue
+            if binding.provider != "telegram":
+                continue
+            if binding.chat_purpose.lower() in purposes:
+                return binding.chat_id
+        return None
+
+    def _emit_shift_report_event(
+        self,
+        *,
+        report: ShiftReportInstance,
+        sections: list[ShiftReportSection],
+        summary: str,
+        now: datetime,
+        missing_sections: list[str],
+    ) -> None:
+        if not self._event_store:
+            return
+        followups = _extract_followups(report, sections)
+        payload: dict[str, Any] = {
+            "schema": "hospo_os.shift_report_followups_envelope.v0_1",
+            "source_type": "shift_report",
+            "source_id": report.shift_report_id,
+            "shift_report_id": report.shift_report_id,
+            "site_id": report.site_id,
+            "service_date": report.service_date.isoformat(),
+            "service_name": report.service_name,
+            "period": {
+                "service_date": report.service_date.isoformat(),
+                "service_name": report.service_name,
+                "week_start_date": None,
+            },
+            "followups": followups,
+            "context": {
+                "report_summary": summary,
+                "report_status": report.status,
+                "missing_sections": missing_sections,
+            },
+            "to_agent": "action_hub",
+        }
+        event = EventLogEntry(
+            event_id=str(uuid4()),
+            event_type="shift_report.submitted",
+            occurred_at=now,
+            received_at=now,
+            tenant_id=report.tenant_id,
+            site_id=report.site_id,
+            source_system="cadence_engine",
+            source_record_id=report.shift_report_id,
+            correlation_id=report.shift_report_id,
+            idempotency_key=f"shift_report.submitted:{report.shift_report_id}",
+            payload=payload,
+        )
+        self._event_store.record(event)
 
     def _log_audit(
         self,
@@ -1932,3 +2242,147 @@ def _build_shift_report_evidence_bundle(
         "metrics": metrics,
         "generated_at": now.isoformat(),
     }
+
+
+def _extract_followups(
+    report: ShiftReportInstance,
+    sections: list[ShiftReportSection],
+) -> list[dict[str, Any]]:
+    followups: list[dict[str, Any]] = []
+    sorted_sections = sorted(sections, key=lambda section: section.section_type)
+    for section in sorted_sections:
+        answers = _normalise_module_answers(section.module_answers_json)
+        answer = answers.get("followups_actions")
+        if not isinstance(answer, Mapping):
+            continue
+        bullets = answer.get("bullets")
+        if not isinstance(bullets, list):
+            bullets = _parse_followup_bullets(str(answer.get("response_text") or ""))
+        attachments = _build_followup_attachments(answer)
+        created_at = answer.get("entered_at")
+        if not isinstance(created_at, str) and section.submitted_at:
+            created_at = section.submitted_at.isoformat()
+        for index, bullet in enumerate(bullets):
+            if not isinstance(bullet, str):
+                continue
+            cleaned = bullet.strip()
+            if not cleaned:
+                continue
+            bullet_id = _followup_bullet_id(
+                report.shift_report_id,
+                section.section_type,
+                index,
+                cleaned,
+            )
+            followups.append(
+                {
+                    "bullet_id": bullet_id,
+                    "followup_bullet_id": bullet_id,
+                    "bullet_index": index + 1,
+                    "bullet_text": cleaned,
+                    "text": cleaned,
+                    "entered_by_user_id": section.claimed_by_user_id,
+                    "section_type": section.section_type,
+                    "created_at": created_at,
+                    "captured_at_utc": created_at,
+                    "attachments": attachments,
+                }
+            )
+    return followups
+
+
+def _build_followup_attachments(answer: Mapping[str, Any]) -> list[dict[str, Any]]:
+    attachments = answer.get("attachments")
+    if not isinstance(attachments, list):
+        return []
+    payloads: list[dict[str, Any]] = []
+    for uri in attachments:
+        if not isinstance(uri, str) or not uri.strip():
+            continue
+        payloads.append(
+            {
+                "attachment_id": _followup_attachment_id(uri),
+                "source": "SHIFT_REPORT",
+                "storage_uri": uri,
+            }
+        )
+    return payloads
+
+
+def _followup_attachment_id(uri: str) -> str:
+    base = f"shift_report_attachment:{uri.strip()}"
+    return f"att_{uuid5(NAMESPACE_URL, base).hex}"
+
+
+def _followup_bullet_id(
+    shift_report_id: str,
+    section_type: str,
+    index: int,
+    text: str,
+) -> str:
+    normalized = " ".join(text.lower().split())
+    base = f"{shift_report_id}:{section_type}:{index}:{normalized}"
+    return f"fu_{uuid5(NAMESPACE_URL, base).hex}"
+
+
+def _build_shift_report_summary(
+    *,
+    report: ShiftReportInstance,
+    sections: list[ShiftReportSection],
+    missing_sections: list[str],
+) -> str:
+    status_label = "PARTIAL" if missing_sections else "SUBMITTED"
+    lines = [
+        f"Shift report {status_label}: {report.service_name} {report.service_date.isoformat()}",
+        f"Site: {report.site_id}",
+    ]
+    metrics_line = _metrics_summary_line(sections)
+    if metrics_line:
+        lines.append(metrics_line)
+    if missing_sections:
+        label = ", ".join(section.upper() for section in missing_sections)
+        lines.append(f"Missing section(s): {label}")
+    followups = _extract_followups(report, sections)
+    if followups:
+        lines.append(f"Follow ups ({len(followups)}):")
+        for item in followups[:MAX_SUMMARY_FOLLOWUPS]:
+            section_label = item.get("section_type")
+            prefix = ""
+            if section_label and str(section_label).lower() != "single":
+                prefix = f"{str(section_label).upper()}: "
+            text = _truncate_text(str(item.get("bullet_text") or ""), MAX_SUMMARY_BULLET_LEN)
+            lines.append(f"- {prefix}{text}")
+    else:
+        lines.append("Follow ups: none")
+    return "\n".join(lines)
+
+
+def _metrics_summary_line(sections: list[ShiftReportSection]) -> str | None:
+    for section in sorted(sections, key=lambda item: item.section_type):
+        answers = _normalise_module_answers(section.module_answers_json)
+        for answer in answers.values():
+            if not isinstance(answer, Mapping):
+                continue
+            metrics = answer.get("metrics")
+            if not isinstance(metrics, Mapping):
+                continue
+            covers = _format_metric(metrics.get("covers"))
+            sales = _format_metric(metrics.get("sales_gbp"))
+            bookings = _format_metric(metrics.get("bookings"))
+            weather = _format_metric(metrics.get("weather"))
+            return (
+                f"Covers: {covers} | Sales: {sales} | " f"Bookings: {bookings} | Weather: {weather}"
+            )
+    return None
+
+
+def _format_metric(value: Any) -> str:
+    if value is None:
+        return "n/a"
+    return str(value)
+
+
+def _truncate_text(text: str, max_len: int) -> str:
+    if len(text) <= max_len:
+        return text
+    return text[: max_len - 3].rstrip() + "..."

@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Any, Callable, Mapping
 
+from hospo_os.action_hub.candidates import InMemoryCandidateStore
+from hospo_os.action_hub.shift_reports import ShiftReportFollowupsService
 from hospo_os.audit_log import InMemoryAuditLogStore
 from hospo_os.auth.identity import IdentityStore
 from hospo_os.cadence_engine.shift_report_flow import (
@@ -24,6 +26,7 @@ from hospo_os.cadence_engine.voice_transcription import (
     TRANSCRIPTION_STATUS_FAILED,
     InMemoryTranscriptionService,
 )
+from hospo_os.event_log import InMemoryEventLogStore
 from hospo_os.telegram.client import InMemoryTelegramClient
 
 
@@ -58,6 +61,7 @@ def _build_flow(
         Callable[[str, str, date, str], ShiftReportMetricsSnapshot | None] | None
     ) = None,
     transcription_service: Any | None = None,
+    event_store: InMemoryEventLogStore | None = None,
 ) -> ShiftReportFlowService:
     return ShiftReportFlowService(
         report_store=report_store or InMemoryShiftReportStore(),
@@ -69,6 +73,7 @@ def _build_flow(
         cadence_config_provider=cadence_config_provider,
         metrics_provider=metrics_provider,
         transcription_service=transcription_service,
+        event_store=event_store,
     )
 
 
@@ -851,3 +856,107 @@ def test_shift_report_voice_rerecord_limited_to_one() -> None:
     )
     assert denied["status"] == "denied"
     assert denied["reason"] == "rerecord_limit"
+
+
+def test_shift_report_submission_circulates_summary_and_emits_event() -> None:
+    identity = IdentityStore()
+    identity.issue_invite(
+        token="invite-gm",
+        tenant_id="tenant-1",
+        roles=("GM",),
+        site_ids=("site-1",),
+        created_by="system",
+    )
+    identity.claim_invite("invite-gm", "42", "hospo-42")
+    identity.issue_invite(
+        token="invite-owner",
+        tenant_id="tenant-1",
+        roles=("Owner",),
+        site_ids=("site-1",),
+        created_by="system",
+    )
+    identity.claim_invite("invite-owner", "84", "hospo-84")
+
+    telegram = InMemoryTelegramClient()
+    report_store = InMemoryShiftReportStore()
+    section_store = InMemoryShiftReportSectionStore()
+    session_store = InMemoryShiftReportSessionStore()
+    event_store = InMemoryEventLogStore()
+
+    def config_provider(_tenant_id: str, _site_id: str) -> dict[str, Any]:
+        config = _cadence_module_config(["service_overview", "followups_actions"])
+        config["circulation"] = {"shift_report_recipient_roles": ["GM", "Owner"]}
+        return config
+
+    flow = _build_flow(
+        identity=identity,
+        telegram=telegram,
+        report_store=report_store,
+        section_store=section_store,
+        session_store=session_store,
+        cadence_config_provider=config_provider,
+        event_store=event_store,
+    )
+
+    callback_data = build_shift_report_claim_callback(
+        site_id="site-1",
+        service_date=date(2026, 1, 26),
+        service_name="dinner",
+        section_type="single",
+    )
+    flow.handle_claim_callback(
+        tenant_id="tenant-1",
+        site_id=None,
+        actor_id="42",
+        chat_id="-100",
+        callback_data=callback_data,
+        now=datetime(2026, 1, 26, 22, 30, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="start",
+        now=datetime(2026, 1, 26, 22, 31, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="All good",
+        now=datetime(2026, 1, 26, 22, 32, tzinfo=timezone.utc),
+    )
+    flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="Fix fridge\nOrder wine",
+        now=datetime(2026, 1, 26, 22, 33, tzinfo=timezone.utc),
+    )
+    submit = flow.handle_dm_message(
+        tenant_id="tenant-1",
+        actor_id="42",
+        site_id="site-1",
+        text="submit",
+        now=datetime(2026, 1, 26, 22, 34, tzinfo=timezone.utc),
+    )
+    assert submit
+    assert submit["status"] == "submitted"
+
+    messages = telegram.list_sent()
+    assert any(message.chat_id == "84" and "Shift report" in message.text for message in messages)
+
+    events = event_store.list_all()
+    assert len(events) == 1
+    event_payload = events[0].as_dict()
+    followups = event_payload["payload"]["followups"]
+    assert any(item["bullet_text"] == "Fix fridge" for item in followups)
+
+    candidate_store = InMemoryCandidateStore()
+    audit_log = InMemoryAuditLogStore()
+    service = ShiftReportFollowupsService(
+        candidate_store=candidate_store,
+        audit_log=audit_log,
+    )
+    service.handle_event(event_payload)
+    assert candidate_store.list_all()

@@ -135,3 +135,22 @@ class IdentityStore:
             if normalized in role_set:
                 return binding
         return None
+
+    def find_all_by_role(
+        self,
+        *,
+        tenant_id: str,
+        role: str,
+        site_id: str | None = None,
+    ) -> list[UserBinding]:
+        normalized = normalize_role(role)
+        matches: list[UserBinding] = []
+        for binding in self._bindings.values():
+            if binding.tenant_id != tenant_id or not binding.active:
+                continue
+            if site_id and binding.site_ids and site_id not in binding.site_ids:
+                continue
+            role_set = {normalize_role(role) for role in binding.roles}
+            if normalized in role_set:
+                matches.append(binding)
+        return matches
