@@ -13484,4 +13484,945 @@ thinking
 
 Deciding to stage and commit the run log now with message "chore(ralph): sync run log" as the final command to keep working tree clean, then avoid any further shell commands to prevent new log changes. I'll capture the commit hash from the commit command’s output instead of running git show afterward.
 exec
-/bin/zsh -lc 'git add .ralph/runs/run-20260128-063815-50821-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/runs/run-20260128-063815-50821-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 81ms:
+
+file update:
+diff --git a/hospo_os/cadence_engine/config.py b/hospo_os/cadence_engine/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e07acb7e82fd45762d3495cc60df5e57961f13f2
+--- /dev/null
++++ b/hospo_os/cadence_engine/config.py
+@@ -0,0 +1,97 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_cadence_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "cadence_engine_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "cadence_engine_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_cadence_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Cadence Engine policy."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("cadence_engine")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.cadence_engine policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("cadence_engine")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.cadence_engine overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_cadence_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    return deep_merge(tenant_policy, site_override)
+diff --git a/hospo_os/onboarding/__init__.py b/hospo_os/onboarding/__init__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..55b9cfbb86b9d686be50c4e91163284d0c842859
+--- /dev/null
++++ b/hospo_os/onboarding/__init__.py
+@@ -0,0 +1,3 @@
++"""Onboarding helpers for generating initial tenant and site config payloads."""
++
++__all__ = []
+diff --git a/hospo_os/onboarding/defaults.py b/hospo_os/onboarding/defaults.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bb3aacffb5474829310db089cd54705e3c926508
+--- /dev/null
++++ b/hospo_os/onboarding/defaults.py
+@@ -0,0 +1,28 @@
++from __future__ import annotations
++
++from typing import Any
++
++from hospo_os.util.deep_merge import deep_merge
++
++
++def build_cadence_engine_site_overrides(
++    prompt_pin_enabled: bool = True,
++) -> dict[str, Any]:
++    """Return default Cadence Engine site overrides for onboarding."""
++    return {
++        "config_version": "0.1",
++        "shift_reports": {"prompt_pin_enabled": prompt_pin_enabled},
++    }
++
++
++def apply_cadence_engine_site_overrides(
++    site_config: dict[str, Any],
++    prompt_pin_enabled: bool = True,
++) -> dict[str, Any]:
++    """Apply default Cadence Engine overrides into a site config payload."""
++    overrides = {
++        "agents": {
++            "cadence_engine": build_cadence_engine_site_overrides(prompt_pin_enabled),
++        }
++    }
++    return deep_merge(site_config, overrides)
+diff --git a/hospo_os/tests/test_cadence_engine_config.py b/hospo_os/tests/test_cadence_engine_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..abd8cd63cc44de5d189bb0d73fbeb01b55fa7155
+--- /dev/null
++++ b/hospo_os/tests/test_cadence_engine_config.py
+@@ -0,0 +1,146 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++from hospo_os.cadence_engine.config import get_effective_cadence_config
++from hospo_os.onboarding.defaults import (
++    apply_cadence_engine_site_overrides,
++    build_cadence_engine_site_overrides,
++)
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _cadence_engine_config(prompt_pin_enabled: bool = False) -> dict:
++    return {
++        "config_version": "0.2",
++        "enabled": True,
++        "shift_reports": {
++            "enabled": True,
++            "prompt_offset_mins": 45,
++            "deadline_time_local": "02:00",
++            "claim_hold_mins": 60,
++            "prompt_pin_enabled": prompt_pin_enabled,
++            "max_modules": 7,
++            "template_mode": "single",
++            "require_followups_module": True,
++            "modules_library": [
++                "service_overview",
++                "guest_feedback",
++                "vip_notes",
++                "incidents",
++                "ops_issues",
++                "boh_quality",
++                "stock_86",
++                "labour_notes",
++                "maintenance",
++                "cash_variances",
++                "followups_actions",
++            ],
++            "default_modules_selected": [
++                "service_overview",
++                "ops_issues",
++                "boh_quality",
++                "followups_actions",
++            ],
++            "reminders": {
++                "enable_dm_nudges": True,
++                "deadline_minus_mins_dm_to_gm": 60,
++                "max_nudges_per_report": 3,
++            },
++            "voice": {
++                "enabled": True,
++                "stt_provider": "faster_whisper_cloudrun",
++                "max_single_clip_seconds": 60,
++                "per_report_audio_seconds_cap": 600,
++                "daily_audio_seconds_cap": 1800,
++                "stt_timeout_seconds": 60,
++                "allow_rerecord": True,
++                "max_rerecords_per_module": 1,
++            },
++        },
++        "forecasting": {
++            "enabled": True,
++            "driver_mode": "covers_x_sph",
++            "granularity": "day_service",
++            "lookback_weeks": 8,
++            "suggestion_use_booking_pace": True,
++            "booking_pace": {
++                "enabled": True,
++                "snapshot_time_local": "06:00",
++                "horizon_days": 14,
++                "pace_lookback_weeks": 12,
++                "min_history_weeks": 6,
++                "fallback_mode": "baseline_only",
++            },
++            "approvals": {
++                "require_approval": False,
++                "approver_roles": ["Owner"],
++            },
++            "targets": {
++                "labour_target_pct_of_sales": None,
++                "cogs_target_pct_of_sales": None,
++            },
++        },
++        "weekly_review": {
++            "enabled": True,
++            "schedule": {"day_of_week": "mon", "time_local": "09:00"},
++            "reviewer_roles": ["Owner"],
++            "approvals": {"require_approval": False, "approver_roles": ["Owner"]},
++            "variance_thresholds": {
++                "sales_pct": 0.05,
++                "covers_pct": 0.05,
++                "sph_pct": 0.05,
++                "labour_pct_points": 5,
++            },
++        },
++    }
++
++
++def test_cadence_engine_config_merge_respects_site_overrides(tmp_path: Path, monkeypatch) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"cadence_engine": _cadence_engine_config(prompt_pin_enabled=False)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {
++            "cadence_engine": {
++                "config_version": "0.1",
++                "shift_reports": {
++                    "prompt_pin_enabled": True,
++                    "prompt_offset_mins": 30,
++                },
++            }
++        },
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    effective = get_effective_cadence_config("tenant-1", "site-1")
++    assert effective["shift_reports"]["prompt_pin_enabled"] is True
++    assert effective["shift_reports"]["prompt_offset_mins"] == 30
++    assert effective["shift_reports"]["max_modules"] == 7
++
++
++def test_onboarding_sets_default_prompt_pin_override() -> None:
++    overrides = build_cadence_engine_site_overrides()
++    assert overrides["shift_reports"]["prompt_pin_enabled"] is True
++
++    overrides_disabled = build_cadence_engine_site_overrides(prompt_pin_enabled=False)
++    assert overrides_disabled["shift_reports"]["prompt_pin_enabled"] is False
++
++    base = {"site_id": "site-1"}
++    applied = apply_cadence_engine_site_overrides(base)
++    assert applied["agents"]["cadence_engine"]["shift_reports"]["prompt_pin_enabled"] is True
+
+
+thinking
+**Committing changes**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): sync run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 74ms:
+[main ed17754] chore(ralph): sync run log
+ 1 file changed, 1240 insertions(+), 1 deletion(-)
+file update:
+diff --git a/hospo_os/cadence_engine/config.py b/hospo_os/cadence_engine/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e07acb7e82fd45762d3495cc60df5e57961f13f2
+--- /dev/null
++++ b/hospo_os/cadence_engine/config.py
+@@ -0,0 +1,97 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_cadence_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "cadence_engine_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "cadence_engine_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_cadence_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Cadence Engine policy."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("cadence_engine")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.cadence_engine policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("cadence_engine")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.cadence_engine overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_cadence_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    return deep_merge(tenant_policy, site_override)
+diff --git a/hospo_os/onboarding/__init__.py b/hospo_os/onboarding/__init__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..55b9cfbb86b9d686be50c4e91163284d0c842859
+--- /dev/null
++++ b/hospo_os/onboarding/__init__.py
+@@ -0,0 +1,3 @@
++"""Onboarding helpers for generating initial tenant and site config payloads."""
++
++__all__ = []
+diff --git a/hospo_os/onboarding/defaults.py b/hospo_os/onboarding/defaults.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bb3aacffb5474829310db089cd54705e3c926508
+--- /dev/null
++++ b/hospo_os/onboarding/defaults.py
+@@ -0,0 +1,28 @@
++from __future__ import annotations
++
++from typing import Any
++
++from hospo_os.util.deep_merge import deep_merge
++
++
++def build_cadence_engine_site_overrides(
++    prompt_pin_enabled: bool = True,
++) -> dict[str, Any]:
++    """Return default Cadence Engine site overrides for onboarding."""
++    return {
++        "config_version": "0.1",
++        "shift_reports": {"prompt_pin_enabled": prompt_pin_enabled},
++    }
++
++
++def apply_cadence_engine_site_overrides(
++    site_config: dict[str, Any],
++    prompt_pin_enabled: bool = True,
++) -> dict[str, Any]:
++    """Apply default Cadence Engine overrides into a site config payload."""
++    overrides = {
++        "agents": {
++            "cadence_engine": build_cadence_engine_site_overrides(prompt_pin_enabled),
++        }
++    }
++    return deep_merge(site_config, overrides)
+diff --git a/hospo_os/tests/test_cadence_engine_config.py b/hospo_os/tests/test_cadence_engine_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..abd8cd63cc44de5d189bb0d73fbeb01b55fa7155
+--- /dev/null
++++ b/hospo_os/tests/test_cadence_engine_config.py
+@@ -0,0 +1,146 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++from hospo_os.cadence_engine.config import get_effective_cadence_config
++from hospo_os.onboarding.defaults import (
++    apply_cadence_engine_site_overrides,
++    build_cadence_engine_site_overrides,
++)
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _cadence_engine_config(prompt_pin_enabled: bool = False) -> dict:
++    return {
++        "config_version": "0.2",
++        "enabled": True,
++        "shift_reports": {
++            "enabled": True,
++            "prompt_offset_mins": 45,
++            "deadline_time_local": "02:00",
++            "claim_hold_mins": 60,
++            "prompt_pin_enabled": prompt_pin_enabled,
++            "max_modules": 7,
++            "template_mode": "single",
++            "require_followups_module": True,
++            "modules_library": [
++                "service_overview",
++                "guest_feedback",
++                "vip_notes",
++                "incidents",
++                "ops_issues",
++                "boh_quality",
++                "stock_86",
++                "labour_notes",
++                "maintenance",
++                "cash_variances",
++                "followups_actions",
++            ],
++            "default_modules_selected": [
++                "service_overview",
++                "ops_issues",
++                "boh_quality",
++                "followups_actions",
++            ],
++            "reminders": {
++                "enable_dm_nudges": True,
++                "deadline_minus_mins_dm_to_gm": 60,
++                "max_nudges_per_report": 3,
++            },
++            "voice": {
++                "enabled": True,
++                "stt_provider": "faster_whisper_cloudrun",
++                "max_single_clip_seconds": 60,
++                "per_report_audio_seconds_cap": 600,
++                "daily_audio_seconds_cap": 1800,
++                "stt_timeout_seconds": 60,
++                "allow_rerecord": True,
++                "max_rerecords_per_module": 1,
++            },
++        },
++        "forecasting": {
++            "enabled": True,
++            "driver_mode": "covers_x_sph",
++            "granularity": "day_service",
++            "lookback_weeks": 8,
++            "suggestion_use_booking_pace": True,
++            "booking_pace": {
++                "enabled": True,
++                "snapshot_time_local": "06:00",
++                "horizon_days": 14,
++                "pace_lookback_weeks": 12,
++                "min_history_weeks": 6,
++                "fallback_mode": "baseline_only",
++            },
++            "approvals": {
++                "require_approval": False,
++                "approver_roles": ["Owner"],
++            },
++            "targets": {
++                "labour_target_pct_of_sales": None,
++                "cogs_target_pct_of_sales": None,
++            },
++        },
++        "weekly_review": {
++            "enabled": True,
++            "schedule": {"day_of_week": "mon", "time_local": "09:00"},
++            "reviewer_roles": ["Owner"],
++            "approvals": {"require_approval": False, "approver_roles": ["Owner"]},
++            "variance_thresholds": {
++                "sales_pct": 0.05,
++                "covers_pct": 0.05,
++                "sph_pct": 0.05,
++                "labour_pct_points": 5,
++            },
++        },
++    }
++
++
++def test_cadence_engine_config_merge_respects_site_overrides(tmp_path: Path, monkeypatch) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"cadence_engine": _cadence_engine_config(prompt_pin_enabled=False)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {
++            "cadence_engine": {
++                "config_version": "0.1",
++                "shift_reports": {
++                    "prompt_pin_enabled": True,
++                    "prompt_offset_mins": 30,
++                },
++            }
++        },
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    effective = get_effective_cadence_config("tenant-1", "site-1")
++    assert effective["shift_reports"]["prompt_pin_enabled"] is True
++    assert effective["shift_reports"]["prompt_offset_mins"] == 30
++    assert effective["shift_reports"]["max_modules"] == 7
++
++
++def test_onboarding_sets_default_prompt_pin_override() -> None:
++    overrides = build_cadence_engine_site_overrides()
++    assert overrides["shift_reports"]["prompt_pin_enabled"] is True
++
++    overrides_disabled = build_cadence_engine_site_overrides(prompt_pin_enabled=False)
++    assert overrides_disabled["shift_reports"]["prompt_pin_enabled"] is False
++
++    base = {"site_id": "site-1"}
++    applied = apply_cadence_engine_site_overrides(base)
++    assert applied["agents"]["cadence_engine"]["shift_reports"]["prompt_pin_enabled"] is True
+
+
+
+thinking
+**Preparing final summary and completion signal**
+thinking
+**Crafting final summary with tests and review**
+
+Planning a concise final response that summarizes the main code changes with schema pointers and onboarding defaults, confirms tests passing, includes brief security, performance, and regression review, notes progress log updates, and finishes with the completion signal.
+codex
+Implemented a Cadence Engine config loader that validates tenant/site configs via latest schema pointers and merges site overrides, plus onboarding defaults for prompt pinning and contract tests for deep-merge behavior in `hospo_os/cadence_engine/config.py`, `hospo_os/onboarding/defaults.py`, and `hospo_os/tests/test_cadence_engine_config.py`.
+
+Tests:
+- `./scripts/validate.sh` (PASS)
+
+Review:
+- Security: only schema validation + config merge; no new sensitive handling.
+- Performance: small config dict merges only; no added hot-path cost.
+- Regression: additive modules/tests; existing Action Hub config flow untouched.
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/hospo_os/cadence_engine/config.py b/hospo_os/cadence_engine/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e07acb7e82fd45762d3495cc60df5e57961f13f2
+--- /dev/null
++++ b/hospo_os/cadence_engine/config.py
+@@ -0,0 +1,97 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_cadence_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "cadence_engine_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "cadence_engine_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_cadence_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Cadence Engine policy."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("cadence_engine")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.cadence_engine policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("cadence_engine")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.cadence_engine overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_cadence_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    return deep_merge(tenant_policy, site_override)
+diff --git a/hospo_os/onboarding/__init__.py b/hospo_os/onboarding/__init__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..55b9cfbb86b9d686be50c4e91163284d0c842859
+--- /dev/null
++++ b/hospo_os/onboarding/__init__.py
+@@ -0,0 +1,3 @@
++"""Onboarding helpers for generating initial tenant and site config payloads."""
++
++__all__ = []
+diff --git a/hospo_os/onboarding/defaults.py b/hospo_os/onboarding/defaults.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bb3aacffb5474829310db089cd54705e3c926508
+--- /dev/null
++++ b/hospo_os/onboarding/defaults.py
+@@ -0,0 +1,28 @@
++from __future__ import annotations
++
++from typing import Any
++
++from hospo_os.util.deep_merge import deep_merge
++
++
++def build_cadence_engine_site_overrides(
++    prompt_pin_enabled: bool = True,
++) -> dict[str, Any]:
++    """Return default Cadence Engine site overrides for onboarding."""
++    return {
++        "config_version": "0.1",
++        "shift_reports": {"prompt_pin_enabled": prompt_pin_enabled},
++    }
++
++
++def apply_cadence_engine_site_overrides(
++    site_config: dict[str, Any],
++    prompt_pin_enabled: bool = True,
++) -> dict[str, Any]:
++    """Apply default Cadence Engine overrides into a site config payload."""
++    overrides = {
++        "agents": {
++            "cadence_engine": build_cadence_engine_site_overrides(prompt_pin_enabled),
++        }
++    }
++    return deep_merge(site_config, overrides)
+diff --git a/hospo_os/tests/test_cadence_engine_config.py b/hospo_os/tests/test_cadence_engine_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..abd8cd63cc44de5d189bb0d73fbeb01b55fa7155
+--- /dev/null
++++ b/hospo_os/tests/test_cadence_engine_config.py
+@@ -0,0 +1,146 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++from hospo_os.cadence_engine.config import get_effective_cadence_config
++from hospo_os.onboarding.defaults import (
++    apply_cadence_engine_site_overrides,
++    build_cadence_engine_site_overrides,
++)
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _cadence_engine_config(prompt_pin_enabled: bool = False) -> dict:
++    return {
++        "config_version": "0.2",
++        "enabled": True,
++        "shift_reports": {
++            "enabled": True,
++            "prompt_offset_mins": 45,
++            "deadline_time_local": "02:00",
++            "claim_hold_mins": 60,
++            "prompt_pin_enabled": prompt_pin_enabled,
++            "max_modules": 7,
++            "template_mode": "single",
++            "require_followups_module": True,
++            "modules_library": [
++                "service_overview",
++                "guest_feedback",
++                "vip_notes",
++                "incidents",
++                "ops_issues",
++                "boh_quality",
++                "stock_86",
++                "labour_notes",
++                "maintenance",
++                "cash_variances",
++                "followups_actions",
++            ],
++            "default_modules_selected": [
++                "service_overview",
++                "ops_issues",
++                "boh_quality",
++                "followups_actions",
++            ],
++            "reminders": {
++                "enable_dm_nudges": True,
++                "deadline_minus_mins_dm_to_gm": 60,
++                "max_nudges_per_report": 3,
++            },
++            "voice": {
++                "enabled": True,
++                "stt_provider": "faster_whisper_cloudrun",
++                "max_single_clip_seconds": 60,
++                "per_report_audio_seconds_cap": 600,
++                "daily_audio_seconds_cap": 1800,
++                "stt_timeout_seconds": 60,
++                "allow_rerecord": True,
++                "max_rerecords_per_module": 1,
++            },
++        },
++        "forecasting": {
++            "enabled": True,
++            "driver_mode": "covers_x_sph",
++            "granularity": "day_service",
++            "lookback_weeks": 8,
++            "suggestion_use_booking_pace": True,
++            "booking_pace": {
++                "enabled": True,
++                "snapshot_time_local": "06:00",
++                "horizon_days": 14,
++                "pace_lookback_weeks": 12,
++                "min_history_weeks": 6,
++                "fallback_mode": "baseline_only",
++            },
++            "approvals": {
++                "require_approval": False,
++                "approver_roles": ["Owner"],
++            },
++            "targets": {
++                "labour_target_pct_of_sales": None,
++                "cogs_target_pct_of_sales": None,
++            },
++        },
++        "weekly_review": {
++            "enabled": True,
++            "schedule": {"day_of_week": "mon", "time_local": "09:00"},
++            "reviewer_roles": ["Owner"],
++            "approvals": {"require_approval": False, "approver_roles": ["Owner"]},
++            "variance_thresholds": {
++                "sales_pct": 0.05,
++                "covers_pct": 0.05,
++                "sph_pct": 0.05,
++                "labour_pct_points": 5,
++            },
++        },
++    }
++
++
++def test_cadence_engine_config_merge_respects_site_overrides(tmp_path: Path, monkeypatch) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"cadence_engine": _cadence_engine_config(prompt_pin_enabled=False)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {
++            "cadence_engine": {
++                "config_version": "0.1",
++                "shift_reports": {
++                    "prompt_pin_enabled": True,
++                    "prompt_offset_mins": 30,
++                },
++            }
++        },
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    effective = get_effective_cadence_config("tenant-1", "site-1")
++    assert effective["shift_reports"]["prompt_pin_enabled"] is True
++    assert effective["shift_reports"]["prompt_offset_mins"] == 30
++    assert effective["shift_reports"]["max_modules"] == 7
++
++
++def test_onboarding_sets_default_prompt_pin_override() -> None:
++    overrides = build_cadence_engine_site_overrides()
++    assert overrides["shift_reports"]["prompt_pin_enabled"] is True
++
++    overrides_disabled = build_cadence_engine_site_overrides(prompt_pin_enabled=False)
++    assert overrides_disabled["shift_reports"]["prompt_pin_enabled"] is False
++
++    base = {"site_id": "site-1"}
++    applied = apply_cadence_engine_site_overrides(base)
++    assert applied["agents"]["cadence_engine"]["shift_reports"]["prompt_pin_enabled"] is True
+
+tokens used
+142,922
+Implemented a Cadence Engine config loader that validates tenant/site configs via latest schema pointers and merges site overrides, plus onboarding defaults for prompt pinning and contract tests for deep-merge behavior in `hospo_os/cadence_engine/config.py`, `hospo_os/onboarding/defaults.py`, and `hospo_os/tests/test_cadence_engine_config.py`.
+
+Tests:
+- `./scripts/validate.sh` (PASS)
+
+Review:
+- Security: only schema validation + config merge; no new sensitive handling.
+- Performance: small config dict merges only; no added hot-path cost.
+- Regression: additive modules/tests; existing Action Hub config flow untouched.
+
+<promise>COMPLETE</promise>
