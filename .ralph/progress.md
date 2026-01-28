@@ -1455,3 +1455,38 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: ruff import ordering needs manual adjustment when extending config helpers.
   - Useful context: onboarding site overrides require telegram bind_status and group IDs for schema validation.
 ---
+## [2026-01-28 15:51:14] - ONB-007: Connector auth + health checks framework (OpenTable, Toast, Xero)
+Thread: 
+Run: 20260128-153842-53596 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-153842-53596-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-153842-53596-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 848869c feat(onboarding): add connector auth health checks; bd8eb44 chore(ralph): update run log
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-153842-53596-1.md
+  - .ralph/.tmp/story-20260128-153842-53596-1.json
+  - .ralph/.tmp/story-20260128-153842-53596-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-151437-48176-iter-1.log
+  - .ralph/runs/run-20260128-151437-48176-iter-1.md
+  - .ralph/runs/run-20260128-153842-53596-iter-1.log
+  - hospo_os/onboarding/connectors.py
+  - hospo_os/storage/__init__.py
+  - hospo_os/storage/secrets.py
+  - hospo_os/tests/test_onboarding_connector_health.py
+  - ralph/prd_onboarding_v0.1.2_loop.json
+- What was implemented
+  - Added secret-manager-backed connector auth storage with status tracking and auth success/failure events.
+  - Implemented per-connector sample read-only health checks plus a daily scheduled health check runner.
+  - Added connector health tests covering success, failure, and scheduled checks.
+- **Learnings for future iterations:**
+  - Patterns discovered: reuse onboarding event emission patterns with idempotency keys for connector auth.
+  - Gotchas encountered: ruff formatting must be run on new modules to satisfy validate.sh.
+  - Useful context: validate.sh runs ruff + full pytest.
+---
