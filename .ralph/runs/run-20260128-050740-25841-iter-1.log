@@ -15481,4 +15481,4259 @@ thinking
 
 Completed security, performance, and regression checks affirm no major risks; staging all changes now before committing and updating the progress log afterward.
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 99ms:
+
+file update:
+diff --git a/docs/schemas/action_hub_config.schema.v0.2.json b/docs/schemas/action_hub_config.schema.v0.2.json
+index bf9864ea74cdb1deca73762d6fb394f78b496bb6..566db2a3e89314e4c36b208950b64fecbd8257b1
+--- a/docs/schemas/action_hub_config.schema.v0.2.json
++++ b/docs/schemas/action_hub_config.schema.v0.2.json
+@@ -226,7 +226,7 @@
+               "additionalProperties": false,
+               "properties": {
+                 "draft_expiry_days": {
+-                  "default": 7,
++                  "default": 1,
+                   "maximum": 30,
+                   "minimum": 1,
+                   "type": "integer"
+diff --git a/hospo_os/action_hub/draft_expiry.py b/hospo_os/action_hub/draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..67df7cbd97288a86014fc84b754d1950c81278f5
+--- /dev/null
++++ b/hospo_os/action_hub/draft_expiry.py
+@@ -0,0 +1,67 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++from typing import Any
++
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
++from hospo_os.audit_log import AuditLogEntry, AuditLogStore
++
++
++def run_draft_expiry(
++    *,
++    tenant_id: str,
++    draft_store: TaskDraftStore,
++    audit_log: AuditLogStore,
++    now_utc: datetime | None = None,
++) -> list[TaskDraft]:
++    now = now_utc or datetime.now(timezone.utc)
++    drafts = [draft for draft in draft_store.list_all() if draft.tenant_id == tenant_id]
++    expirable = [
++        draft
++        for draft in drafts
++        if draft.status == "pending_confirm" and is_draft_expired(draft, now)
++    ]
++    expirable_sorted = sorted(expirable, key=lambda draft: (draft.expires_at, draft.draft_id))
++    expired: list[TaskDraft] = []
++    for draft in expirable_sorted:
++        updated = expire_draft(draft)
++        draft_store.update(updated)
++        expired.append(updated)
++        _log_audit(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=updated.site_id,
++            payload={
++                "draft_id": updated.draft_id,
++                "expires_at": updated.expires_at.isoformat(),
++                "trigger": "scheduled",
++            },
++            now=now,
++        )
++    return expired
++
++
++def _log_audit(
++    *,
++    audit_log: AuditLogStore,
++    tenant_id: str,
++    site_id: str | None,
++    payload: dict[str, Any],
++    now: datetime,
++) -> None:
++    entry = AuditLogEntry(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        actor_id=None,
++        action="draft_expired",
++        status="success",
++        message=None,
++        created_at=now,
++        payload=payload,
++    )
++    audit_log.log(entry)
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 394878d5965bcb2bc88845e93273584934d5e12f..eeb454159d7408314acb3197daf62e7361b28049
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -8,8 +8,11 @@
+ from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, AlertStore
+ from hospo_os.action_hub.config import get_effective_config
+ from hospo_os.action_hub.monitoring import log_sla_scan_run
+-from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION, alerts_inbox_settings_from_policy
+ from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
++from hospo_os.action_hub.telegram_alerts import (
++    ALERTS_OPEN_ACTION,
++    alerts_inbox_settings_from_policy,
++)
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.auth.rbac import normalize_role
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cf17941132c0139b51b48f221a3fa82dd60256f1..98db4ad0e40727bd8dcf7f3e9ea0da9534af7cf5
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timedelta
++from datetime import datetime, timedelta, timezone
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -83,3 +83,35 @@
+     if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+     return created_at + timedelta(days=expiry_days)
++
++
++def is_draft_expired(draft: TaskDraft, now: datetime) -> bool:
++    if draft.status == "expired":
++        return True
++    if draft.status != "pending_confirm":
++        return False
++    return _dt_to_epoch(now) >= _dt_to_epoch(draft.expires_at)
++
++
++def expire_draft(draft: TaskDraft) -> TaskDraft:
++    if draft.status == "expired":
++        return draft
++    return TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="expired",
++        created_at=draft.created_at,
++        expires_at=draft.expires_at,
++    )
++
++
++def _dt_to_epoch(value: datetime) -> float:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc).timestamp()
++    return value.timestamp()
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 90f198920167b0ea3d4ffd68a2291e234cf77f06..d5f5f35f6afec0bdf4ecb565ecc09f516f6e942e
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -364,7 +364,7 @@
+         max_output_tokens=int(llm_policy.get("max_output_tokens", 600)),
+         require_human_confirmation=bool(llm_policy.get("require_human_confirmation", True)),
+         max_json_repair_attempts=int(max_json_repair_attempts),
+-        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 7)),
++        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 1)),
+     )
+ 
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 6e1ceb4612d2df696987add95989752676b44642..5e25df3eacdf8b9f38b18e4ede4ce60ee4aebfda
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -4,7 +4,12 @@
+ from datetime import datetime, timezone
+ from typing import Any
+ 
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
+ from hospo_os.action_hub.tasks import (
+     Task,
+     TaskMetaStore,
+@@ -137,6 +142,32 @@
+             )
+             return {"status": "not_found", "draft_id": draft_id}
+ 
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "callback",
++                        "callback_action": action,
++                    },
++                )
++            if chat_id and message_id:
++                self._edit_confirmation_message(chat_id, message_id, "Draft expired.")
++            else:
++                self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
++
+         if actor_id and draft.created_by_provider_user_id:
+             if actor_id != draft.created_by_provider_user_id:
+                 self._send_dm(actor_id, "Only the original requester can confirm this draft.")
+@@ -175,6 +206,27 @@
+         if not draft:
+             self._send_dm(actor_id, "Draft not found.")
+             return {"status": "not_found"}
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "edit_session",
++                    },
++                )
++            self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
+ 
+         title, summary = _parse_edit_text(text)
+         updated_payload = dict(draft.draft_task_json)
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 47beabfdea49a282a09857647a7c2d5607a08896..d3cde21d225f9045f62db57cd407e73e1d74c6c9
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -1096,7 +1096,7 @@
+         max_output_tokens=200,
+         require_human_confirmation=True,
+         max_json_repair_attempts=0,
+-        draft_expiry_days=7,
++        draft_expiry_days=1,
+     )
+     draft_service = TaskDraftService(
+         llm_client=InMemoryLlmClient([]),
+diff --git a/hospo_os/tests/test_action_hub_alert_reminders.py b/hospo_os/tests/test_action_hub_alert_reminders.py
+index c92c88ec95903654d2ba16b9ccfa266cf93c6bc3..3d166df3de853ea47c09005637af2cbc74e1b0ec
+--- a/hospo_os/tests/test_action_hub_alert_reminders.py
++++ b/hospo_os/tests/test_action_hub_alert_reminders.py
+@@ -2,7 +2,12 @@
+ 
+ from datetime import datetime, timedelta, timezone
+ 
+-from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, InMemoryAlertStore
++from hospo_os.action_hub.alerts import (
++    ALERT_STATUS_ASSIGNED,
++    ALERT_STATUS_NEW,
++    Alert,
++    InMemoryAlertStore,
++)
+ from hospo_os.action_hub.reminders import run_alert_unread_scan
+ from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION
+ from hospo_os.audit_log import InMemoryAuditLogStore
+diff --git a/hospo_os/tests/test_action_hub_draft_expiry.py b/hospo_os/tests/test_action_hub_draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b2e1270e88779641b6c2d6588f0c50711b810f0
+--- /dev/null
++++ b/hospo_os/tests/test_action_hub_draft_expiry.py
+@@ -0,0 +1,89 @@
++from __future__ import annotations
++
++from datetime import datetime, timedelta, timezone
++
++from hospo_os.action_hub.draft_expiry import run_draft_expiry
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
++from hospo_os.audit_log import InMemoryAuditLogStore
++
++
++def _make_draft(
++    *,
++    tenant_id: str,
++    draft_id: str,
++    status: str,
++    expires_at: datetime,
++    site_id: str | None = "site-1",
++) -> TaskDraft:
++    return TaskDraft(
++        tenant_id=tenant_id,
++        draft_id=draft_id,
++        site_id=site_id,
++        created_by_provider="telegram",
++        created_by_provider_user_id="user-1",
++        source_type="telegram_tagged",
++        source_record_id=f"msg-{draft_id}",
++        draft_task_json={"title": "Draft"},
++        status=status,
++        created_at=expires_at - timedelta(days=1),
++        expires_at=expires_at,
++    )
++
++
++def test_run_draft_expiry_marks_expired_and_audits() -> None:
++    now = datetime(2026, 1, 28, 12, 0, tzinfo=timezone.utc)
++    draft_store = InMemoryTaskDraftStore()
++    audit_log = InMemoryAuditLogStore()
++
++    expired_early = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-a",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=2),
++    )
++    expired_late = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-b",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=1),
++    )
++    active = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-c",
++        status="pending_confirm",
++        expires_at=now + timedelta(hours=2),
++    )
++    confirmed = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-d",
++        status="confirmed",
++        expires_at=now - timedelta(hours=3),
++    )
++    other_tenant = _make_draft(
++        tenant_id="tenant-2",
++        draft_id="draft-e",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=4),
++    )
++
++    for draft in (expired_early, expired_late, active, confirmed, other_tenant):
++        draft_store.create(draft)
++
++    expired = run_draft_expiry(
++        tenant_id="tenant-1",
++        draft_store=draft_store,
++        audit_log=audit_log,
++        now_utc=now,
++    )
++
++    assert [draft.draft_id for draft in expired] == ["draft-a", "draft-b"]
++    assert draft_store.get("tenant-1", "draft-a").status == "expired"
++    assert draft_store.get("tenant-1", "draft-b").status == "expired"
++    assert draft_store.get("tenant-1", "draft-c").status == "pending_confirm"
++    assert draft_store.get("tenant-1", "draft-d").status == "confirmed"
++    assert draft_store.get("tenant-2", "draft-e").status == "pending_confirm"
++
++    entries = audit_log.list_all()
++    assert len(entries) == 2
++    assert all(entry.action == "draft_expired" for entry in entries)
++    assert all(entry.payload.get("trigger") == "scheduled" for entry in entries)
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 26e0e98e09152c3e685cfca0a5a997f805552e7f..30fcd69d10743dc47bb5f59b7ac40a3bd57f113f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,10 +1,11 @@
+ from __future__ import annotations
+ 
+ import json
++from datetime import datetime, timedelta, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+-from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
+ from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
+ from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore
+ from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
+@@ -284,3 +285,64 @@
+     assert updated.draft_task_json["title"] == "New title"
+     assert updated.draft_task_json["summary"] == "New summary"
+     assert any("New title" in msg.text for msg in telegram_client.list_sent())
++
++
++def test_confirm_callback_rejects_expired_draft() -> None:
++    handler, draft_store, task_store, _meta_store, telegram_client = _build_handler()
++    update = _telegram_update(
++        110,
++        210,
++        text="@hospo_bot please fix freezer",
++        chat_id=-100,
++        chat_type="group",
++        from_id=42,
++    )
++
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++    draft = draft_store.list_all()[0]
++    expired = TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="pending_confirm",
++        created_at=draft.created_at,
++        expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
++    )
++    draft_store.update(expired)
++
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
++    callback_update = {
++        "update_id": 111,
++        "callback_query": {
++            "id": "cb-expired",
++            "from": {"id": 42},
++            "data": f"draft_confirm:{draft.draft_id}",
++            "message": {"message_id": dm_message_id, "chat": {"id": 42}},
++        },
++    }
++
++    response = handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    assert response["ok"] is True
++    updated = draft_store.get("tenant-1", draft.draft_id)
++    assert updated is not None
++    assert updated.status == "expired"
++    assert task_store.list_all() == []
++    audit_log = getattr(handler, "_audit_log")
++    assert any(entry.action == "draft_expired" for entry in audit_log.list_all())
+
+
+thinking
+**Drafting conventional commit message**
+exec
+/bin/zsh -lc "git commit -m \"feat(action-hub): expire pending drafts\" -m \"Add TTL expiry handling for pending drafts via\\nconfirmation flows and a scheduled expiry job.\\nUpdate default TTL to 24h and cover expiry audits in tests.\"" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 80ms:
+[main 291551f] feat(action-hub): expire pending drafts
+ 19 files changed, 18009 insertions(+), 13 deletions(-)
+ create mode 100644 .ralph/.tmp/prompt-20260128-050740-25841-1.md
+ create mode 100644 .ralph/.tmp/story-20260128-050740-25841-1.json
+ create mode 100644 .ralph/.tmp/story-20260128-050740-25841-1.md
+ create mode 100644 .ralph/runs/run-20260128-044556-22231-iter-1.md
+ create mode 100644 .ralph/runs/run-20260128-050740-25841-iter-1.log
+ create mode 100644 hospo_os/action_hub/draft_expiry.py
+ create mode 100644 hospo_os/tests/test_action_hub_draft_expiry.py
+file update:
+diff --git a/docs/schemas/action_hub_config.schema.v0.2.json b/docs/schemas/action_hub_config.schema.v0.2.json
+index bf9864ea74cdb1deca73762d6fb394f78b496bb6..566db2a3e89314e4c36b208950b64fecbd8257b1
+--- a/docs/schemas/action_hub_config.schema.v0.2.json
++++ b/docs/schemas/action_hub_config.schema.v0.2.json
+@@ -226,7 +226,7 @@
+               "additionalProperties": false,
+               "properties": {
+                 "draft_expiry_days": {
+-                  "default": 7,
++                  "default": 1,
+                   "maximum": 30,
+                   "minimum": 1,
+                   "type": "integer"
+diff --git a/hospo_os/action_hub/draft_expiry.py b/hospo_os/action_hub/draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..67df7cbd97288a86014fc84b754d1950c81278f5
+--- /dev/null
++++ b/hospo_os/action_hub/draft_expiry.py
+@@ -0,0 +1,67 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++from typing import Any
++
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
++from hospo_os.audit_log import AuditLogEntry, AuditLogStore
++
++
++def run_draft_expiry(
++    *,
++    tenant_id: str,
++    draft_store: TaskDraftStore,
++    audit_log: AuditLogStore,
++    now_utc: datetime | None = None,
++) -> list[TaskDraft]:
++    now = now_utc or datetime.now(timezone.utc)
++    drafts = [draft for draft in draft_store.list_all() if draft.tenant_id == tenant_id]
++    expirable = [
++        draft
++        for draft in drafts
++        if draft.status == "pending_confirm" and is_draft_expired(draft, now)
++    ]
++    expirable_sorted = sorted(expirable, key=lambda draft: (draft.expires_at, draft.draft_id))
++    expired: list[TaskDraft] = []
++    for draft in expirable_sorted:
++        updated = expire_draft(draft)
++        draft_store.update(updated)
++        expired.append(updated)
++        _log_audit(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=updated.site_id,
++            payload={
++                "draft_id": updated.draft_id,
++                "expires_at": updated.expires_at.isoformat(),
++                "trigger": "scheduled",
++            },
++            now=now,
++        )
++    return expired
++
++
++def _log_audit(
++    *,
++    audit_log: AuditLogStore,
++    tenant_id: str,
++    site_id: str | None,
++    payload: dict[str, Any],
++    now: datetime,
++) -> None:
++    entry = AuditLogEntry(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        actor_id=None,
++        action="draft_expired",
++        status="success",
++        message=None,
++        created_at=now,
++        payload=payload,
++    )
++    audit_log.log(entry)
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 394878d5965bcb2bc88845e93273584934d5e12f..eeb454159d7408314acb3197daf62e7361b28049
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -8,8 +8,11 @@
+ from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, AlertStore
+ from hospo_os.action_hub.config import get_effective_config
+ from hospo_os.action_hub.monitoring import log_sla_scan_run
+-from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION, alerts_inbox_settings_from_policy
+ from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
++from hospo_os.action_hub.telegram_alerts import (
++    ALERTS_OPEN_ACTION,
++    alerts_inbox_settings_from_policy,
++)
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.auth.rbac import normalize_role
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cf17941132c0139b51b48f221a3fa82dd60256f1..98db4ad0e40727bd8dcf7f3e9ea0da9534af7cf5
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timedelta
++from datetime import datetime, timedelta, timezone
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -83,3 +83,35 @@
+     if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+     return created_at + timedelta(days=expiry_days)
++
++
++def is_draft_expired(draft: TaskDraft, now: datetime) -> bool:
++    if draft.status == "expired":
++        return True
++    if draft.status != "pending_confirm":
++        return False
++    return _dt_to_epoch(now) >= _dt_to_epoch(draft.expires_at)
++
++
++def expire_draft(draft: TaskDraft) -> TaskDraft:
++    if draft.status == "expired":
++        return draft
++    return TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="expired",
++        created_at=draft.created_at,
++        expires_at=draft.expires_at,
++    )
++
++
++def _dt_to_epoch(value: datetime) -> float:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc).timestamp()
++    return value.timestamp()
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 90f198920167b0ea3d4ffd68a2291e234cf77f06..d5f5f35f6afec0bdf4ecb565ecc09f516f6e942e
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -364,7 +364,7 @@
+         max_output_tokens=int(llm_policy.get("max_output_tokens", 600)),
+         require_human_confirmation=bool(llm_policy.get("require_human_confirmation", True)),
+         max_json_repair_attempts=int(max_json_repair_attempts),
+-        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 7)),
++        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 1)),
+     )
+ 
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 6e1ceb4612d2df696987add95989752676b44642..5e25df3eacdf8b9f38b18e4ede4ce60ee4aebfda
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -4,7 +4,12 @@
+ from datetime import datetime, timezone
+ from typing import Any
+ 
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
+ from hospo_os.action_hub.tasks import (
+     Task,
+     TaskMetaStore,
+@@ -137,6 +142,32 @@
+             )
+             return {"status": "not_found", "draft_id": draft_id}
+ 
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "callback",
++                        "callback_action": action,
++                    },
++                )
++            if chat_id and message_id:
++                self._edit_confirmation_message(chat_id, message_id, "Draft expired.")
++            else:
++                self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
++
+         if actor_id and draft.created_by_provider_user_id:
+             if actor_id != draft.created_by_provider_user_id:
+                 self._send_dm(actor_id, "Only the original requester can confirm this draft.")
+@@ -175,6 +206,27 @@
+         if not draft:
+             self._send_dm(actor_id, "Draft not found.")
+             return {"status": "not_found"}
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "edit_session",
++                    },
++                )
++            self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
+ 
+         title, summary = _parse_edit_text(text)
+         updated_payload = dict(draft.draft_task_json)
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 47beabfdea49a282a09857647a7c2d5607a08896..d3cde21d225f9045f62db57cd407e73e1d74c6c9
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -1096,7 +1096,7 @@
+         max_output_tokens=200,
+         require_human_confirmation=True,
+         max_json_repair_attempts=0,
+-        draft_expiry_days=7,
++        draft_expiry_days=1,
+     )
+     draft_service = TaskDraftService(
+         llm_client=InMemoryLlmClient([]),
+diff --git a/hospo_os/tests/test_action_hub_alert_reminders.py b/hospo_os/tests/test_action_hub_alert_reminders.py
+index c92c88ec95903654d2ba16b9ccfa266cf93c6bc3..3d166df3de853ea47c09005637af2cbc74e1b0ec
+--- a/hospo_os/tests/test_action_hub_alert_reminders.py
++++ b/hospo_os/tests/test_action_hub_alert_reminders.py
+@@ -2,7 +2,12 @@
+ 
+ from datetime import datetime, timedelta, timezone
+ 
+-from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, InMemoryAlertStore
++from hospo_os.action_hub.alerts import (
++    ALERT_STATUS_ASSIGNED,
++    ALERT_STATUS_NEW,
++    Alert,
++    InMemoryAlertStore,
++)
+ from hospo_os.action_hub.reminders import run_alert_unread_scan
+ from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION
+ from hospo_os.audit_log import InMemoryAuditLogStore
+diff --git a/hospo_os/tests/test_action_hub_draft_expiry.py b/hospo_os/tests/test_action_hub_draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b2e1270e88779641b6c2d6588f0c50711b810f0
+--- /dev/null
++++ b/hospo_os/tests/test_action_hub_draft_expiry.py
+@@ -0,0 +1,89 @@
++from __future__ import annotations
++
++from datetime import datetime, timedelta, timezone
++
++from hospo_os.action_hub.draft_expiry import run_draft_expiry
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
++from hospo_os.audit_log import InMemoryAuditLogStore
++
++
++def _make_draft(
++    *,
++    tenant_id: str,
++    draft_id: str,
++    status: str,
++    expires_at: datetime,
++    site_id: str | None = "site-1",
++) -> TaskDraft:
++    return TaskDraft(
++        tenant_id=tenant_id,
++        draft_id=draft_id,
++        site_id=site_id,
++        created_by_provider="telegram",
++        created_by_provider_user_id="user-1",
++        source_type="telegram_tagged",
++        source_record_id=f"msg-{draft_id}",
++        draft_task_json={"title": "Draft"},
++        status=status,
++        created_at=expires_at - timedelta(days=1),
++        expires_at=expires_at,
++    )
++
++
++def test_run_draft_expiry_marks_expired_and_audits() -> None:
++    now = datetime(2026, 1, 28, 12, 0, tzinfo=timezone.utc)
++    draft_store = InMemoryTaskDraftStore()
++    audit_log = InMemoryAuditLogStore()
++
++    expired_early = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-a",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=2),
++    )
++    expired_late = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-b",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=1),
++    )
++    active = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-c",
++        status="pending_confirm",
++        expires_at=now + timedelta(hours=2),
++    )
++    confirmed = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-d",
++        status="confirmed",
++        expires_at=now - timedelta(hours=3),
++    )
++    other_tenant = _make_draft(
++        tenant_id="tenant-2",
++        draft_id="draft-e",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=4),
++    )
++
++    for draft in (expired_early, expired_late, active, confirmed, other_tenant):
++        draft_store.create(draft)
++
++    expired = run_draft_expiry(
++        tenant_id="tenant-1",
++        draft_store=draft_store,
++        audit_log=audit_log,
++        now_utc=now,
++    )
++
++    assert [draft.draft_id for draft in expired] == ["draft-a", "draft-b"]
++    assert draft_store.get("tenant-1", "draft-a").status == "expired"
++    assert draft_store.get("tenant-1", "draft-b").status == "expired"
++    assert draft_store.get("tenant-1", "draft-c").status == "pending_confirm"
++    assert draft_store.get("tenant-1", "draft-d").status == "confirmed"
++    assert draft_store.get("tenant-2", "draft-e").status == "pending_confirm"
++
++    entries = audit_log.list_all()
++    assert len(entries) == 2
++    assert all(entry.action == "draft_expired" for entry in entries)
++    assert all(entry.payload.get("trigger") == "scheduled" for entry in entries)
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 26e0e98e09152c3e685cfca0a5a997f805552e7f..30fcd69d10743dc47bb5f59b7ac40a3bd57f113f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,10 +1,11 @@
+ from __future__ import annotations
+ 
+ import json
++from datetime import datetime, timedelta, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+-from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
+ from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
+ from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore
+ from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
+@@ -284,3 +285,64 @@
+     assert updated.draft_task_json["title"] == "New title"
+     assert updated.draft_task_json["summary"] == "New summary"
+     assert any("New title" in msg.text for msg in telegram_client.list_sent())
++
++
++def test_confirm_callback_rejects_expired_draft() -> None:
++    handler, draft_store, task_store, _meta_store, telegram_client = _build_handler()
++    update = _telegram_update(
++        110,
++        210,
++        text="@hospo_bot please fix freezer",
++        chat_id=-100,
++        chat_type="group",
++        from_id=42,
++    )
++
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++    draft = draft_store.list_all()[0]
++    expired = TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="pending_confirm",
++        created_at=draft.created_at,
++        expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
++    )
++    draft_store.update(expired)
++
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
++    callback_update = {
++        "update_id": 111,
++        "callback_query": {
++            "id": "cb-expired",
++            "from": {"id": 42},
++            "data": f"draft_confirm:{draft.draft_id}",
++            "message": {"message_id": dm_message_id, "chat": {"id": 42}},
++        },
++    }
++
++    response = handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    assert response["ok"] is True
++    updated = draft_store.get("tenant-1", draft.draft_id)
++    assert updated is not None
++    assert updated.status == "expired"
++    assert task_store.list_all() == []
++    audit_log = getattr(handler, "_audit_log")
++    assert any(entry.action == "draft_expired" for entry in audit_log.list_all())
+
+
+thinking
+**Verifying clean git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 60ms:
+ M .ralph/runs/run-20260128-050740-25841-iter-1.log
+file update:
+diff --git a/docs/schemas/action_hub_config.schema.v0.2.json b/docs/schemas/action_hub_config.schema.v0.2.json
+index bf9864ea74cdb1deca73762d6fb394f78b496bb6..566db2a3e89314e4c36b208950b64fecbd8257b1
+--- a/docs/schemas/action_hub_config.schema.v0.2.json
++++ b/docs/schemas/action_hub_config.schema.v0.2.json
+@@ -226,7 +226,7 @@
+               "additionalProperties": false,
+               "properties": {
+                 "draft_expiry_days": {
+-                  "default": 7,
++                  "default": 1,
+                   "maximum": 30,
+                   "minimum": 1,
+                   "type": "integer"
+diff --git a/hospo_os/action_hub/draft_expiry.py b/hospo_os/action_hub/draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..67df7cbd97288a86014fc84b754d1950c81278f5
+--- /dev/null
++++ b/hospo_os/action_hub/draft_expiry.py
+@@ -0,0 +1,67 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++from typing import Any
++
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
++from hospo_os.audit_log import AuditLogEntry, AuditLogStore
++
++
++def run_draft_expiry(
++    *,
++    tenant_id: str,
++    draft_store: TaskDraftStore,
++    audit_log: AuditLogStore,
++    now_utc: datetime | None = None,
++) -> list[TaskDraft]:
++    now = now_utc or datetime.now(timezone.utc)
++    drafts = [draft for draft in draft_store.list_all() if draft.tenant_id == tenant_id]
++    expirable = [
++        draft
++        for draft in drafts
++        if draft.status == "pending_confirm" and is_draft_expired(draft, now)
++    ]
++    expirable_sorted = sorted(expirable, key=lambda draft: (draft.expires_at, draft.draft_id))
++    expired: list[TaskDraft] = []
++    for draft in expirable_sorted:
++        updated = expire_draft(draft)
++        draft_store.update(updated)
++        expired.append(updated)
++        _log_audit(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=updated.site_id,
++            payload={
++                "draft_id": updated.draft_id,
++                "expires_at": updated.expires_at.isoformat(),
++                "trigger": "scheduled",
++            },
++            now=now,
++        )
++    return expired
++
++
++def _log_audit(
++    *,
++    audit_log: AuditLogStore,
++    tenant_id: str,
++    site_id: str | None,
++    payload: dict[str, Any],
++    now: datetime,
++) -> None:
++    entry = AuditLogEntry(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        actor_id=None,
++        action="draft_expired",
++        status="success",
++        message=None,
++        created_at=now,
++        payload=payload,
++    )
++    audit_log.log(entry)
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 394878d5965bcb2bc88845e93273584934d5e12f..eeb454159d7408314acb3197daf62e7361b28049
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -8,8 +8,11 @@
+ from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, AlertStore
+ from hospo_os.action_hub.config import get_effective_config
+ from hospo_os.action_hub.monitoring import log_sla_scan_run
+-from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION, alerts_inbox_settings_from_policy
+ from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
++from hospo_os.action_hub.telegram_alerts import (
++    ALERTS_OPEN_ACTION,
++    alerts_inbox_settings_from_policy,
++)
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.auth.rbac import normalize_role
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cf17941132c0139b51b48f221a3fa82dd60256f1..98db4ad0e40727bd8dcf7f3e9ea0da9534af7cf5
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timedelta
++from datetime import datetime, timedelta, timezone
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -83,3 +83,35 @@
+     if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+     return created_at + timedelta(days=expiry_days)
++
++
++def is_draft_expired(draft: TaskDraft, now: datetime) -> bool:
++    if draft.status == "expired":
++        return True
++    if draft.status != "pending_confirm":
++        return False
++    return _dt_to_epoch(now) >= _dt_to_epoch(draft.expires_at)
++
++
++def expire_draft(draft: TaskDraft) -> TaskDraft:
++    if draft.status == "expired":
++        return draft
++    return TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="expired",
++        created_at=draft.created_at,
++        expires_at=draft.expires_at,
++    )
++
++
++def _dt_to_epoch(value: datetime) -> float:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc).timestamp()
++    return value.timestamp()
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 90f198920167b0ea3d4ffd68a2291e234cf77f06..d5f5f35f6afec0bdf4ecb565ecc09f516f6e942e
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -364,7 +364,7 @@
+         max_output_tokens=int(llm_policy.get("max_output_tokens", 600)),
+         require_human_confirmation=bool(llm_policy.get("require_human_confirmation", True)),
+         max_json_repair_attempts=int(max_json_repair_attempts),
+-        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 7)),
++        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 1)),
+     )
+ 
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 6e1ceb4612d2df696987add95989752676b44642..5e25df3eacdf8b9f38b18e4ede4ce60ee4aebfda
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -4,7 +4,12 @@
+ from datetime import datetime, timezone
+ from typing import Any
+ 
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
+ from hospo_os.action_hub.tasks import (
+     Task,
+     TaskMetaStore,
+@@ -137,6 +142,32 @@
+             )
+             return {"status": "not_found", "draft_id": draft_id}
+ 
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "callback",
++                        "callback_action": action,
++                    },
++                )
++            if chat_id and message_id:
++                self._edit_confirmation_message(chat_id, message_id, "Draft expired.")
++            else:
++                self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
++
+         if actor_id and draft.created_by_provider_user_id:
+             if actor_id != draft.created_by_provider_user_id:
+                 self._send_dm(actor_id, "Only the original requester can confirm this draft.")
+@@ -175,6 +206,27 @@
+         if not draft:
+             self._send_dm(actor_id, "Draft not found.")
+             return {"status": "not_found"}
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "edit_session",
++                    },
++                )
++            self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
+ 
+         title, summary = _parse_edit_text(text)
+         updated_payload = dict(draft.draft_task_json)
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 47beabfdea49a282a09857647a7c2d5607a08896..d3cde21d225f9045f62db57cd407e73e1d74c6c9
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -1096,7 +1096,7 @@
+         max_output_tokens=200,
+         require_human_confirmation=True,
+         max_json_repair_attempts=0,
+-        draft_expiry_days=7,
++        draft_expiry_days=1,
+     )
+     draft_service = TaskDraftService(
+         llm_client=InMemoryLlmClient([]),
+diff --git a/hospo_os/tests/test_action_hub_alert_reminders.py b/hospo_os/tests/test_action_hub_alert_reminders.py
+index c92c88ec95903654d2ba16b9ccfa266cf93c6bc3..3d166df3de853ea47c09005637af2cbc74e1b0ec
+--- a/hospo_os/tests/test_action_hub_alert_reminders.py
++++ b/hospo_os/tests/test_action_hub_alert_reminders.py
+@@ -2,7 +2,12 @@
+ 
+ from datetime import datetime, timedelta, timezone
+ 
+-from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, InMemoryAlertStore
++from hospo_os.action_hub.alerts import (
++    ALERT_STATUS_ASSIGNED,
++    ALERT_STATUS_NEW,
++    Alert,
++    InMemoryAlertStore,
++)
+ from hospo_os.action_hub.reminders import run_alert_unread_scan
+ from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION
+ from hospo_os.audit_log import InMemoryAuditLogStore
+diff --git a/hospo_os/tests/test_action_hub_draft_expiry.py b/hospo_os/tests/test_action_hub_draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b2e1270e88779641b6c2d6588f0c50711b810f0
+--- /dev/null
++++ b/hospo_os/tests/test_action_hub_draft_expiry.py
+@@ -0,0 +1,89 @@
++from __future__ import annotations
++
++from datetime import datetime, timedelta, timezone
++
++from hospo_os.action_hub.draft_expiry import run_draft_expiry
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
++from hospo_os.audit_log import InMemoryAuditLogStore
++
++
++def _make_draft(
++    *,
++    tenant_id: str,
++    draft_id: str,
++    status: str,
++    expires_at: datetime,
++    site_id: str | None = "site-1",
++) -> TaskDraft:
++    return TaskDraft(
++        tenant_id=tenant_id,
++        draft_id=draft_id,
++        site_id=site_id,
++        created_by_provider="telegram",
++        created_by_provider_user_id="user-1",
++        source_type="telegram_tagged",
++        source_record_id=f"msg-{draft_id}",
++        draft_task_json={"title": "Draft"},
++        status=status,
++        created_at=expires_at - timedelta(days=1),
++        expires_at=expires_at,
++    )
++
++
++def test_run_draft_expiry_marks_expired_and_audits() -> None:
++    now = datetime(2026, 1, 28, 12, 0, tzinfo=timezone.utc)
++    draft_store = InMemoryTaskDraftStore()
++    audit_log = InMemoryAuditLogStore()
++
++    expired_early = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-a",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=2),
++    )
++    expired_late = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-b",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=1),
++    )
++    active = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-c",
++        status="pending_confirm",
++        expires_at=now + timedelta(hours=2),
++    )
++    confirmed = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-d",
++        status="confirmed",
++        expires_at=now - timedelta(hours=3),
++    )
++    other_tenant = _make_draft(
++        tenant_id="tenant-2",
++        draft_id="draft-e",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=4),
++    )
++
++    for draft in (expired_early, expired_late, active, confirmed, other_tenant):
++        draft_store.create(draft)
++
++    expired = run_draft_expiry(
++        tenant_id="tenant-1",
++        draft_store=draft_store,
++        audit_log=audit_log,
++        now_utc=now,
++    )
++
++    assert [draft.draft_id for draft in expired] == ["draft-a", "draft-b"]
++    assert draft_store.get("tenant-1", "draft-a").status == "expired"
++    assert draft_store.get("tenant-1", "draft-b").status == "expired"
++    assert draft_store.get("tenant-1", "draft-c").status == "pending_confirm"
++    assert draft_store.get("tenant-1", "draft-d").status == "confirmed"
++    assert draft_store.get("tenant-2", "draft-e").status == "pending_confirm"
++
++    entries = audit_log.list_all()
++    assert len(entries) == 2
++    assert all(entry.action == "draft_expired" for entry in entries)
++    assert all(entry.payload.get("trigger") == "scheduled" for entry in entries)
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 26e0e98e09152c3e685cfca0a5a997f805552e7f..30fcd69d10743dc47bb5f59b7ac40a3bd57f113f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,10 +1,11 @@
+ from __future__ import annotations
+ 
+ import json
++from datetime import datetime, timedelta, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+-from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
+ from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
+ from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore
+ from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
+@@ -284,3 +285,64 @@
+     assert updated.draft_task_json["title"] == "New title"
+     assert updated.draft_task_json["summary"] == "New summary"
+     assert any("New title" in msg.text for msg in telegram_client.list_sent())
++
++
++def test_confirm_callback_rejects_expired_draft() -> None:
++    handler, draft_store, task_store, _meta_store, telegram_client = _build_handler()
++    update = _telegram_update(
++        110,
++        210,
++        text="@hospo_bot please fix freezer",
++        chat_id=-100,
++        chat_type="group",
++        from_id=42,
++    )
++
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++    draft = draft_store.list_all()[0]
++    expired = TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="pending_confirm",
++        created_at=draft.created_at,
++        expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
++    )
++    draft_store.update(expired)
++
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
++    callback_update = {
++        "update_id": 111,
++        "callback_query": {
++            "id": "cb-expired",
++            "from": {"id": 42},
++            "data": f"draft_confirm:{draft.draft_id}",
++            "message": {"message_id": dm_message_id, "chat": {"id": 42}},
++        },
++    }
++
++    response = handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    assert response["ok"] is True
++    updated = draft_store.get("tenant-1", draft.draft_id)
++    assert updated is not None
++    assert updated.status == "expired"
++    assert task_store.list_all() == []
++    audit_log = getattr(handler, "_audit_log")
++    assert any(entry.action == "draft_expired" for entry in audit_log.list_all())
+
+
+thinking
+**Analyzing unexpected post-commit log changes**
+
+The run log file changed immediately after commit, likely due to the commit process itself writing to it. I'll inspect the diff to determine if a new commit is needed to capture these changes while respecting the no-amend instruction.
+exec
+/bin/zsh -lc 'git diff -- .ralph/runs/run-20260128-050740-25841-iter-1.log | tail -n 40' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 58ms:
+++        created_at=draft.created_at,
+++        expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
+++    )
+++    draft_store.update(expired)
+++
+++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
+++    dm_message_id = dm_message.message_id
+++    callback_update = {
+++        "update_id": 111,
+++        "callback_query": {
+++            "id": "cb-expired",
+++            "from": {"id": 42},
+++            "data": f"draft_confirm:{draft.draft_id}",
+++            "message": {"message_id": dm_message_id, "chat": {"id": 42}},
+++        },
+++    }
+++
+++    response = handler.handle_update(
+++        tenant_id="tenant-1",
+++        site_id=None,
+file update:
+diff --git a/docs/schemas/action_hub_config.schema.v0.2.json b/docs/schemas/action_hub_config.schema.v0.2.json
+index bf9864ea74cdb1deca73762d6fb394f78b496bb6..566db2a3e89314e4c36b208950b64fecbd8257b1
+--- a/docs/schemas/action_hub_config.schema.v0.2.json
++++ b/docs/schemas/action_hub_config.schema.v0.2.json
+@@ -226,7 +226,7 @@
+               "additionalProperties": false,
+               "properties": {
+                 "draft_expiry_days": {
+-                  "default": 7,
++                  "default": 1,
+                   "maximum": 30,
+                   "minimum": 1,
+                   "type": "integer"
+diff --git a/hospo_os/action_hub/draft_expiry.py b/hospo_os/action_hub/draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..67df7cbd97288a86014fc84b754d1950c81278f5
+--- /dev/null
++++ b/hospo_os/action_hub/draft_expiry.py
+@@ -0,0 +1,67 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++from typing import Any
++
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
++from hospo_os.audit_log import AuditLogEntry, AuditLogStore
++
++
++def run_draft_expiry(
++    *,
++    tenant_id: str,
++    draft_store: TaskDraftStore,
++    audit_log: AuditLogStore,
++    now_utc: datetime | None = None,
++) -> list[TaskDraft]:
++    now = now_utc or datetime.now(timezone.utc)
++    drafts = [draft for draft in draft_store.list_all() if draft.tenant_id == tenant_id]
++    expirable = [
++        draft
++        for draft in drafts
++        if draft.status == "pending_confirm" and is_draft_expired(draft, now)
++    ]
++    expirable_sorted = sorted(expirable, key=lambda draft: (draft.expires_at, draft.draft_id))
++    expired: list[TaskDraft] = []
++    for draft in expirable_sorted:
++        updated = expire_draft(draft)
++        draft_store.update(updated)
++        expired.append(updated)
++        _log_audit(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=updated.site_id,
++            payload={
++                "draft_id": updated.draft_id,
++                "expires_at": updated.expires_at.isoformat(),
++                "trigger": "scheduled",
++            },
++            now=now,
++        )
++    return expired
++
++
++def _log_audit(
++    *,
++    audit_log: AuditLogStore,
++    tenant_id: str,
++    site_id: str | None,
++    payload: dict[str, Any],
++    now: datetime,
++) -> None:
++    entry = AuditLogEntry(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        actor_id=None,
++        action="draft_expired",
++        status="success",
++        message=None,
++        created_at=now,
++        payload=payload,
++    )
++    audit_log.log(entry)
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 394878d5965bcb2bc88845e93273584934d5e12f..eeb454159d7408314acb3197daf62e7361b28049
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -8,8 +8,11 @@
+ from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, AlertStore
+ from hospo_os.action_hub.config import get_effective_config
+ from hospo_os.action_hub.monitoring import log_sla_scan_run
+-from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION, alerts_inbox_settings_from_policy
+ from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
++from hospo_os.action_hub.telegram_alerts import (
++    ALERTS_OPEN_ACTION,
++    alerts_inbox_settings_from_policy,
++)
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.auth.rbac import normalize_role
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cf17941132c0139b51b48f221a3fa82dd60256f1..98db4ad0e40727bd8dcf7f3e9ea0da9534af7cf5
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timedelta
++from datetime import datetime, timedelta, timezone
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -83,3 +83,35 @@
+     if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+     return created_at + timedelta(days=expiry_days)
++
++
++def is_draft_expired(draft: TaskDraft, now: datetime) -> bool:
++    if draft.status == "expired":
++        return True
++    if draft.status != "pending_confirm":
++        return False
++    return _dt_to_epoch(now) >= _dt_to_epoch(draft.expires_at)
++
++
++def expire_draft(draft: TaskDraft) -> TaskDraft:
++    if draft.status == "expired":
++        return draft
++    return TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="expired",
++        created_at=draft.created_at,
++        expires_at=draft.expires_at,
++    )
++
++
++def _dt_to_epoch(value: datetime) -> float:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc).timestamp()
++    return value.timestamp()
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 90f198920167b0ea3d4ffd68a2291e234cf77f06..d5f5f35f6afec0bdf4ecb565ecc09f516f6e942e
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -364,7 +364,7 @@
+         max_output_tokens=int(llm_policy.get("max_output_tokens", 600)),
+         require_human_confirmation=bool(llm_policy.get("require_human_confirmation", True)),
+         max_json_repair_attempts=int(max_json_repair_attempts),
+-        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 7)),
++        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 1)),
+     )
+ 
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 6e1ceb4612d2df696987add95989752676b44642..5e25df3eacdf8b9f38b18e4ede4ce60ee4aebfda
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -4,7 +4,12 @@
+ from datetime import datetime, timezone
+ from typing import Any
+ 
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
+ from hospo_os.action_hub.tasks import (
+     Task,
+     TaskMetaStore,
+@@ -137,6 +142,32 @@
+             )
+             return {"status": "not_found", "draft_id": draft_id}
+ 
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "callback",
++                        "callback_action": action,
++                    },
++                )
++            if chat_id and message_id:
++                self._edit_confirmation_message(chat_id, message_id, "Draft expired.")
++            else:
++                self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
++
+         if actor_id and draft.created_by_provider_user_id:
+             if actor_id != draft.created_by_provider_user_id:
+                 self._send_dm(actor_id, "Only the original requester can confirm this draft.")
+@@ -175,6 +206,27 @@
+         if not draft:
+             self._send_dm(actor_id, "Draft not found.")
+             return {"status": "not_found"}
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "edit_session",
++                    },
++                )
++            self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
+ 
+         title, summary = _parse_edit_text(text)
+         updated_payload = dict(draft.draft_task_json)
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 47beabfdea49a282a09857647a7c2d5607a08896..d3cde21d225f9045f62db57cd407e73e1d74c6c9
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -1096,7 +1096,7 @@
+         max_output_tokens=200,
+         require_human_confirmation=True,
+         max_json_repair_attempts=0,
+-        draft_expiry_days=7,
++        draft_expiry_days=1,
+     )
+     draft_service = TaskDraftService(
+         llm_client=InMemoryLlmClient([]),
+diff --git a/hospo_os/tests/test_action_hub_alert_reminders.py b/hospo_os/tests/test_action_hub_alert_reminders.py
+index c92c88ec95903654d2ba16b9ccfa266cf93c6bc3..3d166df3de853ea47c09005637af2cbc74e1b0ec
+--- a/hospo_os/tests/test_action_hub_alert_reminders.py
++++ b/hospo_os/tests/test_action_hub_alert_reminders.py
+@@ -2,7 +2,12 @@
+ 
+ from datetime import datetime, timedelta, timezone
+ 
+-from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, InMemoryAlertStore
++from hospo_os.action_hub.alerts import (
++    ALERT_STATUS_ASSIGNED,
++    ALERT_STATUS_NEW,
++    Alert,
++    InMemoryAlertStore,
++)
+ from hospo_os.action_hub.reminders import run_alert_unread_scan
+ from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION
+ from hospo_os.audit_log import InMemoryAuditLogStore
+diff --git a/hospo_os/tests/test_action_hub_draft_expiry.py b/hospo_os/tests/test_action_hub_draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b2e1270e88779641b6c2d6588f0c50711b810f0
+--- /dev/null
++++ b/hospo_os/tests/test_action_hub_draft_expiry.py
+@@ -0,0 +1,89 @@
++from __future__ import annotations
++
++from datetime import datetime, timedelta, timezone
++
++from hospo_os.action_hub.draft_expiry import run_draft_expiry
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
++from hospo_os.audit_log import InMemoryAuditLogStore
++
++
++def _make_draft(
++    *,
++    tenant_id: str,
++    draft_id: str,
++    status: str,
++    expires_at: datetime,
++    site_id: str | None = "site-1",
++) -> TaskDraft:
++    return TaskDraft(
++        tenant_id=tenant_id,
++        draft_id=draft_id,
++        site_id=site_id,
++        created_by_provider="telegram",
++        created_by_provider_user_id="user-1",
++        source_type="telegram_tagged",
++        source_record_id=f"msg-{draft_id}",
++        draft_task_json={"title": "Draft"},
++        status=status,
++        created_at=expires_at - timedelta(days=1),
++        expires_at=expires_at,
++    )
++
++
++def test_run_draft_expiry_marks_expired_and_audits() -> None:
++    now = datetime(2026, 1, 28, 12, 0, tzinfo=timezone.utc)
++    draft_store = InMemoryTaskDraftStore()
++    audit_log = InMemoryAuditLogStore()
++
++    expired_early = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-a",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=2),
++    )
++    expired_late = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-b",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=1),
++    )
++    active = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-c",
++        status="pending_confirm",
++        expires_at=now + timedelta(hours=2),
++    )
++    confirmed = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-d",
++        status="confirmed",
++        expires_at=now - timedelta(hours=3),
++    )
++    other_tenant = _make_draft(
++        tenant_id="tenant-2",
++        draft_id="draft-e",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=4),
++    )
++
++    for draft in (expired_early, expired_late, active, confirmed, other_tenant):
++        draft_store.create(draft)
++
++    expired = run_draft_expiry(
++        tenant_id="tenant-1",
++        draft_store=draft_store,
++        audit_log=audit_log,
++        now_utc=now,
++    )
++
++    assert [draft.draft_id for draft in expired] == ["draft-a", "draft-b"]
++    assert draft_store.get("tenant-1", "draft-a").status == "expired"
++    assert draft_store.get("tenant-1", "draft-b").status == "expired"
++    assert draft_store.get("tenant-1", "draft-c").status == "pending_confirm"
++    assert draft_store.get("tenant-1", "draft-d").status == "confirmed"
++    assert draft_store.get("tenant-2", "draft-e").status == "pending_confirm"
++
++    entries = audit_log.list_all()
++    assert len(entries) == 2
++    assert all(entry.action == "draft_expired" for entry in entries)
++    assert all(entry.payload.get("trigger") == "scheduled" for entry in entries)
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 26e0e98e09152c3e685cfca0a5a997f805552e7f..30fcd69d10743dc47bb5f59b7ac40a3bd57f113f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,10 +1,11 @@
+ from __future__ import annotations
+ 
+ import json
++from datetime import datetime, timedelta, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+-from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
+ from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
+ from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore
+ from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
+@@ -284,3 +285,64 @@
+     assert updated.draft_task_json["title"] == "New title"
+     assert updated.draft_task_json["summary"] == "New summary"
+     assert any("New title" in msg.text for msg in telegram_client.list_sent())
++
++
++def test_confirm_callback_rejects_expired_draft() -> None:
++    handler, draft_store, task_store, _meta_store, telegram_client = _build_handler()
++    update = _telegram_update(
++        110,
++        210,
++        text="@hospo_bot please fix freezer",
++        chat_id=-100,
++        chat_type="group",
++        from_id=42,
++    )
++
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++    draft = draft_store.list_all()[0]
++    expired = TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="pending_confirm",
++        created_at=draft.created_at,
++        expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
++    )
++    draft_store.update(expired)
++
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
++    callback_update = {
++        "update_id": 111,
++        "callback_query": {
++            "id": "cb-expired",
++            "from": {"id": 42},
++            "data": f"draft_confirm:{draft.draft_id}",
++            "message": {"message_id": dm_message_id, "chat": {"id": 42}},
++        },
++    }
++
++    response = handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    assert response["ok"] is True
++    updated = draft_store.get("tenant-1", draft.draft_id)
++    assert updated is not None
++    assert updated.status == "expired"
++    assert task_store.list_all() == []
++    audit_log = getattr(handler, "_audit_log")
++    assert any(entry.action == "draft_expired" for entry in audit_log.list_all())
+
+
+
+thinking
+**Clarifying commit sequence for run and progress logs**
+
+The run log update happens after commit and requires a new commit per instructions, which allow multiple commits. Similarly, the progress log update after commit also needs staging and committing, implying at least two additional commits after the initial one.
+thinking
+**Planning multiple commits and progress entry details**
+
+Decided to create a second commit including run log and progress log updates plus activity log changes after the initial code commit. The progress entry in progress.md will reference the primary code commit hash, not the later log commit, ensuring clarity while complying with instructions.
+exec
+/bin/zsh -lc 'tail -n 40 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 55ms:
+  - Sent task completion and alert dismissal confirmations with undo + history callbacks.
+  - Added undo handlers and tests for task/alert history flows.
+- **Learnings for future iterations:**
+  - Ruff format checks may fail after edits; format before validate.
+  - Undo windows rely on alerts_inbox defaults; keep tests aligned with config.
+  - Run logs can update after commands; plan log-only commits.
+---
+## [2026-01-28 05:02] - AH-019: P1 unread alert reminder + optional escalation
+Thread: 
+Run: 20260128-044556-22231 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-044556-22231-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-044556-22231-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: d2d43f2 feat(alerts): add unread reminder escalation
+- Post-commit status: clean
+- Verification:
+  - Command: pytest hospo_os/tests/test_action_hub_reminders.py hospo_os/tests/test_action_hub_alert_reminders.py -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-044556-22231-1.md
+file update:
+diff --git a/docs/schemas/action_hub_config.schema.v0.2.json b/docs/schemas/action_hub_config.schema.v0.2.json
+index bf9864ea74cdb1deca73762d6fb394f78b496bb6..566db2a3e89314e4c36b208950b64fecbd8257b1
+--- a/docs/schemas/action_hub_config.schema.v0.2.json
++++ b/docs/schemas/action_hub_config.schema.v0.2.json
+@@ -226,7 +226,7 @@
+               "additionalProperties": false,
+               "properties": {
+                 "draft_expiry_days": {
+-                  "default": 7,
++                  "default": 1,
+                   "maximum": 30,
+                   "minimum": 1,
+                   "type": "integer"
+diff --git a/hospo_os/action_hub/draft_expiry.py b/hospo_os/action_hub/draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..67df7cbd97288a86014fc84b754d1950c81278f5
+--- /dev/null
++++ b/hospo_os/action_hub/draft_expiry.py
+@@ -0,0 +1,67 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++from typing import Any
++
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
++from hospo_os.audit_log import AuditLogEntry, AuditLogStore
++
++
++def run_draft_expiry(
++    *,
++    tenant_id: str,
++    draft_store: TaskDraftStore,
++    audit_log: AuditLogStore,
++    now_utc: datetime | None = None,
++) -> list[TaskDraft]:
++    now = now_utc or datetime.now(timezone.utc)
++    drafts = [draft for draft in draft_store.list_all() if draft.tenant_id == tenant_id]
++    expirable = [
++        draft
++        for draft in drafts
++        if draft.status == "pending_confirm" and is_draft_expired(draft, now)
++    ]
++    expirable_sorted = sorted(expirable, key=lambda draft: (draft.expires_at, draft.draft_id))
++    expired: list[TaskDraft] = []
++    for draft in expirable_sorted:
++        updated = expire_draft(draft)
++        draft_store.update(updated)
++        expired.append(updated)
++        _log_audit(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=updated.site_id,
++            payload={
++                "draft_id": updated.draft_id,
++                "expires_at": updated.expires_at.isoformat(),
++                "trigger": "scheduled",
++            },
++            now=now,
++        )
++    return expired
++
++
++def _log_audit(
++    *,
++    audit_log: AuditLogStore,
++    tenant_id: str,
++    site_id: str | None,
++    payload: dict[str, Any],
++    now: datetime,
++) -> None:
++    entry = AuditLogEntry(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        actor_id=None,
++        action="draft_expired",
++        status="success",
++        message=None,
++        created_at=now,
++        payload=payload,
++    )
++    audit_log.log(entry)
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 394878d5965bcb2bc88845e93273584934d5e12f..eeb454159d7408314acb3197daf62e7361b28049
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -8,8 +8,11 @@
+ from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, AlertStore
+ from hospo_os.action_hub.config import get_effective_config
+ from hospo_os.action_hub.monitoring import log_sla_scan_run
+-from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION, alerts_inbox_settings_from_policy
+ from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
++from hospo_os.action_hub.telegram_alerts import (
++    ALERTS_OPEN_ACTION,
++    alerts_inbox_settings_from_policy,
++)
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.auth.rbac import normalize_role
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cf17941132c0139b51b48f221a3fa82dd60256f1..98db4ad0e40727bd8dcf7f3e9ea0da9534af7cf5
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timedelta
++from datetime import datetime, timedelta, timezone
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -83,3 +83,35 @@
+     if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+     return created_at + timedelta(days=expiry_days)
++
++
++def is_draft_expired(draft: TaskDraft, now: datetime) -> bool:
++    if draft.status == "expired":
++        return True
++    if draft.status != "pending_confirm":
++        return False
++    return _dt_to_epoch(now) >= _dt_to_epoch(draft.expires_at)
++
++
++def expire_draft(draft: TaskDraft) -> TaskDraft:
++    if draft.status == "expired":
++        return draft
++    return TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="expired",
++        created_at=draft.created_at,
++        expires_at=draft.expires_at,
++    )
++
++
++def _dt_to_epoch(value: datetime) -> float:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc).timestamp()
++    return value.timestamp()
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 90f198920167b0ea3d4ffd68a2291e234cf77f06..d5f5f35f6afec0bdf4ecb565ecc09f516f6e942e
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -364,7 +364,7 @@
+         max_output_tokens=int(llm_policy.get("max_output_tokens", 600)),
+         require_human_confirmation=bool(llm_policy.get("require_human_confirmation", True)),
+         max_json_repair_attempts=int(max_json_repair_attempts),
+-        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 7)),
++        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 1)),
+     )
+ 
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 6e1ceb4612d2df696987add95989752676b44642..5e25df3eacdf8b9f38b18e4ede4ce60ee4aebfda
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -4,7 +4,12 @@
+ from datetime import datetime, timezone
+ from typing import Any
+ 
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
+ from hospo_os.action_hub.tasks import (
+     Task,
+     TaskMetaStore,
+@@ -137,6 +142,32 @@
+             )
+             return {"status": "not_found", "draft_id": draft_id}
+ 
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "callback",
++                        "callback_action": action,
++                    },
++                )
++            if chat_id and message_id:
++                self._edit_confirmation_message(chat_id, message_id, "Draft expired.")
++            else:
++                self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
++
+         if actor_id and draft.created_by_provider_user_id:
+             if actor_id != draft.created_by_provider_user_id:
+                 self._send_dm(actor_id, "Only the original requester can confirm this draft.")
+@@ -175,6 +206,27 @@
+         if not draft:
+             self._send_dm(actor_id, "Draft not found.")
+             return {"status": "not_found"}
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "edit_session",
++                    },
++                )
++            self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
+ 
+         title, summary = _parse_edit_text(text)
+         updated_payload = dict(draft.draft_task_json)
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 47beabfdea49a282a09857647a7c2d5607a08896..d3cde21d225f9045f62db57cd407e73e1d74c6c9
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -1096,7 +1096,7 @@
+         max_output_tokens=200,
+         require_human_confirmation=True,
+         max_json_repair_attempts=0,
+-        draft_expiry_days=7,
++        draft_expiry_days=1,
+     )
+     draft_service = TaskDraftService(
+         llm_client=InMemoryLlmClient([]),
+diff --git a/hospo_os/tests/test_action_hub_alert_reminders.py b/hospo_os/tests/test_action_hub_alert_reminders.py
+index c92c88ec95903654d2ba16b9ccfa266cf93c6bc3..3d166df3de853ea47c09005637af2cbc74e1b0ec
+--- a/hospo_os/tests/test_action_hub_alert_reminders.py
++++ b/hospo_os/tests/test_action_hub_alert_reminders.py
+@@ -2,7 +2,12 @@
+ 
+ from datetime import datetime, timedelta, timezone
+ 
+-from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, InMemoryAlertStore
++from hospo_os.action_hub.alerts import (
++    ALERT_STATUS_ASSIGNED,
++    ALERT_STATUS_NEW,
++    Alert,
++    InMemoryAlertStore,
++)
+ from hospo_os.action_hub.reminders import run_alert_unread_scan
+ from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION
+ from hospo_os.audit_log import InMemoryAuditLogStore
+diff --git a/hospo_os/tests/test_action_hub_draft_expiry.py b/hospo_os/tests/test_action_hub_draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b2e1270e88779641b6c2d6588f0c50711b810f0
+--- /dev/null
++++ b/hospo_os/tests/test_action_hub_draft_expiry.py
+@@ -0,0 +1,89 @@
++from __future__ import annotations
++
++from datetime import datetime, timedelta, timezone
++
++from hospo_os.action_hub.draft_expiry import run_draft_expiry
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
++from hospo_os.audit_log import InMemoryAuditLogStore
++
++
++def _make_draft(
++    *,
++    tenant_id: str,
++    draft_id: str,
++    status: str,
++    expires_at: datetime,
++    site_id: str | None = "site-1",
++) -> TaskDraft:
++    return TaskDraft(
++        tenant_id=tenant_id,
++        draft_id=draft_id,
++        site_id=site_id,
++        created_by_provider="telegram",
++        created_by_provider_user_id="user-1",
++        source_type="telegram_tagged",
++        source_record_id=f"msg-{draft_id}",
++        draft_task_json={"title": "Draft"},
++        status=status,
++        created_at=expires_at - timedelta(days=1),
++        expires_at=expires_at,
++    )
++
++
++def test_run_draft_expiry_marks_expired_and_audits() -> None:
++    now = datetime(2026, 1, 28, 12, 0, tzinfo=timezone.utc)
++    draft_store = InMemoryTaskDraftStore()
++    audit_log = InMemoryAuditLogStore()
++
++    expired_early = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-a",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=2),
++    )
++    expired_late = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-b",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=1),
++    )
++    active = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-c",
++        status="pending_confirm",
++        expires_at=now + timedelta(hours=2),
++    )
++    confirmed = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-d",
++        status="confirmed",
++        expires_at=now - timedelta(hours=3),
++    )
++    other_tenant = _make_draft(
++        tenant_id="tenant-2",
++        draft_id="draft-e",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=4),
++    )
++
++    for draft in (expired_early, expired_late, active, confirmed, other_tenant):
++        draft_store.create(draft)
++
++    expired = run_draft_expiry(
++        tenant_id="tenant-1",
++        draft_store=draft_store,
++        audit_log=audit_log,
++        now_utc=now,
++    )
++
++    assert [draft.draft_id for draft in expired] == ["draft-a", "draft-b"]
++    assert draft_store.get("tenant-1", "draft-a").status == "expired"
++    assert draft_store.get("tenant-1", "draft-b").status == "expired"
++    assert draft_store.get("tenant-1", "draft-c").status == "pending_confirm"
++    assert draft_store.get("tenant-1", "draft-d").status == "confirmed"
++    assert draft_store.get("tenant-2", "draft-e").status == "pending_confirm"
++
++    entries = audit_log.list_all()
++    assert len(entries) == 2
++    assert all(entry.action == "draft_expired" for entry in entries)
++    assert all(entry.payload.get("trigger") == "scheduled" for entry in entries)
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 26e0e98e09152c3e685cfca0a5a997f805552e7f..30fcd69d10743dc47bb5f59b7ac40a3bd57f113f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,10 +1,11 @@
+ from __future__ import annotations
+ 
+ import json
++from datetime import datetime, timedelta, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+-from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
+ from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
+ from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore
+ from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
+@@ -284,3 +285,64 @@
+     assert updated.draft_task_json["title"] == "New title"
+     assert updated.draft_task_json["summary"] == "New summary"
+     assert any("New title" in msg.text for msg in telegram_client.list_sent())
++
++
++def test_confirm_callback_rejects_expired_draft() -> None:
++    handler, draft_store, task_store, _meta_store, telegram_client = _build_handler()
++    update = _telegram_update(
++        110,
++        210,
++        text="@hospo_bot please fix freezer",
++        chat_id=-100,
++        chat_type="group",
++        from_id=42,
++    )
++
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++    draft = draft_store.list_all()[0]
++    expired = TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="pending_confirm",
++        created_at=draft.created_at,
++        expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
++    )
++    draft_store.update(expired)
++
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
++    callback_update = {
++        "update_id": 111,
++        "callback_query": {
++            "id": "cb-expired",
++            "from": {"id": 42},
++            "data": f"draft_confirm:{draft.draft_id}",
++            "message": {"message_id": dm_message_id, "chat": {"id": 42}},
++        },
++    }
++
++    response = handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    assert response["ok"] is True
++    updated = draft_store.get("tenant-1", draft.draft_id)
++    assert updated is not None
++    assert updated.status == "expired"
++    assert task_store.list_all() == []
++    audit_log = getattr(handler, "_audit_log")
++    assert any(entry.action == "draft_expired" for entry in audit_log.list_all())
+
+
+
+thinking
+**Planning progress entry update**
+
+I'm preparing to append a new progress entry with the current timestamp, existing commit hash, run log and summary paths, and a list of all files changed in recent commits; I'll finalize details after completing the final commit and verification.
+thinking
+**Confirming progress log update timing**
+
+I'll wait to finalize the progress entry until after committing run logs to capture accurate commit details, then append the entry with the current timestamp using the formatted date command.
+exec
+/bin/zsh -lc "date '+%Y-%m-%d %H:%M'" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 51ms:
+2026-01-28 05:22
+file update:
+diff --git a/docs/schemas/action_hub_config.schema.v0.2.json b/docs/schemas/action_hub_config.schema.v0.2.json
+index bf9864ea74cdb1deca73762d6fb394f78b496bb6..566db2a3e89314e4c36b208950b64fecbd8257b1
+--- a/docs/schemas/action_hub_config.schema.v0.2.json
++++ b/docs/schemas/action_hub_config.schema.v0.2.json
+@@ -226,7 +226,7 @@
+               "additionalProperties": false,
+               "properties": {
+                 "draft_expiry_days": {
+-                  "default": 7,
++                  "default": 1,
+                   "maximum": 30,
+                   "minimum": 1,
+                   "type": "integer"
+diff --git a/hospo_os/action_hub/draft_expiry.py b/hospo_os/action_hub/draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..67df7cbd97288a86014fc84b754d1950c81278f5
+--- /dev/null
++++ b/hospo_os/action_hub/draft_expiry.py
+@@ -0,0 +1,67 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++from typing import Any
++
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
++from hospo_os.audit_log import AuditLogEntry, AuditLogStore
++
++
++def run_draft_expiry(
++    *,
++    tenant_id: str,
++    draft_store: TaskDraftStore,
++    audit_log: AuditLogStore,
++    now_utc: datetime | None = None,
++) -> list[TaskDraft]:
++    now = now_utc or datetime.now(timezone.utc)
++    drafts = [draft for draft in draft_store.list_all() if draft.tenant_id == tenant_id]
++    expirable = [
++        draft
++        for draft in drafts
++        if draft.status == "pending_confirm" and is_draft_expired(draft, now)
++    ]
++    expirable_sorted = sorted(expirable, key=lambda draft: (draft.expires_at, draft.draft_id))
++    expired: list[TaskDraft] = []
++    for draft in expirable_sorted:
++        updated = expire_draft(draft)
++        draft_store.update(updated)
++        expired.append(updated)
++        _log_audit(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=updated.site_id,
++            payload={
++                "draft_id": updated.draft_id,
++                "expires_at": updated.expires_at.isoformat(),
++                "trigger": "scheduled",
++            },
++            now=now,
++        )
++    return expired
++
++
++def _log_audit(
++    *,
++    audit_log: AuditLogStore,
++    tenant_id: str,
++    site_id: str | None,
++    payload: dict[str, Any],
++    now: datetime,
++) -> None:
++    entry = AuditLogEntry(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        actor_id=None,
++        action="draft_expired",
++        status="success",
++        message=None,
++        created_at=now,
++        payload=payload,
++    )
++    audit_log.log(entry)
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 394878d5965bcb2bc88845e93273584934d5e12f..eeb454159d7408314acb3197daf62e7361b28049
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -8,8 +8,11 @@
+ from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, AlertStore
+ from hospo_os.action_hub.config import get_effective_config
+ from hospo_os.action_hub.monitoring import log_sla_scan_run
+-from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION, alerts_inbox_settings_from_policy
+ from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
++from hospo_os.action_hub.telegram_alerts import (
++    ALERTS_OPEN_ACTION,
++    alerts_inbox_settings_from_policy,
++)
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.auth.rbac import normalize_role
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cf17941132c0139b51b48f221a3fa82dd60256f1..98db4ad0e40727bd8dcf7f3e9ea0da9534af7cf5
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timedelta
++from datetime import datetime, timedelta, timezone
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -83,3 +83,35 @@
+     if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+     return created_at + timedelta(days=expiry_days)
++
++
++def is_draft_expired(draft: TaskDraft, now: datetime) -> bool:
++    if draft.status == "expired":
++        return True
++    if draft.status != "pending_confirm":
++        return False
++    return _dt_to_epoch(now) >= _dt_to_epoch(draft.expires_at)
++
++
++def expire_draft(draft: TaskDraft) -> TaskDraft:
++    if draft.status == "expired":
++        return draft
++    return TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="expired",
++        created_at=draft.created_at,
++        expires_at=draft.expires_at,
++    )
++
++
++def _dt_to_epoch(value: datetime) -> float:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc).timestamp()
++    return value.timestamp()
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 90f198920167b0ea3d4ffd68a2291e234cf77f06..d5f5f35f6afec0bdf4ecb565ecc09f516f6e942e
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -364,7 +364,7 @@
+         max_output_tokens=int(llm_policy.get("max_output_tokens", 600)),
+         require_human_confirmation=bool(llm_policy.get("require_human_confirmation", True)),
+         max_json_repair_attempts=int(max_json_repair_attempts),
+-        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 7)),
++        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 1)),
+     )
+ 
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 6e1ceb4612d2df696987add95989752676b44642..5e25df3eacdf8b9f38b18e4ede4ce60ee4aebfda
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -4,7 +4,12 @@
+ from datetime import datetime, timezone
+ from typing import Any
+ 
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
+ from hospo_os.action_hub.tasks import (
+     Task,
+     TaskMetaStore,
+@@ -137,6 +142,32 @@
+             )
+             return {"status": "not_found", "draft_id": draft_id}
+ 
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "callback",
++                        "callback_action": action,
++                    },
++                )
++            if chat_id and message_id:
++                self._edit_confirmation_message(chat_id, message_id, "Draft expired.")
++            else:
++                self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
++
+         if actor_id and draft.created_by_provider_user_id:
+             if actor_id != draft.created_by_provider_user_id:
+                 self._send_dm(actor_id, "Only the original requester can confirm this draft.")
+@@ -175,6 +206,27 @@
+         if not draft:
+             self._send_dm(actor_id, "Draft not found.")
+             return {"status": "not_found"}
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "edit_session",
++                    },
++                )
++            self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
+ 
+         title, summary = _parse_edit_text(text)
+         updated_payload = dict(draft.draft_task_json)
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 47beabfdea49a282a09857647a7c2d5607a08896..d3cde21d225f9045f62db57cd407e73e1d74c6c9
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -1096,7 +1096,7 @@
+         max_output_tokens=200,
+         require_human_confirmation=True,
+         max_json_repair_attempts=0,
+-        draft_expiry_days=7,
++        draft_expiry_days=1,
+     )
+     draft_service = TaskDraftService(
+         llm_client=InMemoryLlmClient([]),
+diff --git a/hospo_os/tests/test_action_hub_alert_reminders.py b/hospo_os/tests/test_action_hub_alert_reminders.py
+index c92c88ec95903654d2ba16b9ccfa266cf93c6bc3..3d166df3de853ea47c09005637af2cbc74e1b0ec
+--- a/hospo_os/tests/test_action_hub_alert_reminders.py
++++ b/hospo_os/tests/test_action_hub_alert_reminders.py
+@@ -2,7 +2,12 @@
+ 
+ from datetime import datetime, timedelta, timezone
+ 
+-from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, InMemoryAlertStore
++from hospo_os.action_hub.alerts import (
++    ALERT_STATUS_ASSIGNED,
++    ALERT_STATUS_NEW,
++    Alert,
++    InMemoryAlertStore,
++)
+ from hospo_os.action_hub.reminders import run_alert_unread_scan
+ from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION
+ from hospo_os.audit_log import InMemoryAuditLogStore
+diff --git a/hospo_os/tests/test_action_hub_draft_expiry.py b/hospo_os/tests/test_action_hub_draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b2e1270e88779641b6c2d6588f0c50711b810f0
+--- /dev/null
++++ b/hospo_os/tests/test_action_hub_draft_expiry.py
+@@ -0,0 +1,89 @@
++from __future__ import annotations
++
++from datetime import datetime, timedelta, timezone
++
++from hospo_os.action_hub.draft_expiry import run_draft_expiry
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
++from hospo_os.audit_log import InMemoryAuditLogStore
++
++
++def _make_draft(
++    *,
++    tenant_id: str,
++    draft_id: str,
++    status: str,
++    expires_at: datetime,
++    site_id: str | None = "site-1",
++) -> TaskDraft:
++    return TaskDraft(
++        tenant_id=tenant_id,
++        draft_id=draft_id,
++        site_id=site_id,
++        created_by_provider="telegram",
++        created_by_provider_user_id="user-1",
++        source_type="telegram_tagged",
++        source_record_id=f"msg-{draft_id}",
++        draft_task_json={"title": "Draft"},
++        status=status,
++        created_at=expires_at - timedelta(days=1),
++        expires_at=expires_at,
++    )
++
++
++def test_run_draft_expiry_marks_expired_and_audits() -> None:
++    now = datetime(2026, 1, 28, 12, 0, tzinfo=timezone.utc)
++    draft_store = InMemoryTaskDraftStore()
++    audit_log = InMemoryAuditLogStore()
++
++    expired_early = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-a",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=2),
++    )
++    expired_late = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-b",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=1),
++    )
++    active = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-c",
++        status="pending_confirm",
++        expires_at=now + timedelta(hours=2),
++    )
++    confirmed = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-d",
++        status="confirmed",
++        expires_at=now - timedelta(hours=3),
++    )
++    other_tenant = _make_draft(
++        tenant_id="tenant-2",
++        draft_id="draft-e",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=4),
++    )
++
++    for draft in (expired_early, expired_late, active, confirmed, other_tenant):
++        draft_store.create(draft)
++
++    expired = run_draft_expiry(
++        tenant_id="tenant-1",
++        draft_store=draft_store,
++        audit_log=audit_log,
++        now_utc=now,
++    )
++
++    assert [draft.draft_id for draft in expired] == ["draft-a", "draft-b"]
++    assert draft_store.get("tenant-1", "draft-a").status == "expired"
++    assert draft_store.get("tenant-1", "draft-b").status == "expired"
++    assert draft_store.get("tenant-1", "draft-c").status == "pending_confirm"
++    assert draft_store.get("tenant-1", "draft-d").status == "confirmed"
++    assert draft_store.get("tenant-2", "draft-e").status == "pending_confirm"
++
++    entries = audit_log.list_all()
++    assert len(entries) == 2
++    assert all(entry.action == "draft_expired" for entry in entries)
++    assert all(entry.payload.get("trigger") == "scheduled" for entry in entries)
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 26e0e98e09152c3e685cfca0a5a997f805552e7f..30fcd69d10743dc47bb5f59b7ac40a3bd57f113f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,10 +1,11 @@
+ from __future__ import annotations
+ 
+ import json
++from datetime import datetime, timedelta, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+-from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
+ from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
+ from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore
+ from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
+@@ -284,3 +285,64 @@
+     assert updated.draft_task_json["title"] == "New title"
+     assert updated.draft_task_json["summary"] == "New summary"
+     assert any("New title" in msg.text for msg in telegram_client.list_sent())
++
++
++def test_confirm_callback_rejects_expired_draft() -> None:
++    handler, draft_store, task_store, _meta_store, telegram_client = _build_handler()
++    update = _telegram_update(
++        110,
++        210,
++        text="@hospo_bot please fix freezer",
++        chat_id=-100,
++        chat_type="group",
++        from_id=42,
++    )
++
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++    draft = draft_store.list_all()[0]
++    expired = TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="pending_confirm",
++        created_at=draft.created_at,
++        expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
++    )
++    draft_store.update(expired)
++
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
++    callback_update = {
++        "update_id": 111,
++        "callback_query": {
++            "id": "cb-expired",
++            "from": {"id": 42},
++            "data": f"draft_confirm:{draft.draft_id}",
++            "message": {"message_id": dm_message_id, "chat": {"id": 42}},
++        },
++    }
++
++    response = handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    assert response["ok"] is True
++    updated = draft_store.get("tenant-1", draft.draft_id)
++    assert updated is not None
++    assert updated.status == "expired"
++    assert task_store.list_all() == []
++    audit_log = getattr(handler, "_audit_log")
++    assert any(entry.action == "draft_expired" for entry in audit_log.list_all())
+
+
+
+thinking
+**Planning commit sequence**
+
+Deciding to create a second commit that bundles run log update, progress log, and activity log to ensure the progress entry reflects a clean post-commit state with the correct commit hash included.
+thinking
+**Composing detailed progress log entry**
+
+Preparing a precise progress entry with commit hash, post-commit status as clean, full file changes, verification command, and key learnings; next step is appending this to the progress log before committing.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-01-28 05:22] - AH-020: Pending-confirm draft TTL expiry (anti-zombie)
+Thread: 
+Run: 20260128-050740-25841 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-050740-25841-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-050740-25841-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 291551f feat(action-hub): expire pending drafts
+- Post-commit status: clean
+- Verification:
+  - Command: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-050740-25841-1.md
+  - .ralph/.tmp/story-20260128-050740-25841-1.json
+  - .ralph/.tmp/story-20260128-050740-25841-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-044556-22231-iter-1.log
+  - .ralph/runs/run-20260128-044556-22231-iter-1.md
+  - .ralph/runs/run-20260128-050740-25841-iter-1.log
+  - docs/schemas/action_hub_config.schema.v0.2.json
+  - hospo_os/action_hub/draft_expiry.py
+  - hospo_os/action_hub/reminders.py
+  - hospo_os/action_hub/task_drafts.py
+  - hospo_os/action_hub/task_extraction.py
+  - hospo_os/action_hub/telegram_confirmation.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/tests/test_action_hub_alert_reminders.py
+  - hospo_os/tests/test_action_hub_draft_expiry.py
+  - hospo_os/tests/test_action_hub_telegram_confirmation.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Added draft expiry helpers plus a scheduled expiry job with audit logging.
+  - Blocked confirmation/edit flows for expired drafts and logged expiries.
+  - Set default draft TTL to 24h and added expiry tests.
+- **Learnings for future iterations:**
+  - Draft expiry should be enforced both on callbacks and scheduled scans.
+  - Ruff import order can surface in untouched files; fix imports before validate.
+  - Run logs may update after commands; plan a log-only commit.
+---
+EOF" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 49ms:
+
+file update:
+diff --git a/docs/schemas/action_hub_config.schema.v0.2.json b/docs/schemas/action_hub_config.schema.v0.2.json
+index bf9864ea74cdb1deca73762d6fb394f78b496bb6..566db2a3e89314e4c36b208950b64fecbd8257b1
+--- a/docs/schemas/action_hub_config.schema.v0.2.json
++++ b/docs/schemas/action_hub_config.schema.v0.2.json
+@@ -226,7 +226,7 @@
+               "additionalProperties": false,
+               "properties": {
+                 "draft_expiry_days": {
+-                  "default": 7,
++                  "default": 1,
+                   "maximum": 30,
+                   "minimum": 1,
+                   "type": "integer"
+diff --git a/hospo_os/action_hub/draft_expiry.py b/hospo_os/action_hub/draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..67df7cbd97288a86014fc84b754d1950c81278f5
+--- /dev/null
++++ b/hospo_os/action_hub/draft_expiry.py
+@@ -0,0 +1,67 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++from typing import Any
++
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
++from hospo_os.audit_log import AuditLogEntry, AuditLogStore
++
++
++def run_draft_expiry(
++    *,
++    tenant_id: str,
++    draft_store: TaskDraftStore,
++    audit_log: AuditLogStore,
++    now_utc: datetime | None = None,
++) -> list[TaskDraft]:
++    now = now_utc or datetime.now(timezone.utc)
++    drafts = [draft for draft in draft_store.list_all() if draft.tenant_id == tenant_id]
++    expirable = [
++        draft
++        for draft in drafts
++        if draft.status == "pending_confirm" and is_draft_expired(draft, now)
++    ]
++    expirable_sorted = sorted(expirable, key=lambda draft: (draft.expires_at, draft.draft_id))
++    expired: list[TaskDraft] = []
++    for draft in expirable_sorted:
++        updated = expire_draft(draft)
++        draft_store.update(updated)
++        expired.append(updated)
++        _log_audit(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=updated.site_id,
++            payload={
++                "draft_id": updated.draft_id,
++                "expires_at": updated.expires_at.isoformat(),
++                "trigger": "scheduled",
++            },
++            now=now,
++        )
++    return expired
++
++
++def _log_audit(
++    *,
++    audit_log: AuditLogStore,
++    tenant_id: str,
++    site_id: str | None,
++    payload: dict[str, Any],
++    now: datetime,
++) -> None:
++    entry = AuditLogEntry(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        actor_id=None,
++        action="draft_expired",
++        status="success",
++        message=None,
++        created_at=now,
++        payload=payload,
++    )
++    audit_log.log(entry)
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 394878d5965bcb2bc88845e93273584934d5e12f..eeb454159d7408314acb3197daf62e7361b28049
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -8,8 +8,11 @@
+ from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, AlertStore
+ from hospo_os.action_hub.config import get_effective_config
+ from hospo_os.action_hub.monitoring import log_sla_scan_run
+-from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION, alerts_inbox_settings_from_policy
+ from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
++from hospo_os.action_hub.telegram_alerts import (
++    ALERTS_OPEN_ACTION,
++    alerts_inbox_settings_from_policy,
++)
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.auth.rbac import normalize_role
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cf17941132c0139b51b48f221a3fa82dd60256f1..98db4ad0e40727bd8dcf7f3e9ea0da9534af7cf5
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timedelta
++from datetime import datetime, timedelta, timezone
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -83,3 +83,35 @@
+     if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+     return created_at + timedelta(days=expiry_days)
++
++
++def is_draft_expired(draft: TaskDraft, now: datetime) -> bool:
++    if draft.status == "expired":
++        return True
++    if draft.status != "pending_confirm":
++        return False
++    return _dt_to_epoch(now) >= _dt_to_epoch(draft.expires_at)
++
++
++def expire_draft(draft: TaskDraft) -> TaskDraft:
++    if draft.status == "expired":
++        return draft
++    return TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="expired",
++        created_at=draft.created_at,
++        expires_at=draft.expires_at,
++    )
++
++
++def _dt_to_epoch(value: datetime) -> float:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc).timestamp()
++    return value.timestamp()
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 90f198920167b0ea3d4ffd68a2291e234cf77f06..d5f5f35f6afec0bdf4ecb565ecc09f516f6e942e
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -364,7 +364,7 @@
+         max_output_tokens=int(llm_policy.get("max_output_tokens", 600)),
+         require_human_confirmation=bool(llm_policy.get("require_human_confirmation", True)),
+         max_json_repair_attempts=int(max_json_repair_attempts),
+-        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 7)),
++        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 1)),
+     )
+ 
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 6e1ceb4612d2df696987add95989752676b44642..5e25df3eacdf8b9f38b18e4ede4ce60ee4aebfda
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -4,7 +4,12 @@
+ from datetime import datetime, timezone
+ from typing import Any
+ 
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
+ from hospo_os.action_hub.tasks import (
+     Task,
+     TaskMetaStore,
+@@ -137,6 +142,32 @@
+             )
+             return {"status": "not_found", "draft_id": draft_id}
+ 
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "callback",
++                        "callback_action": action,
++                    },
++                )
++            if chat_id and message_id:
++                self._edit_confirmation_message(chat_id, message_id, "Draft expired.")
++            else:
++                self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
++
+         if actor_id and draft.created_by_provider_user_id:
+             if actor_id != draft.created_by_provider_user_id:
+                 self._send_dm(actor_id, "Only the original requester can confirm this draft.")
+@@ -175,6 +206,27 @@
+         if not draft:
+             self._send_dm(actor_id, "Draft not found.")
+             return {"status": "not_found"}
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "edit_session",
++                    },
++                )
++            self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
+ 
+         title, summary = _parse_edit_text(text)
+         updated_payload = dict(draft.draft_task_json)
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 47beabfdea49a282a09857647a7c2d5607a08896..d3cde21d225f9045f62db57cd407e73e1d74c6c9
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -1096,7 +1096,7 @@
+         max_output_tokens=200,
+         require_human_confirmation=True,
+         max_json_repair_attempts=0,
+-        draft_expiry_days=7,
++        draft_expiry_days=1,
+     )
+     draft_service = TaskDraftService(
+         llm_client=InMemoryLlmClient([]),
+diff --git a/hospo_os/tests/test_action_hub_alert_reminders.py b/hospo_os/tests/test_action_hub_alert_reminders.py
+index c92c88ec95903654d2ba16b9ccfa266cf93c6bc3..3d166df3de853ea47c09005637af2cbc74e1b0ec
+--- a/hospo_os/tests/test_action_hub_alert_reminders.py
++++ b/hospo_os/tests/test_action_hub_alert_reminders.py
+@@ -2,7 +2,12 @@
+ 
+ from datetime import datetime, timedelta, timezone
+ 
+-from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, InMemoryAlertStore
++from hospo_os.action_hub.alerts import (
++    ALERT_STATUS_ASSIGNED,
++    ALERT_STATUS_NEW,
++    Alert,
++    InMemoryAlertStore,
++)
+ from hospo_os.action_hub.reminders import run_alert_unread_scan
+ from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION
+ from hospo_os.audit_log import InMemoryAuditLogStore
+diff --git a/hospo_os/tests/test_action_hub_draft_expiry.py b/hospo_os/tests/test_action_hub_draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b2e1270e88779641b6c2d6588f0c50711b810f0
+--- /dev/null
++++ b/hospo_os/tests/test_action_hub_draft_expiry.py
+@@ -0,0 +1,89 @@
++from __future__ import annotations
++
++from datetime import datetime, timedelta, timezone
++
++from hospo_os.action_hub.draft_expiry import run_draft_expiry
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
++from hospo_os.audit_log import InMemoryAuditLogStore
++
++
++def _make_draft(
++    *,
++    tenant_id: str,
++    draft_id: str,
++    status: str,
++    expires_at: datetime,
++    site_id: str | None = "site-1",
++) -> TaskDraft:
++    return TaskDraft(
++        tenant_id=tenant_id,
++        draft_id=draft_id,
++        site_id=site_id,
++        created_by_provider="telegram",
++        created_by_provider_user_id="user-1",
++        source_type="telegram_tagged",
++        source_record_id=f"msg-{draft_id}",
++        draft_task_json={"title": "Draft"},
++        status=status,
++        created_at=expires_at - timedelta(days=1),
++        expires_at=expires_at,
++    )
++
++
++def test_run_draft_expiry_marks_expired_and_audits() -> None:
++    now = datetime(2026, 1, 28, 12, 0, tzinfo=timezone.utc)
++    draft_store = InMemoryTaskDraftStore()
++    audit_log = InMemoryAuditLogStore()
++
++    expired_early = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-a",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=2),
++    )
++    expired_late = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-b",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=1),
++    )
++    active = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-c",
++        status="pending_confirm",
++        expires_at=now + timedelta(hours=2),
++    )
++    confirmed = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-d",
++        status="confirmed",
++        expires_at=now - timedelta(hours=3),
++    )
++    other_tenant = _make_draft(
++        tenant_id="tenant-2",
++        draft_id="draft-e",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=4),
++    )
++
++    for draft in (expired_early, expired_late, active, confirmed, other_tenant):
++        draft_store.create(draft)
++
++    expired = run_draft_expiry(
++        tenant_id="tenant-1",
++        draft_store=draft_store,
++        audit_log=audit_log,
++        now_utc=now,
++    )
++
++    assert [draft.draft_id for draft in expired] == ["draft-a", "draft-b"]
++    assert draft_store.get("tenant-1", "draft-a").status == "expired"
++    assert draft_store.get("tenant-1", "draft-b").status == "expired"
++    assert draft_store.get("tenant-1", "draft-c").status == "pending_confirm"
++    assert draft_store.get("tenant-1", "draft-d").status == "confirmed"
++    assert draft_store.get("tenant-2", "draft-e").status == "pending_confirm"
++
++    entries = audit_log.list_all()
++    assert len(entries) == 2
++    assert all(entry.action == "draft_expired" for entry in entries)
++    assert all(entry.payload.get("trigger") == "scheduled" for entry in entries)
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 26e0e98e09152c3e685cfca0a5a997f805552e7f..30fcd69d10743dc47bb5f59b7ac40a3bd57f113f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,10 +1,11 @@
+ from __future__ import annotations
+ 
+ import json
++from datetime import datetime, timedelta, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+-from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
+ from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
+ from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore
+ from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
+@@ -284,3 +285,64 @@
+     assert updated.draft_task_json["title"] == "New title"
+     assert updated.draft_task_json["summary"] == "New summary"
+     assert any("New title" in msg.text for msg in telegram_client.list_sent())
++
++
++def test_confirm_callback_rejects_expired_draft() -> None:
++    handler, draft_store, task_store, _meta_store, telegram_client = _build_handler()
++    update = _telegram_update(
++        110,
++        210,
++        text="@hospo_bot please fix freezer",
++        chat_id=-100,
++        chat_type="group",
++        from_id=42,
++    )
++
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++    draft = draft_store.list_all()[0]
++    expired = TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="pending_confirm",
++        created_at=draft.created_at,
++        expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
++    )
++    draft_store.update(expired)
++
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
++    callback_update = {
++        "update_id": 111,
++        "callback_query": {
++            "id": "cb-expired",
++            "from": {"id": 42},
++            "data": f"draft_confirm:{draft.draft_id}",
++            "message": {"message_id": dm_message_id, "chat": {"id": 42}},
++        },
++    }
++
++    response = handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    assert response["ok"] is True
++    updated = draft_store.get("tenant-1", draft.draft_id)
++    assert updated is not None
++    assert updated.status == "expired"
++    assert task_store.list_all() == []
++    audit_log = getattr(handler, "_audit_log")
++    assert any(entry.action == "draft_expired" for entry in audit_log.list_all())
+
+
+thinking
+**Adding activity logging after progress updates**
+exec
+/bin/zsh -lc '/Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph/log-activity.sh "AH-020 progress log updated"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 52ms:
+
+file update:
+diff --git a/docs/schemas/action_hub_config.schema.v0.2.json b/docs/schemas/action_hub_config.schema.v0.2.json
+index bf9864ea74cdb1deca73762d6fb394f78b496bb6..566db2a3e89314e4c36b208950b64fecbd8257b1
+--- a/docs/schemas/action_hub_config.schema.v0.2.json
++++ b/docs/schemas/action_hub_config.schema.v0.2.json
+@@ -226,7 +226,7 @@
+               "additionalProperties": false,
+               "properties": {
+                 "draft_expiry_days": {
+-                  "default": 7,
++                  "default": 1,
+                   "maximum": 30,
+                   "minimum": 1,
+                   "type": "integer"
+diff --git a/hospo_os/action_hub/draft_expiry.py b/hospo_os/action_hub/draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..67df7cbd97288a86014fc84b754d1950c81278f5
+--- /dev/null
++++ b/hospo_os/action_hub/draft_expiry.py
+@@ -0,0 +1,67 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++from typing import Any
++
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
++from hospo_os.audit_log import AuditLogEntry, AuditLogStore
++
++
++def run_draft_expiry(
++    *,
++    tenant_id: str,
++    draft_store: TaskDraftStore,
++    audit_log: AuditLogStore,
++    now_utc: datetime | None = None,
++) -> list[TaskDraft]:
++    now = now_utc or datetime.now(timezone.utc)
++    drafts = [draft for draft in draft_store.list_all() if draft.tenant_id == tenant_id]
++    expirable = [
++        draft
++        for draft in drafts
++        if draft.status == "pending_confirm" and is_draft_expired(draft, now)
++    ]
++    expirable_sorted = sorted(expirable, key=lambda draft: (draft.expires_at, draft.draft_id))
++    expired: list[TaskDraft] = []
++    for draft in expirable_sorted:
++        updated = expire_draft(draft)
++        draft_store.update(updated)
++        expired.append(updated)
++        _log_audit(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=updated.site_id,
++            payload={
++                "draft_id": updated.draft_id,
++                "expires_at": updated.expires_at.isoformat(),
++                "trigger": "scheduled",
++            },
++            now=now,
++        )
++    return expired
++
++
++def _log_audit(
++    *,
++    audit_log: AuditLogStore,
++    tenant_id: str,
++    site_id: str | None,
++    payload: dict[str, Any],
++    now: datetime,
++) -> None:
++    entry = AuditLogEntry(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        actor_id=None,
++        action="draft_expired",
++        status="success",
++        message=None,
++        created_at=now,
++        payload=payload,
++    )
++    audit_log.log(entry)
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 394878d5965bcb2bc88845e93273584934d5e12f..eeb454159d7408314acb3197daf62e7361b28049
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -8,8 +8,11 @@
+ from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, AlertStore
+ from hospo_os.action_hub.config import get_effective_config
+ from hospo_os.action_hub.monitoring import log_sla_scan_run
+-from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION, alerts_inbox_settings_from_policy
+ from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
++from hospo_os.action_hub.telegram_alerts import (
++    ALERTS_OPEN_ACTION,
++    alerts_inbox_settings_from_policy,
++)
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.auth.rbac import normalize_role
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cf17941132c0139b51b48f221a3fa82dd60256f1..98db4ad0e40727bd8dcf7f3e9ea0da9534af7cf5
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timedelta
++from datetime import datetime, timedelta, timezone
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -83,3 +83,35 @@
+     if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+     return created_at + timedelta(days=expiry_days)
++
++
++def is_draft_expired(draft: TaskDraft, now: datetime) -> bool:
++    if draft.status == "expired":
++        return True
++    if draft.status != "pending_confirm":
++        return False
++    return _dt_to_epoch(now) >= _dt_to_epoch(draft.expires_at)
++
++
++def expire_draft(draft: TaskDraft) -> TaskDraft:
++    if draft.status == "expired":
++        return draft
++    return TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="expired",
++        created_at=draft.created_at,
++        expires_at=draft.expires_at,
++    )
++
++
++def _dt_to_epoch(value: datetime) -> float:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc).timestamp()
++    return value.timestamp()
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 90f198920167b0ea3d4ffd68a2291e234cf77f06..d5f5f35f6afec0bdf4ecb565ecc09f516f6e942e
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -364,7 +364,7 @@
+         max_output_tokens=int(llm_policy.get("max_output_tokens", 600)),
+         require_human_confirmation=bool(llm_policy.get("require_human_confirmation", True)),
+         max_json_repair_attempts=int(max_json_repair_attempts),
+-        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 7)),
++        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 1)),
+     )
+ 
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 6e1ceb4612d2df696987add95989752676b44642..5e25df3eacdf8b9f38b18e4ede4ce60ee4aebfda
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -4,7 +4,12 @@
+ from datetime import datetime, timezone
+ from typing import Any
+ 
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
+ from hospo_os.action_hub.tasks import (
+     Task,
+     TaskMetaStore,
+@@ -137,6 +142,32 @@
+             )
+             return {"status": "not_found", "draft_id": draft_id}
+ 
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "callback",
++                        "callback_action": action,
++                    },
++                )
++            if chat_id and message_id:
++                self._edit_confirmation_message(chat_id, message_id, "Draft expired.")
++            else:
++                self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
++
+         if actor_id and draft.created_by_provider_user_id:
+             if actor_id != draft.created_by_provider_user_id:
+                 self._send_dm(actor_id, "Only the original requester can confirm this draft.")
+@@ -175,6 +206,27 @@
+         if not draft:
+             self._send_dm(actor_id, "Draft not found.")
+             return {"status": "not_found"}
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "edit_session",
++                    },
++                )
++            self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
+ 
+         title, summary = _parse_edit_text(text)
+         updated_payload = dict(draft.draft_task_json)
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 47beabfdea49a282a09857647a7c2d5607a08896..d3cde21d225f9045f62db57cd407e73e1d74c6c9
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -1096,7 +1096,7 @@
+         max_output_tokens=200,
+         require_human_confirmation=True,
+         max_json_repair_attempts=0,
+-        draft_expiry_days=7,
++        draft_expiry_days=1,
+     )
+     draft_service = TaskDraftService(
+         llm_client=InMemoryLlmClient([]),
+diff --git a/hospo_os/tests/test_action_hub_alert_reminders.py b/hospo_os/tests/test_action_hub_alert_reminders.py
+index c92c88ec95903654d2ba16b9ccfa266cf93c6bc3..3d166df3de853ea47c09005637af2cbc74e1b0ec
+--- a/hospo_os/tests/test_action_hub_alert_reminders.py
++++ b/hospo_os/tests/test_action_hub_alert_reminders.py
+@@ -2,7 +2,12 @@
+ 
+ from datetime import datetime, timedelta, timezone
+ 
+-from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, InMemoryAlertStore
++from hospo_os.action_hub.alerts import (
++    ALERT_STATUS_ASSIGNED,
++    ALERT_STATUS_NEW,
++    Alert,
++    InMemoryAlertStore,
++)
+ from hospo_os.action_hub.reminders import run_alert_unread_scan
+ from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION
+ from hospo_os.audit_log import InMemoryAuditLogStore
+diff --git a/hospo_os/tests/test_action_hub_draft_expiry.py b/hospo_os/tests/test_action_hub_draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b2e1270e88779641b6c2d6588f0c50711b810f0
+--- /dev/null
++++ b/hospo_os/tests/test_action_hub_draft_expiry.py
+@@ -0,0 +1,89 @@
++from __future__ import annotations
++
++from datetime import datetime, timedelta, timezone
++
++from hospo_os.action_hub.draft_expiry import run_draft_expiry
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
++from hospo_os.audit_log import InMemoryAuditLogStore
++
++
++def _make_draft(
++    *,
++    tenant_id: str,
++    draft_id: str,
++    status: str,
++    expires_at: datetime,
++    site_id: str | None = "site-1",
++) -> TaskDraft:
++    return TaskDraft(
++        tenant_id=tenant_id,
++        draft_id=draft_id,
++        site_id=site_id,
++        created_by_provider="telegram",
++        created_by_provider_user_id="user-1",
++        source_type="telegram_tagged",
++        source_record_id=f"msg-{draft_id}",
++        draft_task_json={"title": "Draft"},
++        status=status,
++        created_at=expires_at - timedelta(days=1),
++        expires_at=expires_at,
++    )
++
++
++def test_run_draft_expiry_marks_expired_and_audits() -> None:
++    now = datetime(2026, 1, 28, 12, 0, tzinfo=timezone.utc)
++    draft_store = InMemoryTaskDraftStore()
++    audit_log = InMemoryAuditLogStore()
++
++    expired_early = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-a",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=2),
++    )
++    expired_late = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-b",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=1),
++    )
++    active = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-c",
++        status="pending_confirm",
++        expires_at=now + timedelta(hours=2),
++    )
++    confirmed = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-d",
++        status="confirmed",
++        expires_at=now - timedelta(hours=3),
++    )
++    other_tenant = _make_draft(
++        tenant_id="tenant-2",
++        draft_id="draft-e",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=4),
++    )
++
++    for draft in (expired_early, expired_late, active, confirmed, other_tenant):
++        draft_store.create(draft)
++
++    expired = run_draft_expiry(
++        tenant_id="tenant-1",
++        draft_store=draft_store,
++        audit_log=audit_log,
++        now_utc=now,
++    )
++
++    assert [draft.draft_id for draft in expired] == ["draft-a", "draft-b"]
++    assert draft_store.get("tenant-1", "draft-a").status == "expired"
++    assert draft_store.get("tenant-1", "draft-b").status == "expired"
++    assert draft_store.get("tenant-1", "draft-c").status == "pending_confirm"
++    assert draft_store.get("tenant-1", "draft-d").status == "confirmed"
++    assert draft_store.get("tenant-2", "draft-e").status == "pending_confirm"
++
++    entries = audit_log.list_all()
++    assert len(entries) == 2
++    assert all(entry.action == "draft_expired" for entry in entries)
++    assert all(entry.payload.get("trigger") == "scheduled" for entry in entries)
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 26e0e98e09152c3e685cfca0a5a997f805552e7f..30fcd69d10743dc47bb5f59b7ac40a3bd57f113f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,10 +1,11 @@
+ from __future__ import annotations
+ 
+ import json
++from datetime import datetime, timedelta, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+-from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
+ from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
+ from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore
+ from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
+@@ -284,3 +285,64 @@
+     assert updated.draft_task_json["title"] == "New title"
+     assert updated.draft_task_json["summary"] == "New summary"
+     assert any("New title" in msg.text for msg in telegram_client.list_sent())
++
++
++def test_confirm_callback_rejects_expired_draft() -> None:
++    handler, draft_store, task_store, _meta_store, telegram_client = _build_handler()
++    update = _telegram_update(
++        110,
++        210,
++        text="@hospo_bot please fix freezer",
++        chat_id=-100,
++        chat_type="group",
++        from_id=42,
++    )
++
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++    draft = draft_store.list_all()[0]
++    expired = TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="pending_confirm",
++        created_at=draft.created_at,
++        expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
++    )
++    draft_store.update(expired)
++
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
++    callback_update = {
++        "update_id": 111,
++        "callback_query": {
++            "id": "cb-expired",
++            "from": {"id": 42},
++            "data": f"draft_confirm:{draft.draft_id}",
++            "message": {"message_id": dm_message_id, "chat": {"id": 42}},
++        },
++    }
++
++    response = handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    assert response["ok"] is True
++    updated = draft_store.get("tenant-1", draft.draft_id)
++    assert updated is not None
++    assert updated.status == "expired"
++    assert task_store.list_all() == []
++    audit_log = getattr(handler, "_audit_log")
++    assert any(entry.action == "draft_expired" for entry in audit_log.list_all())
+
+
+thinking
+**Checking git status before staging**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 57ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260128-050740-25841-iter-1.log
+file update:
+diff --git a/docs/schemas/action_hub_config.schema.v0.2.json b/docs/schemas/action_hub_config.schema.v0.2.json
+index bf9864ea74cdb1deca73762d6fb394f78b496bb6..566db2a3e89314e4c36b208950b64fecbd8257b1
+--- a/docs/schemas/action_hub_config.schema.v0.2.json
++++ b/docs/schemas/action_hub_config.schema.v0.2.json
+@@ -226,7 +226,7 @@
+               "additionalProperties": false,
+               "properties": {
+                 "draft_expiry_days": {
+-                  "default": 7,
++                  "default": 1,
+                   "maximum": 30,
+                   "minimum": 1,
+                   "type": "integer"
+diff --git a/hospo_os/action_hub/draft_expiry.py b/hospo_os/action_hub/draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..67df7cbd97288a86014fc84b754d1950c81278f5
+--- /dev/null
++++ b/hospo_os/action_hub/draft_expiry.py
+@@ -0,0 +1,67 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++from typing import Any
++
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
++from hospo_os.audit_log import AuditLogEntry, AuditLogStore
++
++
++def run_draft_expiry(
++    *,
++    tenant_id: str,
++    draft_store: TaskDraftStore,
++    audit_log: AuditLogStore,
++    now_utc: datetime | None = None,
++) -> list[TaskDraft]:
++    now = now_utc or datetime.now(timezone.utc)
++    drafts = [draft for draft in draft_store.list_all() if draft.tenant_id == tenant_id]
++    expirable = [
++        draft
++        for draft in drafts
++        if draft.status == "pending_confirm" and is_draft_expired(draft, now)
++    ]
++    expirable_sorted = sorted(expirable, key=lambda draft: (draft.expires_at, draft.draft_id))
++    expired: list[TaskDraft] = []
++    for draft in expirable_sorted:
++        updated = expire_draft(draft)
++        draft_store.update(updated)
++        expired.append(updated)
++        _log_audit(
++            audit_log=audit_log,
++            tenant_id=tenant_id,
++            site_id=updated.site_id,
++            payload={
++                "draft_id": updated.draft_id,
++                "expires_at": updated.expires_at.isoformat(),
++                "trigger": "scheduled",
++            },
++            now=now,
++        )
++    return expired
++
++
++def _log_audit(
++    *,
++    audit_log: AuditLogStore,
++    tenant_id: str,
++    site_id: str | None,
++    payload: dict[str, Any],
++    now: datetime,
++) -> None:
++    entry = AuditLogEntry(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        actor_id=None,
++        action="draft_expired",
++        status="success",
++        message=None,
++        created_at=now,
++        payload=payload,
++    )
++    audit_log.log(entry)
+diff --git a/hospo_os/action_hub/reminders.py b/hospo_os/action_hub/reminders.py
+index 394878d5965bcb2bc88845e93273584934d5e12f..eeb454159d7408314acb3197daf62e7361b28049
+--- a/hospo_os/action_hub/reminders.py
++++ b/hospo_os/action_hub/reminders.py
+@@ -8,8 +8,11 @@
+ from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, AlertStore
+ from hospo_os.action_hub.config import get_effective_config
+ from hospo_os.action_hub.monitoring import log_sla_scan_run
+-from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION, alerts_inbox_settings_from_policy
+ from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
++from hospo_os.action_hub.telegram_alerts import (
++    ALERTS_OPEN_ACTION,
++    alerts_inbox_settings_from_policy,
++)
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+ from hospo_os.auth.identity import IdentityStore
+ from hospo_os.auth.rbac import normalize_role
+diff --git a/hospo_os/action_hub/task_drafts.py b/hospo_os/action_hub/task_drafts.py
+index cf17941132c0139b51b48f221a3fa82dd60256f1..98db4ad0e40727bd8dcf7f3e9ea0da9534af7cf5
+--- a/hospo_os/action_hub/task_drafts.py
++++ b/hospo_os/action_hub/task_drafts.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass
+-from datetime import datetime, timedelta
++from datetime import datetime, timedelta, timezone
+ from typing import Any, Mapping
+ from uuid import uuid4
+ 
+@@ -83,3 +83,35 @@
+     if expiry_days < 0:
+         raise ValueError("expiry days must be non-negative")
+     return created_at + timedelta(days=expiry_days)
++
++
++def is_draft_expired(draft: TaskDraft, now: datetime) -> bool:
++    if draft.status == "expired":
++        return True
++    if draft.status != "pending_confirm":
++        return False
++    return _dt_to_epoch(now) >= _dt_to_epoch(draft.expires_at)
++
++
++def expire_draft(draft: TaskDraft) -> TaskDraft:
++    if draft.status == "expired":
++        return draft
++    return TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="expired",
++        created_at=draft.created_at,
++        expires_at=draft.expires_at,
++    )
++
++
++def _dt_to_epoch(value: datetime) -> float:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc).timestamp()
++    return value.timestamp()
+diff --git a/hospo_os/action_hub/task_extraction.py b/hospo_os/action_hub/task_extraction.py
+index 90f198920167b0ea3d4ffd68a2291e234cf77f06..d5f5f35f6afec0bdf4ecb565ecc09f516f6e942e
+--- a/hospo_os/action_hub/task_extraction.py
++++ b/hospo_os/action_hub/task_extraction.py
+@@ -364,7 +364,7 @@
+         max_output_tokens=int(llm_policy.get("max_output_tokens", 600)),
+         require_human_confirmation=bool(llm_policy.get("require_human_confirmation", True)),
+         max_json_repair_attempts=int(max_json_repair_attempts),
+-        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 7)),
++        draft_expiry_days=int(dm_confirmation.get("draft_expiry_days", 1)),
+     )
+ 
+ 
+diff --git a/hospo_os/action_hub/telegram_confirmation.py b/hospo_os/action_hub/telegram_confirmation.py
+index 6e1ceb4612d2df696987add95989752676b44642..5e25df3eacdf8b9f38b18e4ede4ce60ee4aebfda
+--- a/hospo_os/action_hub/telegram_confirmation.py
++++ b/hospo_os/action_hub/telegram_confirmation.py
+@@ -4,7 +4,12 @@
+ from datetime import datetime, timezone
+ from typing import Any
+ 
+-from hospo_os.action_hub.task_drafts import TaskDraft, TaskDraftStore
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    expire_draft,
++    is_draft_expired,
++)
+ from hospo_os.action_hub.tasks import (
+     Task,
+     TaskMetaStore,
+@@ -137,6 +142,32 @@
+             )
+             return {"status": "not_found", "draft_id": draft_id}
+ 
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "callback",
++                        "callback_action": action,
++                    },
++                )
++            if chat_id and message_id:
++                self._edit_confirmation_message(chat_id, message_id, "Draft expired.")
++            else:
++                self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
++
+         if actor_id and draft.created_by_provider_user_id:
+             if actor_id != draft.created_by_provider_user_id:
+                 self._send_dm(actor_id, "Only the original requester can confirm this draft.")
+@@ -175,6 +206,27 @@
+         if not draft:
+             self._send_dm(actor_id, "Draft not found.")
+             return {"status": "not_found"}
++        now = datetime.now(timezone.utc)
++        if is_draft_expired(draft, now):
++            expired = draft
++            if draft.status != "expired":
++                expired = expire_draft(draft)
++                self._draft_store.update(expired)
++                self._log_audit(
++                    tenant_id=expired.tenant_id,
++                    site_id=expired.site_id,
++                    actor_id=actor_id,
++                    action="draft_expired",
++                    status="success",
++                    message=None,
++                    payload={
++                        "draft_id": expired.draft_id,
++                        "expires_at": expired.expires_at.isoformat(),
++                        "trigger": "edit_session",
++                    },
++                )
++            self._send_dm(actor_id, "Draft expired.")
++            return {"status": "expired", "draft_id": expired.draft_id}
+ 
+         title, summary = _parse_edit_text(text)
+         updated_payload = dict(draft.draft_task_json)
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 47beabfdea49a282a09857647a7c2d5607a08896..d3cde21d225f9045f62db57cd407e73e1d74c6c9
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -1096,7 +1096,7 @@
+         max_output_tokens=200,
+         require_human_confirmation=True,
+         max_json_repair_attempts=0,
+-        draft_expiry_days=7,
++        draft_expiry_days=1,
+     )
+     draft_service = TaskDraftService(
+         llm_client=InMemoryLlmClient([]),
+diff --git a/hospo_os/tests/test_action_hub_alert_reminders.py b/hospo_os/tests/test_action_hub_alert_reminders.py
+index c92c88ec95903654d2ba16b9ccfa266cf93c6bc3..3d166df3de853ea47c09005637af2cbc74e1b0ec
+--- a/hospo_os/tests/test_action_hub_alert_reminders.py
++++ b/hospo_os/tests/test_action_hub_alert_reminders.py
+@@ -2,7 +2,12 @@
+ 
+ from datetime import datetime, timedelta, timezone
+ 
+-from hospo_os.action_hub.alerts import ALERT_STATUS_ASSIGNED, ALERT_STATUS_NEW, Alert, InMemoryAlertStore
++from hospo_os.action_hub.alerts import (
++    ALERT_STATUS_ASSIGNED,
++    ALERT_STATUS_NEW,
++    Alert,
++    InMemoryAlertStore,
++)
+ from hospo_os.action_hub.reminders import run_alert_unread_scan
+ from hospo_os.action_hub.telegram_alerts import ALERTS_OPEN_ACTION
+ from hospo_os.audit_log import InMemoryAuditLogStore
+diff --git a/hospo_os/tests/test_action_hub_draft_expiry.py b/hospo_os/tests/test_action_hub_draft_expiry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b2e1270e88779641b6c2d6588f0c50711b810f0
+--- /dev/null
++++ b/hospo_os/tests/test_action_hub_draft_expiry.py
+@@ -0,0 +1,89 @@
++from __future__ import annotations
++
++from datetime import datetime, timedelta, timezone
++
++from hospo_os.action_hub.draft_expiry import run_draft_expiry
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
++from hospo_os.audit_log import InMemoryAuditLogStore
++
++
++def _make_draft(
++    *,
++    tenant_id: str,
++    draft_id: str,
++    status: str,
++    expires_at: datetime,
++    site_id: str | None = "site-1",
++) -> TaskDraft:
++    return TaskDraft(
++        tenant_id=tenant_id,
++        draft_id=draft_id,
++        site_id=site_id,
++        created_by_provider="telegram",
++        created_by_provider_user_id="user-1",
++        source_type="telegram_tagged",
++        source_record_id=f"msg-{draft_id}",
++        draft_task_json={"title": "Draft"},
++        status=status,
++        created_at=expires_at - timedelta(days=1),
++        expires_at=expires_at,
++    )
++
++
++def test_run_draft_expiry_marks_expired_and_audits() -> None:
++    now = datetime(2026, 1, 28, 12, 0, tzinfo=timezone.utc)
++    draft_store = InMemoryTaskDraftStore()
++    audit_log = InMemoryAuditLogStore()
++
++    expired_early = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-a",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=2),
++    )
++    expired_late = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-b",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=1),
++    )
++    active = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-c",
++        status="pending_confirm",
++        expires_at=now + timedelta(hours=2),
++    )
++    confirmed = _make_draft(
++        tenant_id="tenant-1",
++        draft_id="draft-d",
++        status="confirmed",
++        expires_at=now - timedelta(hours=3),
++    )
++    other_tenant = _make_draft(
++        tenant_id="tenant-2",
++        draft_id="draft-e",
++        status="pending_confirm",
++        expires_at=now - timedelta(hours=4),
++    )
++
++    for draft in (expired_early, expired_late, active, confirmed, other_tenant):
++        draft_store.create(draft)
++
++    expired = run_draft_expiry(
++        tenant_id="tenant-1",
++        draft_store=draft_store,
++        audit_log=audit_log,
++        now_utc=now,
++    )
++
++    assert [draft.draft_id for draft in expired] == ["draft-a", "draft-b"]
++    assert draft_store.get("tenant-1", "draft-a").status == "expired"
++    assert draft_store.get("tenant-1", "draft-b").status == "expired"
++    assert draft_store.get("tenant-1", "draft-c").status == "pending_confirm"
++    assert draft_store.get("tenant-1", "draft-d").status == "confirmed"
++    assert draft_store.get("tenant-2", "draft-e").status == "pending_confirm"
++
++    entries = audit_log.list_all()
++    assert len(entries) == 2
++    assert all(entry.action == "draft_expired" for entry in entries)
++    assert all(entry.payload.get("trigger") == "scheduled" for entry in entries)
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 26e0e98e09152c3e685cfca0a5a997f805552e7f..30fcd69d10743dc47bb5f59b7ac40a3bd57f113f
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -1,10 +1,11 @@
+ from __future__ import annotations
+ 
+ import json
++from datetime import datetime, timedelta, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+-from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
++from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraft
+ from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
+ from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore
+ from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
+@@ -284,3 +285,64 @@
+     assert updated.draft_task_json["title"] == "New title"
+     assert updated.draft_task_json["summary"] == "New summary"
+     assert any("New title" in msg.text for msg in telegram_client.list_sent())
++
++
++def test_confirm_callback_rejects_expired_draft() -> None:
++    handler, draft_store, task_store, _meta_store, telegram_client = _build_handler()
++    update = _telegram_update(
++        110,
++        210,
++        text="@hospo_bot please fix freezer",
++        chat_id=-100,
++        chat_type="group",
++        from_id=42,
++    )
++
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=update,
++        secret_token="secret",
++    )
++    draft = draft_store.list_all()[0]
++    expired = TaskDraft(
++        tenant_id=draft.tenant_id,
++        draft_id=draft.draft_id,
++        site_id=draft.site_id,
++        created_by_provider=draft.created_by_provider,
++        created_by_provider_user_id=draft.created_by_provider_user_id,
++        source_type=draft.source_type,
++        source_record_id=draft.source_record_id,
++        draft_task_json=draft.draft_task_json,
++        status="pending_confirm",
++        created_at=draft.created_at,
++        expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
++    )
++    draft_store.update(expired)
++
++    dm_message = next(msg for msg in telegram_client.list_sent() if msg.chat_id == "42")
++    dm_message_id = dm_message.message_id
++    callback_update = {
++        "update_id": 111,
++        "callback_query": {
++            "id": "cb-expired",
++            "from": {"id": 42},
++            "data": f"draft_confirm:{draft.draft_id}",
++            "message": {"message_id": dm_message_id, "chat": {"id": 42}},
++        },
++    }
++
++    response = handler.handle_update(
++        tenant_id="tenant-1",
++        site_id=None,
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    assert response["ok"] is True
++    updated = draft_store.get("tenant-1", draft.draft_id)
++    assert updated is not None
++    assert updated.status == "expired"
++    assert task_store.list_all() == []
++    audit_log = getattr(handler, "_audit_log")
++    assert any(entry.action == "draft_expired" for entry in audit_log.list_all())
+
+
+thinking
+**Committing updated run logs**
+
+Staging the three modified files related to logs and preparing to commit them with the message `chore(ralph): update run logs`.
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1

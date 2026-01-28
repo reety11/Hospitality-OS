@@ -610,3 +610,44 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Run logs can update after commands; plan log-only commits.
   - Alert reminders should map alert severities to P-levels for quiet-hours gating.
 ---
+## [2026-01-28 05:22] - AH-020: Pending-confirm draft TTL expiry (anti-zombie)
+Thread: 
+Run: 20260128-050740-25841 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-050740-25841-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-050740-25841-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 291551f feat(action-hub): expire pending drafts
+- Post-commit status: clean
+- Verification:
+  - Command: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-050740-25841-1.md
+  - .ralph/.tmp/story-20260128-050740-25841-1.json
+  - .ralph/.tmp/story-20260128-050740-25841-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-044556-22231-iter-1.log
+  - .ralph/runs/run-20260128-044556-22231-iter-1.md
+  - .ralph/runs/run-20260128-050740-25841-iter-1.log
+  - docs/schemas/action_hub_config.schema.v0.2.json
+  - hospo_os/action_hub/draft_expiry.py
+  - hospo_os/action_hub/reminders.py
+  - hospo_os/action_hub/task_drafts.py
+  - hospo_os/action_hub/task_extraction.py
+  - hospo_os/action_hub/telegram_confirmation.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/tests/test_action_hub_alert_reminders.py
+  - hospo_os/tests/test_action_hub_draft_expiry.py
+  - hospo_os/tests/test_action_hub_telegram_confirmation.py
+  - ralph/prd_action_hub_v0.2.3.json
+- What was implemented
+  - Added draft expiry helpers plus a scheduled expiry job with audit logging.
+  - Blocked confirmation/edit flows for expired drafts and logged expiries.
+  - Set default draft TTL to 24h and added expiry tests.
+- **Learnings for future iterations:**
+  - Draft expiry should be enforced both on callbacks and scheduled scans.
+  - Ruff import order can surface in untouched files; fix imports before validate.
+  - Run logs may update after commands; plan a log-only commit.
+---
