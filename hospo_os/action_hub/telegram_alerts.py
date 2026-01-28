@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from math import ceil
 from typing import Any, Callable, Mapping
 from uuid import uuid4
 
@@ -21,6 +20,7 @@ from hospo_os.action_hub.telegram_tasks import build_task_card, build_task_updat
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
 from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+from hospo_os.telegram.message_builder import shared_builder
 
 ALERTS_OPEN_ACTION = "alerts_open"
 ALERTS_PAGE_ACTION = "alerts_page"
@@ -146,9 +146,7 @@ class TelegramHomePanelService:
         settings = alerts_inbox_settings_from_policy(
             _safe_policy(self._policy_provider, tenant_id, resolved_site_id)
         )
-        alerts = _list_alerts_for_binding(
-            self._alert_store.list_all(), tenant_id, binding
-        )
+        alerts = _list_alerts_for_binding(self._alert_store.list_all(), tenant_id, binding)
         badge = 0 if not settings.enabled else _badge_count(alerts, actor_id, settings)
         text = build_home_panel_text(badge)
         buttons = build_home_panel_buttons(badge)
@@ -293,9 +291,7 @@ class TelegramAlertsService:
         try:
             self._identity_store.require_binding(tenant_id, target_id)
         except UnboundUserError:
-            self._telegram.send_message(
-                chat_id=actor_id, text="That user is not onboarded."
-            )
+            self._telegram.send_message(chat_id=actor_id, text="That user is not onboarded.")
             return {"status": "invalid", "reason": "assignee_not_onboarded"}
 
         self._assign_sessions.consume(tenant_id, actor_id)
@@ -313,9 +309,7 @@ class TelegramAlertsService:
             },
         )
         self._alert_store.update(updated)
-        self._telegram.send_message(
-            chat_id=actor_id, text=f"Alert assigned to {target_id}."
-        )
+        self._telegram.send_message(chat_id=actor_id, text=f"Alert assigned to {target_id}.")
         self._telegram.send_message(
             chat_id=target_id, text="A new alert was assigned to you. Open Inbox."
         )
@@ -884,12 +878,8 @@ def alerts_inbox_settings_from_policy(policy: Mapping[str, Any]) -> AlertsInboxS
         ),
         assign_enabled=bool(inbox.get("assign_enabled", True)),
         allow_dismiss_by_severity=allow_dismiss_by_severity,
-        require_open_before_create_task=bool(
-            inbox.get("require_open_before_create_task", True)
-        ),
-        default_snooze_hours=_safe_int(
-            inbox.get("default_snooze_hours"), DEFAULT_SNOOZE_HOURS
-        ),
+        require_open_before_create_task=bool(inbox.get("require_open_before_create_task", True)),
+        default_snooze_hours=_safe_int(inbox.get("default_snooze_hours"), DEFAULT_SNOOZE_HOURS),
     )
 
 
@@ -899,13 +889,14 @@ def render_alert_list(
     settings: AlertListSettings,
     actor_id: str,
 ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
+    builder = shared_builder()
     total_alerts = len(alerts)
-    total_pages = max(1, ceil(total_alerts / settings.page_size)) if total_alerts else 1
+    pages = builder.paginate(alerts, settings.page_size)
+    total_pages = max(1, len(pages)) if total_alerts else 1
     total_pages = min(total_pages, settings.max_pages)
     page = max(1, min(page, total_pages))
     start = (page - 1) * settings.page_size
-    end = start + settings.page_size
-    page_alerts = alerts[start:end]
+    page_alerts = pages[page - 1] if pages else []
 
     lines = [f"Alerts Inbox (page {page}/{total_pages})"]
     if not page_alerts:
@@ -914,11 +905,12 @@ def render_alert_list(
         for idx, alert in enumerate(page_alerts, start=start + 1):
             status = _display_status(alert, actor_id)
             updated = alert.data_updated_as_of.isoformat()
-            lines.append(
-                f"{idx}. [{alert.severity}] {alert.title} ({status}, updated {updated})"
-            )
+            lines.append(f"{idx}. [{alert.severity}] {alert.title} ({status}, updated {updated})")
     if total_alerts > settings.page_size * settings.max_pages:
         lines.append("More alerts available. Review in the dashboard.")
+        view_more = builder.view_more_line()
+        if view_more:
+            lines.append(view_more)
 
     buttons: list[list[TelegramInlineButton]] = []
     for idx, alert in enumerate(page_alerts, start=start + 1):
@@ -1085,7 +1077,11 @@ def _list_alerts_for_binding(
             continue
         if alert.site_id and site_ids and alert.site_id not in site_ids:
             continue
-        if alert.status in {ALERT_STATUS_SNOOZED, ALERT_STATUS_DISMISSED, ALERT_STATUS_TASK_CREATED}:
+        if alert.status in {
+            ALERT_STATUS_SNOOZED,
+            ALERT_STATUS_DISMISSED,
+            ALERT_STATUS_TASK_CREATED,
+        }:
             continue
         filtered.append(alert)
     return sorted(filtered, key=lambda item: _alert_sort_key(item, binding.telegram_user_id))

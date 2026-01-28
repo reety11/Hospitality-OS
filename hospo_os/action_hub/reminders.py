@@ -13,7 +13,7 @@ from hospo_os.auth.identity import IdentityStore
 from hospo_os.auth.rbac import normalize_role
 from hospo_os.notifications.gate import NotificationPolicy, NotifierGate, QueuePolicy, QuietHours
 from hospo_os.telegram.client import TelegramClient
-from hospo_os.telegram.message_builder import TelegramMessageBuilder
+from hospo_os.telegram.message_builder import shared_builder
 
 OPEN_STATUSES = {"open", "in_progress", "blocked"}
 SEVERITY_PRIORITY = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
@@ -92,7 +92,6 @@ def run_weekly_digest(
     if not tasks:
         return []
 
-    builder = TelegramMessageBuilder()
     deliveries: list[DigestDelivery] = []
 
     tasks_by_site: dict[str | None, list[Task]] = {}
@@ -149,7 +148,7 @@ def run_weekly_digest(
                 continue
             message = telegram_client.send_message(
                 chat_id=chat_id,
-                text=builder.chunk_text(text)[0],
+                text=text,
             )
             deliveries.append(
                 DigestDelivery(
@@ -208,7 +207,6 @@ def run_daily_sla_scan(
             )
             return []
 
-        builder = TelegramMessageBuilder()
         bundles: dict[tuple[str, str, str], NotificationBundle] = {}
         deliveries: list[SlaDelivery] = []
 
@@ -304,7 +302,7 @@ def run_daily_sla_scan(
                 text = _build_sla_message(bundle, now_local)
                 message = telegram_client.send_message(
                     chat_id=bundle.target.chat_id,
-                    text=builder.chunk_text(text)[0],
+                    text=text,
                 )
 
                 escalation_count = 0
@@ -577,6 +575,9 @@ def _build_weekly_digest_message(
     remaining = len(sorted_tasks) - len(listed)
     if remaining > 0:
         lines.append(f"… and {remaining} more")
+        view_more = shared_builder().view_more_line()
+        if view_more:
+            lines.append(view_more)
     return "\n".join(lines)
 
 

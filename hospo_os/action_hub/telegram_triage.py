@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from math import ceil
 from typing import Any, Callable, Mapping
 
 from hospo_os.action_hub.candidates import (
@@ -16,6 +15,7 @@ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
 from hospo_os.auth.rbac import normalize_role
 from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+from hospo_os.telegram.message_builder import shared_builder
 
 TRIAGE_ACCEPT_ACTION = "triage_accept"
 TRIAGE_MERGE_ACTION = "triage_merge"
@@ -807,13 +807,14 @@ def render_triage_list(
     page: int,
     settings: TriageListSettings,
 ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
+    builder = shared_builder()
     total_candidates = len(candidates)
-    total_pages = max(1, ceil(total_candidates / settings.page_size)) if total_candidates else 1
+    pages = builder.paginate(candidates, settings.page_size)
+    total_pages = max(1, len(pages)) if total_candidates else 1
     total_pages = min(total_pages, settings.max_pages)
     page = max(1, min(page, total_pages))
     start = (page - 1) * settings.page_size
-    end = start + settings.page_size
-    page_candidates = candidates[start:end]
+    page_candidates = pages[page - 1] if pages else []
 
     lines = [f"Candidate Triage (page {page}/{total_pages})"]
     if not page_candidates:
@@ -832,6 +833,9 @@ def render_triage_list(
                 lines.append(f"📎 {attachment_count} {label}")
     if total_candidates > settings.page_size * settings.max_pages:
         lines.append("More candidates available. Refine filters in the dashboard.")
+        view_more = builder.view_more_line()
+        if view_more:
+            lines.append(view_more)
 
     buttons: list[list[TelegramInlineButton]] = []
     for candidate in page_candidates:

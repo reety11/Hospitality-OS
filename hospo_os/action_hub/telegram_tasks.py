@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from math import ceil
 from typing import Any, Callable, Mapping
 
 from hospo_os.action_hub.tasks import Task, TaskStore
@@ -10,6 +9,7 @@ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
 from hospo_os.auth.rbac import normalize_role
 from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+from hospo_os.telegram.message_builder import shared_builder
 
 TASK_UPDATE_ACTION = "task_update"
 TASK_REASSIGN_ACTION = "task_reassign_request"
@@ -618,13 +618,14 @@ def render_task_list(
     page: int,
     settings: TaskListSettings,
 ) -> tuple[str, list[list[TelegramInlineButton]] | None, dict[str, Any]]:
+    builder = shared_builder()
     total_tasks = len(tasks)
-    total_pages = max(1, ceil(total_tasks / settings.page_size)) if total_tasks else 1
+    pages = builder.paginate(tasks, settings.page_size)
+    total_pages = max(1, len(pages)) if total_tasks else 1
     total_pages = min(total_pages, settings.max_pages)
     page = max(1, min(page, total_pages))
     start = (page - 1) * settings.page_size
-    end = start + settings.page_size
-    page_tasks = tasks[start:end]
+    page_tasks = pages[page - 1] if pages else []
 
     lines = [f"My Tasks (page {page}/{total_pages})"]
     if not page_tasks:
@@ -636,6 +637,9 @@ def render_task_list(
             lines.append(f"{idx}. [{task.severity}] {task.title} (due {due}, status {status})")
     if total_tasks > settings.page_size * settings.max_pages:
         lines.append("More tasks available. Refine filters in the dashboard.")
+        view_more = builder.view_more_line()
+        if view_more:
+            lines.append(view_more)
 
     buttons: list[list[TelegramInlineButton]] = []
     for task in page_tasks:

@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import List
 
+from hospo_os.telegram.message_builder import TelegramMessageBuilder, shared_builder
+
 
 @dataclass(frozen=True)
 class TelegramInlineButton:
@@ -24,6 +26,7 @@ class TelegramClient:
         *,
         chat_id: str,
         text: str,
+        view_more_url: str | None = None,
         reply_markup: list[list[TelegramInlineButton]] | None = None,
     ) -> TelegramOutboundMessage:
         raise NotImplementedError
@@ -34,6 +37,7 @@ class TelegramClient:
         chat_id: str,
         message_id: str,
         text: str,
+        view_more_url: str | None = None,
         reply_markup: list[list[TelegramInlineButton]] | None = None,
     ) -> TelegramOutboundMessage:
         raise NotImplementedError
@@ -46,23 +50,26 @@ class TelegramClient:
 
 
 class InMemoryTelegramClient(TelegramClient):
-    def __init__(self) -> None:
+    def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
         self._sent: List[TelegramOutboundMessage] = []
         self._edits: List[TelegramOutboundMessage] = []
         self._counter = 0
+        self._builder = builder or shared_builder()
 
     def send_message(
         self,
         *,
         chat_id: str,
         text: str,
+        view_more_url: str | None = None,
         reply_markup: list[list[TelegramInlineButton]] | None = None,
     ) -> TelegramOutboundMessage:
         self._counter += 1
+        prepared = self._builder.prepare(text, view_more_url=view_more_url)
         message = TelegramOutboundMessage(
             message_id=str(self._counter),
             chat_id=chat_id,
-            text=text,
+            text=prepared,
             reply_markup=reply_markup,
         )
         self._sent.append(message)
@@ -74,12 +81,14 @@ class InMemoryTelegramClient(TelegramClient):
         chat_id: str,
         message_id: str,
         text: str,
+        view_more_url: str | None = None,
         reply_markup: list[list[TelegramInlineButton]] | None = None,
     ) -> TelegramOutboundMessage:
+        prepared = self._builder.prepare(text, view_more_url=view_more_url)
         message = TelegramOutboundMessage(
             message_id=message_id,
             chat_id=chat_id,
-            text=text,
+            text=prepared,
             reply_markup=reply_markup,
         )
         self._edits.append(message)

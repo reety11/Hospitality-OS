@@ -334,7 +334,9 @@ def test_assign_routes_alert_to_another_user() -> None:
         secret_token="secret",
     )
     detail_message = telegram_client.list_edits()[-1]
-    assign_button = [btn for row in detail_message.reply_markup for btn in row if btn.text == "Assign"][0]
+    assign_button = [
+        btn for row in detail_message.reply_markup for btn in row if btn.text == "Assign"
+    ][0]
     handler.handle_update(
         tenant_id="tenant-1",
         site_id=None,
@@ -437,7 +439,9 @@ def test_create_task_from_alert() -> None:
         secret_token="secret",
     )
     detail_message = telegram_client.list_edits()[-1]
-    create_button = [btn for row in detail_message.reply_markup for btn in row if btn.text == "Create task"][0]
+    create_button = [
+        btn for row in detail_message.reply_markup for btn in row if btn.text == "Create task"
+    ][0]
     handler.handle_update(
         tenant_id="tenant-1",
         site_id=None,
