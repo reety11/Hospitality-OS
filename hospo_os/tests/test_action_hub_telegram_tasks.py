@@ -263,7 +263,67 @@ def test_task_update_complete_changes_status_and_audit() -> None:
     assert updated is not None
     assert updated.status == "completed"
     assert any(entry.action == "task_completed" for entry in audit_log.list_all())
-    assert any("Task marked complete." in msg.text for msg in telegram_client.list_sent())
+    confirmation = next(msg for msg in telegram_client.list_sent() if "Marked complete" in msg.text)
+    assert "/action-hub/history" in confirmation.text
+    callback_data = [btn.callback_data for row in (confirmation.reply_markup or []) for btn in row]
+    assert "task_undo:task-1" in callback_data
+    assert "task_history:task-1" in callback_data
+
+
+def test_task_undo_reopens_task() -> None:
+    handler, task_store, telegram_client, identity, audit_log = _build_handler()
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-1",
+        roles=("GM",),
+        site_ids=("site-1",),
+    )
+    task = _make_task(
+        "task-undo",
+        title="Reset fryer",
+        assigned_to_provider_user_id="42",
+        site_id="site-1",
+    )
+    task_store.create(task)
+    complete_callback = {
+        "update_id": 320,
+        "callback_query": {
+            "id": "cb-complete",
+            "from": {"id": 42, "is_bot": False},
+            "message": {"message_id": 1, "chat": {"id": 42, "type": "private"}},
+            "data": "task_update:task-undo:complete",
+        },
+    }
+    handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=complete_callback,
+        secret_token="secret",
+    )
+    undo_callback = {
+        "update_id": 321,
+        "callback_query": {
+            "id": "cb-undo",
+            "from": {"id": 42, "is_bot": False},
+            "message": {"message_id": 2, "chat": {"id": 42, "type": "private"}},
+            "data": "task_undo:task-undo",
+        },
+    }
+    handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=undo_callback,
+        secret_token="secret",
+    )
+    updated = task_store.get("tenant-1", "task-undo")
+    assert updated is not None
+    assert updated.status == "open"
+    assert any(
+        entry.action == "task_undo" and entry.status == "success" for entry in audit_log.list_all()
+    )
+    assert any("Undo applied" in msg.text for msg in telegram_client.list_sent())
 
 
 def test_task_add_update_flow_appends_comment() -> None:

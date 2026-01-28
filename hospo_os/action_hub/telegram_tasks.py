@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 
+from hospo_os.action_hub.history_links import (
+    HistoryLinkSettings,
+    build_task_history_link,
+    history_settings_from_policy,
+)
 from hospo_os.action_hub.tasks import Task, TaskStore
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
@@ -14,6 +19,8 @@ from hospo_os.telegram.message_builder import shared_builder
 TASK_UPDATE_ACTION = "task_update"
 TASK_REASSIGN_ACTION = "task_reassign_request"
 LIST_PAGE_ACTION = "list_page"
+TASK_UNDO_ACTION = "task_undo"
+TASK_HISTORY_ACTION = "task_history"
 
 TASK_LIST_KIND = "mytasks"
 
@@ -59,6 +66,30 @@ class TaskUpdateSessionStore:
         return self._sessions.get((tenant_id, actor_id))
 
 
+@dataclass(frozen=True)
+class TaskUndoSession:
+    tenant_id: str
+    actor_id: str
+    task_id: str
+    created_at: datetime
+    expires_at: datetime
+
+
+class TaskUndoSessionStore:
+    def __init__(self) -> None:
+        self._sessions: dict[tuple[str, str, str], TaskUndoSession] = {}
+
+    def start(self, session: TaskUndoSession) -> TaskUndoSession:
+        self._sessions[(session.tenant_id, session.actor_id, session.task_id)] = session
+        return session
+
+    def consume(self, tenant_id: str, actor_id: str, task_id: str) -> TaskUndoSession | None:
+        return self._sessions.pop((tenant_id, actor_id, task_id), None)
+
+    def peek(self, tenant_id: str, actor_id: str, task_id: str) -> TaskUndoSession | None:
+        return self._sessions.get((tenant_id, actor_id, task_id))
+
+
 class TelegramTaskService:
     def __init__(
         self,
@@ -69,6 +100,7 @@ class TelegramTaskService:
         identity_store: IdentityStore,
         policy_provider: Callable[[str, str | None], Mapping[str, Any]] | None,
         update_sessions: TaskUpdateSessionStore,
+        undo_sessions: TaskUndoSessionStore | None = None,
     ) -> None:
         self._task_store = task_store
         self._telegram = telegram_client
@@ -76,6 +108,7 @@ class TelegramTaskService:
         self._identity_store = identity_store
         self._policy_provider = policy_provider
         self._update_sessions = update_sessions
+        self._undo_sessions = undo_sessions or TaskUndoSessionStore()
 
     def send_task_card(self, *, task: Task, assignee_chat_id: str) -> None:
         text = build_task_card(task)
@@ -249,6 +282,20 @@ class TelegramTaskService:
                 actor_id=actor_id,
                 task_id=task_id,
             )
+        if action == TASK_UNDO_ACTION and len(parts) == 2:
+            task_id = parts[1].strip()
+            return self._handle_task_undo(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                task_id=task_id,
+            )
+        if action == TASK_HISTORY_ACTION and len(parts) == 2:
+            task_id = parts[1].strip()
+            return self._handle_task_history(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                task_id=task_id,
+            )
         if action == LIST_PAGE_ACTION and len(parts) == 3:
             kind = parts[1].strip()
             page_str = parts[2].strip()
@@ -295,7 +342,11 @@ class TelegramTaskService:
         if update_action == TASK_COMPLETE:
             updated = self._update_task_status(task, actor_id, "completed")
             self._task_store.update(updated)
-            self._telegram.send_message(chat_id=actor_id, text="Task marked complete.")
+            self._send_task_completion_confirmation(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                task=updated,
+            )
             self._log_audit(
                 tenant_id=tenant_id,
                 site_id=task.site_id,
@@ -344,6 +395,101 @@ class TelegramTaskService:
             return {"status": "prompted", "task_id": task_id}
 
         return {"status": "ignored", "task_id": task_id}
+
+    def _handle_task_undo(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str | None,
+        task_id: str,
+    ) -> dict[str, Any]:
+        if not actor_id:
+            return {"status": "ignored", "reason": "missing_actor"}
+        session = self._undo_sessions.consume(tenant_id, actor_id, task_id)
+        if not session:
+            self._telegram.send_message(chat_id=actor_id, text="Undo is no longer available.")
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=actor_id,
+                action="task_undo",
+                status="expired",
+                message="Undo session missing",
+                payload={"task_id": task_id},
+            )
+            return {"status": "expired", "task_id": task_id}
+        now = datetime.now(timezone.utc)
+        if now > session.expires_at:
+            self._telegram.send_message(chat_id=actor_id, text="Undo window has expired.")
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=actor_id,
+                action="task_undo",
+                status="expired",
+                message="Undo window expired",
+                payload={"task_id": task_id},
+            )
+            return {"status": "expired", "task_id": task_id}
+        task = self._task_store.get(tenant_id, task_id)
+        if not task:
+            self._telegram.send_message(chat_id=actor_id, text="Task not found.")
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=actor_id,
+                action="task_undo",
+                status="not_found",
+                message="Task missing",
+                payload={"task_id": task_id},
+            )
+            return {"status": "not_found", "task_id": task_id}
+        if task.status != "completed":
+            self._telegram.send_message(chat_id=actor_id, text="Task is not completed.")
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=task.site_id,
+                actor_id=actor_id,
+                action="task_undo",
+                status="invalid",
+                message="Task not completed",
+                payload={"task_id": task_id, "status": task.status},
+            )
+            return {"status": "invalid", "task_id": task_id}
+        updated = self._update_task_status(task, actor_id, "open")
+        self._task_store.update(updated)
+        self._telegram.send_message(chat_id=actor_id, text="Undo applied. Task reopened.")
+        self._log_audit(
+            tenant_id=tenant_id,
+            site_id=task.site_id,
+            actor_id=actor_id,
+            action="task_undo",
+            status="success",
+            message=None,
+            payload={"task_id": task_id, "restored_status": "open"},
+        )
+        return {"status": "reopened", "task_id": task_id}
+
+    def _handle_task_history(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str | None,
+        task_id: str,
+    ) -> dict[str, Any]:
+        if not actor_id:
+            return {"status": "ignored", "reason": "missing_actor"}
+        task = self._task_store.get(tenant_id, task_id)
+        if not task:
+            self._telegram.send_message(chat_id=actor_id, text="Task not found.")
+            return {"status": "not_found", "task_id": task_id}
+        link = build_task_history_link(
+            task_id=task.task_id,
+            tenant_id=tenant_id,
+            site_id=task.site_id,
+        )
+        self._telegram.send_message(chat_id=actor_id, text=f"View history (web): {link}")
+        return {"status": "sent", "task_id": task_id}
 
     def _handle_reassign_prompt(
         self,
@@ -444,6 +590,15 @@ class TelegramTaskService:
             except Exception:
                 policy = {}
         return task_list_settings_from_policy(policy)
+
+    def _resolve_history_settings(self, tenant_id: str, site_id: str | None) -> HistoryLinkSettings:
+        policy: Mapping[str, Any] = {}
+        if self._policy_provider:
+            try:
+                policy = self._policy_provider(tenant_id, site_id) or {}
+            except Exception:
+                policy = {}
+        return history_settings_from_policy(policy)
 
     def _resolve_binding(self, tenant_id: str, actor_id: str) -> UserBinding | None:
         try:
@@ -560,6 +715,59 @@ class TelegramTaskService:
             ]
         )
         self._telegram.send_message(chat_id=owner_binding.telegram_user_id, text=text)
+
+    def _send_task_completion_confirmation(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str,
+        task: Task,
+    ) -> None:
+        settings = self._resolve_history_settings(tenant_id, task.site_id)
+        now = datetime.now(timezone.utc)
+        if settings.undo_window_minutes > 0:
+            session = TaskUndoSession(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                task_id=task.task_id,
+                created_at=now,
+                expires_at=now + timedelta(minutes=settings.undo_window_minutes),
+            )
+            self._undo_sessions.start(session)
+        link_line = None
+        if settings.include_web_history_links:
+            link = build_task_history_link(
+                task_id=task.task_id,
+                tenant_id=tenant_id,
+                site_id=task.site_id,
+            )
+            link_line = f"View history (web): {link}"
+        lines = [f"✅ Marked complete: {task.title}"]
+        if link_line:
+            lines.append(link_line)
+        buttons: list[list[TelegramInlineButton]] = []
+        action_row: list[TelegramInlineButton] = []
+        if settings.undo_window_minutes > 0:
+            action_row.append(
+                TelegramInlineButton(
+                    text="Undo",
+                    callback_data=f"{TASK_UNDO_ACTION}:{task.task_id}",
+                )
+            )
+        if settings.include_web_history_links:
+            action_row.append(
+                TelegramInlineButton(
+                    text="View history (web)",
+                    callback_data=f"{TASK_HISTORY_ACTION}:{task.task_id}",
+                )
+            )
+        if action_row:
+            buttons.append(action_row)
+        self._telegram.send_message(
+            chat_id=actor_id,
+            text="\n".join(lines),
+            reply_markup=buttons or None,
+        )
 
     def _resolve_triage_role(self, tenant_id: str, site_id: str | None) -> str | None:
         policy: Mapping[str, Any] = {}

@@ -15,6 +15,7 @@ from hospo_os.action_hub.alerts import (
     Alert,
     AlertStore,
 )
+from hospo_os.action_hub.history_links import build_alert_history_link, history_settings_from_policy
 from hospo_os.action_hub.tasks import Task, TaskMeta, TaskMetaStore, TaskStore
 from hospo_os.action_hub.telegram_tasks import build_task_card, build_task_update_buttons
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore
@@ -30,6 +31,8 @@ ALERT_CREATE_TASK_ACTION = "alert_create_task"
 ALERT_SNOOZE_ACTION = "alert_snooze"
 ALERT_DISMISS_ACTION = "alert_dismiss"
 ALERT_ASSIGN_ACTION = "alert_assign"
+ALERT_UNDO_ACTION = "alert_undo"
+ALERT_HISTORY_ACTION = "alert_history"
 
 DEFAULT_ALERT_LIST_PAGE_SIZE = 3
 DEFAULT_ALERT_LIST_MAX_PAGES = 20
@@ -52,6 +55,8 @@ class AlertsInboxSettings:
     allow_dismiss_by_severity: Mapping[str, bool]
     require_open_before_create_task: bool
     default_snooze_hours: int
+    include_web_history_links: bool
+    undo_window_minutes: int
 
 
 @dataclass(frozen=True)
@@ -76,6 +81,30 @@ class AlertAssignSessionStore:
 
     def peek(self, tenant_id: str, actor_id: str) -> AlertAssignSession | None:
         return self._sessions.get((tenant_id, actor_id))
+
+
+@dataclass(frozen=True)
+class AlertUndoSession:
+    tenant_id: str
+    actor_id: str
+    alert_id: str
+    created_at: datetime
+    expires_at: datetime
+
+
+class AlertUndoSessionStore:
+    def __init__(self) -> None:
+        self._sessions: dict[tuple[str, str, str], AlertUndoSession] = {}
+
+    def start(self, session: AlertUndoSession) -> AlertUndoSession:
+        self._sessions[(session.tenant_id, session.actor_id, session.alert_id)] = session
+        return session
+
+    def consume(self, tenant_id: str, actor_id: str, alert_id: str) -> AlertUndoSession | None:
+        return self._sessions.pop((tenant_id, actor_id, alert_id), None)
+
+    def peek(self, tenant_id: str, actor_id: str, alert_id: str) -> AlertUndoSession | None:
+        return self._sessions.get((tenant_id, actor_id, alert_id))
 
 
 @dataclass(frozen=True)
@@ -236,6 +265,7 @@ class TelegramAlertsService:
         identity_store: IdentityStore,
         policy_provider: AlertPolicyProvider | None,
         assign_sessions: AlertAssignSessionStore,
+        undo_sessions: AlertUndoSessionStore | None = None,
     ) -> None:
         self._alert_store = alert_store
         self._task_store = task_store
@@ -245,6 +275,7 @@ class TelegramAlertsService:
         self._identity_store = identity_store
         self._policy_provider = policy_provider
         self._assign_sessions = assign_sessions
+        self._undo_sessions = undo_sessions or AlertUndoSessionStore()
 
     def handle_update_response(
         self,
@@ -392,6 +423,18 @@ class TelegramAlertsService:
                 actor_id=actor_id,
                 chat_id=chat_id,
                 message_id=message_id,
+                alert_id=parts[1],
+            )
+        if action == ALERT_UNDO_ACTION and len(parts) == 2:
+            return self._handle_alert_undo(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                alert_id=parts[1],
+            )
+        if action == ALERT_HISTORY_ACTION and len(parts) == 2:
+            return self._handle_alert_history(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
                 alert_id=parts[1],
             )
         if action == ALERT_ASSIGN_ACTION and len(parts) == 2:
@@ -723,6 +766,12 @@ class TelegramAlertsService:
             text=f"Alert dismissed ({alert.alert_id}).",
             reply_markup=None,
         )
+        self._send_alert_dismiss_confirmation(
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            alert=updated,
+            settings=settings,
+        )
         self._log_audit(
             tenant_id=tenant_id,
             site_id=alert.site_id,
@@ -733,6 +782,110 @@ class TelegramAlertsService:
             payload={"alert_id": alert.alert_id},
         )
         return {"status": "dismissed", "alert_id": alert.alert_id}
+
+    def _handle_alert_undo(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str | None,
+        alert_id: str,
+    ) -> dict[str, Any]:
+        if not actor_id:
+            return {"status": "ignored", "reason": "missing_actor"}
+        session = self._undo_sessions.consume(tenant_id, actor_id, alert_id)
+        if not session:
+            self._telegram.send_message(chat_id=actor_id, text="Undo is no longer available.")
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=actor_id,
+                action="alert_undo",
+                status="expired",
+                message="Undo session missing",
+                payload={"alert_id": alert_id},
+            )
+            return {"status": "expired", "alert_id": alert_id}
+        now = datetime.now(timezone.utc)
+        if now > session.expires_at:
+            self._telegram.send_message(chat_id=actor_id, text="Undo window has expired.")
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=actor_id,
+                action="alert_undo",
+                status="expired",
+                message="Undo window expired",
+                payload={"alert_id": alert_id},
+            )
+            return {"status": "expired", "alert_id": alert_id}
+        alert = self._alert_store.get(tenant_id, alert_id)
+        if not alert:
+            self._telegram.send_message(chat_id=actor_id, text="Alert not found.")
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=actor_id,
+                action="alert_undo",
+                status="not_found",
+                message="Alert missing",
+                payload={"alert_id": alert_id},
+            )
+            return {"status": "not_found", "alert_id": alert_id}
+        if alert.status != ALERT_STATUS_DISMISSED:
+            self._telegram.send_message(chat_id=actor_id, text="Alert is not dismissed.")
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=alert.site_id,
+                actor_id=actor_id,
+                action="alert_undo",
+                status="invalid",
+                message="Alert not dismissed",
+                payload={"alert_id": alert_id, "status": alert.status},
+            )
+            return {"status": "invalid", "alert_id": alert_id}
+        restored_status = ALERT_STATUS_READ if alert.last_viewed_at else ALERT_STATUS_NEW
+        metadata = dict(alert.metadata)
+        metadata.pop("dismissed_reason", None)
+        updated = replace(
+            alert,
+            status=restored_status,
+            handled_at=None,
+            snoozed_until=None,
+            metadata=metadata,
+        )
+        self._alert_store.update(updated)
+        self._telegram.send_message(chat_id=actor_id, text="Undo applied. Alert restored.")
+        self._log_audit(
+            tenant_id=tenant_id,
+            site_id=alert.site_id,
+            actor_id=actor_id,
+            action="alert_undo",
+            status="success",
+            message=None,
+            payload={"alert_id": alert_id, "restored_status": restored_status},
+        )
+        return {"status": "restored", "alert_id": alert_id}
+
+    def _handle_alert_history(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str | None,
+        alert_id: str,
+    ) -> dict[str, Any]:
+        if not actor_id:
+            return {"status": "ignored", "reason": "missing_actor"}
+        alert = self._alert_store.get(tenant_id, alert_id)
+        if not alert:
+            self._telegram.send_message(chat_id=actor_id, text="Alert not found.")
+            return {"status": "not_found", "alert_id": alert_id}
+        link = build_alert_history_link(
+            alert_id=alert.alert_id,
+            tenant_id=tenant_id,
+            site_id=alert.site_id,
+        )
+        self._telegram.send_message(chat_id=actor_id, text=f"View history (web): {link}")
+        return {"status": "sent", "alert_id": alert_id}
 
     def _handle_alert_assign(
         self,
@@ -782,6 +935,59 @@ class TelegramAlertsService:
             payload={"alert_id": alert.alert_id},
         )
         return {"status": "prompted", "alert_id": alert.alert_id}
+
+    def _send_alert_dismiss_confirmation(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str,
+        alert: Alert,
+        settings: AlertsInboxSettings,
+    ) -> None:
+        now = datetime.now(timezone.utc)
+        if settings.undo_window_minutes > 0:
+            session = AlertUndoSession(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                alert_id=alert.alert_id,
+                created_at=now,
+                expires_at=now + timedelta(minutes=settings.undo_window_minutes),
+            )
+            self._undo_sessions.start(session)
+        link_line = None
+        if settings.include_web_history_links:
+            link = build_alert_history_link(
+                alert_id=alert.alert_id,
+                tenant_id=tenant_id,
+                site_id=alert.site_id,
+            )
+            link_line = f"View history (web): {link}"
+        lines = [f"✅ Alert dismissed: {alert.title}"]
+        if link_line:
+            lines.append(link_line)
+        buttons: list[list[TelegramInlineButton]] = []
+        action_row: list[TelegramInlineButton] = []
+        if settings.undo_window_minutes > 0:
+            action_row.append(
+                TelegramInlineButton(
+                    text="Undo",
+                    callback_data=f"{ALERT_UNDO_ACTION}:{alert.alert_id}",
+                )
+            )
+        if settings.include_web_history_links:
+            action_row.append(
+                TelegramInlineButton(
+                    text="View history (web)",
+                    callback_data=f"{ALERT_HISTORY_ACTION}:{alert.alert_id}",
+                )
+            )
+        if action_row:
+            buttons.append(action_row)
+        self._telegram.send_message(
+            chat_id=actor_id,
+            text="\n".join(lines),
+            reply_markup=buttons or None,
+        )
 
     def _resolve_binding(self, tenant_id: str, actor_id: str) -> UserBinding | None:
         try:
@@ -871,6 +1077,7 @@ def alerts_inbox_settings_from_policy(policy: Mapping[str, Any]) -> AlertsInboxS
         "safety": False,
     }
     allow_dismiss_by_severity = {**defaults, **allow_dismiss}
+    history_settings = history_settings_from_policy(policy)
     return AlertsInboxSettings(
         enabled=bool(inbox.get("enabled", True)),
         badge_counts_include_read_unhandled=bool(
@@ -880,6 +1087,8 @@ def alerts_inbox_settings_from_policy(policy: Mapping[str, Any]) -> AlertsInboxS
         allow_dismiss_by_severity=allow_dismiss_by_severity,
         require_open_before_create_task=bool(inbox.get("require_open_before_create_task", True)),
         default_snooze_hours=_safe_int(inbox.get("default_snooze_hours"), DEFAULT_SNOOZE_HOURS),
+        include_web_history_links=history_settings.include_web_history_links,
+        undo_window_minutes=history_settings.undo_window_minutes,
     )
 
 

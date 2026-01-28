@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from hospo_os.action_hub.alerts import (
+    ALERT_STATUS_DISMISSED,
     ALERT_STATUS_NEW,
     ALERT_STATUS_READ,
     ALERT_STATUS_SNOOZED,
@@ -459,3 +460,99 @@ def test_create_task_from_alert() -> None:
     tasks = task_store.list_all()
     assert len(tasks) == 1
     assert tasks[0].metadata.get("alert_id") == "alert-200"
+
+
+def test_alert_dismiss_confirmation_and_undo() -> None:
+    handler, alert_store, _task_store, telegram_client, identity, audit_log = _build_handler()
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-1",
+        roles=("GM",),
+        site_ids=("site-1",),
+    )
+    alert_store.create(_make_alert("alert-dismiss", title="Dismiss me"))
+
+    update = _telegram_update(640, 1, text="hello", chat_id=42, from_id=42)
+    handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=update,
+        secret_token="secret",
+    )
+    home_message = telegram_client.list_sent()[0]
+    handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=_callback_update(
+            641,
+            "cb-alerts",
+            data=ALERTS_OPEN_ACTION,
+            chat_id=42,
+            message_id=home_message.message_id,
+            from_id=42,
+        ),
+        secret_token="secret",
+    )
+    list_message = telegram_client.list_sent()[1]
+    open_button = list_message.reply_markup[0][0]
+    handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=_callback_update(
+            642,
+            "cb-open",
+            data=open_button.callback_data,
+            chat_id=42,
+            message_id=list_message.message_id,
+            from_id=42,
+        ),
+        secret_token="secret",
+    )
+    detail_message = telegram_client.list_edits()[-1]
+    dismiss_button = [
+        btn for row in detail_message.reply_markup for btn in row if btn.text == "Dismiss"
+    ][0]
+    handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=_callback_update(
+            643,
+            "cb-dismiss",
+            data=dismiss_button.callback_data,
+            chat_id=42,
+            message_id=list_message.message_id,
+            from_id=42,
+        ),
+        secret_token="secret",
+    )
+    alert = alert_store.get("tenant-1", "alert-dismiss")
+    assert alert is not None
+    assert alert.status == ALERT_STATUS_DISMISSED
+    confirmation = telegram_client.list_sent()[-1]
+    assert "Alert dismissed" in confirmation.text
+    assert "/action-hub/history" in confirmation.text
+    callback_data = [btn.callback_data for row in (confirmation.reply_markup or []) for btn in row]
+    assert "alert_undo:alert-dismiss" in callback_data
+    assert "alert_history:alert-dismiss" in callback_data
+
+    handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=_callback_update(
+            644,
+            "cb-undo",
+            data="alert_undo:alert-dismiss",
+            chat_id=42,
+            message_id=confirmation.message_id,
+            from_id=42,
+        ),
+        secret_token="secret",
+    )
+    alert = alert_store.get("tenant-1", "alert-dismiss")
+    assert alert is not None
+    assert alert.status == ALERT_STATUS_READ
+    assert any(
+        entry.action == "alert_undo" and entry.status == "success" for entry in audit_log.list_all()
+    )
