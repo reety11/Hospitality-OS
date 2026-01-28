@@ -48,11 +48,19 @@ class TelegramClient:
     def list_edits(self) -> list[TelegramOutboundMessage]:
         raise NotImplementedError
 
+    def pin_message(self, *, chat_id: str, message_id: str) -> bool:
+        raise NotImplementedError
+
+    def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
+        raise NotImplementedError
+
 
 class InMemoryTelegramClient(TelegramClient):
     def __init__(self, builder: TelegramMessageBuilder | None = None) -> None:
         self._sent: List[TelegramOutboundMessage] = []
         self._edits: List[TelegramOutboundMessage] = []
+        self._pinned: list[tuple[str, str]] = []
+        self._unpinned: list[tuple[str, str]] = []
         self._counter = 0
         self._builder = builder or shared_builder()
 
@@ -99,3 +107,17 @@ class InMemoryTelegramClient(TelegramClient):
 
     def list_edits(self) -> list[TelegramOutboundMessage]:
         return list(self._edits)
+
+    def pin_message(self, *, chat_id: str, message_id: str) -> bool:
+        self._pinned.append((chat_id, message_id))
+        return True
+
+    def unpin_message(self, *, chat_id: str, message_id: str) -> bool:
+        self._unpinned.append((chat_id, message_id))
+        return True
+
+    def list_pins(self) -> list[tuple[str, str]]:
+        return list(self._pinned)
+
+    def list_unpins(self) -> list[tuple[str, str]]:
+        return list(self._unpinned)
