@@ -1278,3 +1278,37 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Ruff format checks can fail on existing tests; run `ruff format` when validate fails.
   - Run logs update after each command; plan for a final log-only commit.
 ---
+## [2026-01-28 14:08:05] - ONB-002: Schema pointers: onboarding config latest + site overrides latest + tenant/site config pointers
+Thread: 
+Run: 20260128-135922-33808 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-135922-33808-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-135922-33808-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 9eec8e4 feat(config): add onboarding config loader
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-135922-33808-1.md
+  - .ralph/.tmp/story-20260128-135922-33808-1.json
+  - .ralph/.tmp/story-20260128-135922-33808-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-134927-31474-iter-1.log
+  - .ralph/runs/run-20260128-134927-31474-iter-1.md
+  - .ralph/runs/run-20260128-135922-33808-iter-1.log
+  - hospo_os/onboarding/config.py
+  - hospo_os/tests/test_onboarding_config.py
+  - ralph/prd_onboarding_v0.1.2_loop.json
+- What was implemented
+  - Added onboarding config loading with schema pointers and tenant/site validation.
+  - Added onboarding contract tests covering deep-merge behavior and schema enforcement.
+  - Captured run logs and story status updates.
+- **Learnings for future iterations:**
+  - Patterns discovered: enforcing latest pointers via config_version constants is reliable.
+  - Gotchas encountered: run logs update after commits, expect a final log-only commit.
+  - Useful context: site_config v0.9 requires service_windows and covers_source_priority.
+---
