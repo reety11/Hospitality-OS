@@ -753,3 +753,37 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - **Learnings for future iterations:**
   - Run logs update on most commands; plan commits to keep the tree clean.
 ---
+## [2026-01-28 06:49:41] - CE-002: Schema pointers: Cadence config latest + site overrides latest + tenant/site config schema pointers
+Thread: 
+Run: 20260128-063815-50821 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-063815-50821-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-063815-50821-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: a6abc97 feat(config): add cadence config merge
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/cadence_engine/config.py
+  - hospo_os/onboarding/__init__.py
+  - hospo_os/onboarding/defaults.py
+  - hospo_os/tests/test_cadence_engine_config.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260128-062852-48947-iter-1.log
+  - .ralph/runs/run-20260128-062852-48947-iter-1.md
+  - .ralph/runs/run-20260128-063815-50821-iter-1.log
+  - .ralph/.tmp/prompt-20260128-063815-50821-1.md
+  - .ralph/.tmp/story-20260128-063815-50821-1.json
+  - .ralph/.tmp/story-20260128-063815-50821-1.md
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+  - .ralph/progress.md
+- What was implemented
+  - Added Cadence Engine config loader that validates latest schema pointers and merges tenant defaults with site overrides.
+  - Added onboarding helper defaults for cadence site overrides with prompt pin enabled by default.
+  - Added contract tests covering cadence config validation and deep-merge behavior.
+- **Learnings for future iterations:**
+  - Cadence config validation needs full required schema fields in fixtures.
+  - Run logs update on most commands; plan commits to keep the tree clean.
+---
