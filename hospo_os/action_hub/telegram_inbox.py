@@ -1162,6 +1162,8 @@ def _draft_visible_to_actor(draft: TaskDraft, binding: UserBinding, actor_id: st
         return False
     if draft.status != "pending_confirm":
         return False
+    if is_draft_expired(draft, datetime.now(timezone.utc)):
+        return False
     return True
 
 

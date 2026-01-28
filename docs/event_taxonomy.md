@@ -87,6 +87,15 @@ Notes:
 
 ---
 
+## Additions (2026-01-27) — Action Hub v0.2.2 schedules
+
+The following scheduled jobs are added for pending draft expiry:
+
+- `hourly.action_hub.draft_expiry` (Europe/London): `0 * * * *` — Hourly sweep to expire pending-confirm drafts past TTL.
+
+
+---
+
 ## Additions (2026-01-26) — Telegram-first Action Hub v0.2 events
 
 The following event types are added/clarified for Telegram-first pilots (D-050) and Action Hub v0.2:

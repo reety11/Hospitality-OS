@@ -233,3 +233,65 @@ def test_drafts_command_filters_review_items() -> None:
     assert "Draft • Fix signage" in message.text
     assert "Triage" not in message.text
     assert "Reassign" not in message.text
+
+
+def test_drafts_command_hides_expired_drafts() -> None:
+    (
+        handler,
+        draft_store,
+        _candidate_store,
+        _task_store,
+        telegram_client,
+        identity,
+    ) = _build_handler()
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-1",
+        roles=("GM",),
+        site_ids=("site-1",),
+    )
+    now = datetime.now(timezone.utc)
+    expired = TaskDraft(
+        tenant_id="tenant-1",
+        draft_id="draft-expired",
+        site_id="site-1",
+        created_by_provider="telegram",
+        created_by_provider_user_id="42",
+        source_type="telegram_tagged",
+        source_record_id="msg-expired",
+        draft_task_json={"title": "Expired draft"},
+        status="pending_confirm",
+        created_at=now - timedelta(days=1),
+        expires_at=now - timedelta(hours=1),
+    )
+    active = TaskDraft(
+        tenant_id="tenant-1",
+        draft_id="draft-active",
+        site_id="site-1",
+        created_by_provider="telegram",
+        created_by_provider_user_id="42",
+        source_type="telegram_tagged",
+        source_record_id="msg-active",
+        draft_task_json={"title": "Active draft"},
+        status="pending_confirm",
+        created_at=now,
+        expires_at=now + timedelta(hours=4),
+    )
+    draft_store.create(expired)
+    draft_store.create(active)
+
+    update = _telegram_update(720, 1, text="/drafts", chat_id=42, from_id=42)
+    handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=update,
+        secret_token="secret",
+    )
+
+    sent = telegram_client.list_sent()
+    assert len(sent) == 1
+    message = sent[0]
+    assert "Draft • Active draft" in message.text
+    assert "Draft • Expired draft" not in message.text
