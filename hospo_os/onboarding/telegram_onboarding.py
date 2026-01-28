@@ -12,6 +12,7 @@ from hospo_os.config.loader import ConfigValidationError
 from hospo_os.event_log import EventLogEntry, EventLogStore
 from hospo_os.onboarding.config import update_site_onboarding_telegram_binding
 from hospo_os.onboarding.state_machine import build_group_binding_idempotency_key
+from hospo_os.onboarding.xero_mapping import XeroMappingService
 from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
 
 START_COMMAND = "/start"
@@ -238,6 +239,7 @@ class TelegramOnboardingService:
         telegram_client: TelegramClient,
         config_provider: GroupConfigProvider,
         group_invite_store: GroupInviteStore,
+        xero_mapping_service: XeroMappingService | None = None,
     ) -> None:
         self._identity_store = identity_store
         self._audit_log = audit_log
@@ -245,6 +247,7 @@ class TelegramOnboardingService:
         self._telegram = telegram_client
         self._config_provider = config_provider
         self._group_invites = group_invite_store
+        self._xero_mapping = xero_mapping_service
 
     def handle_start(
         self,
@@ -358,7 +361,14 @@ class TelegramOnboardingService:
     ) -> dict[str, Any] | None:
         parsed = parse_group_confirm_callback(callback_data)
         if not parsed:
-            return None
+            if self._xero_mapping is None:
+                return None
+            return self._xero_mapping.handle_callback(
+                tenant_id=tenant_id,
+                telegram_user_id=telegram_user_id,
+                callback_data=callback_data,
+                chat_id=chat_id,
+            )
         if not telegram_user_id:
             return {"status": "ignored", "reason": "missing_user"}
         site_id, group_type = parsed

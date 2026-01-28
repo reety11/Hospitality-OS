@@ -64,6 +64,11 @@ from hospo_os.onboarding.telegram_onboarding import (
     InMemoryGroupInviteStore,
     TelegramOnboardingService,
 )
+from hospo_os.onboarding.xero_mapping import (
+    InMemoryClarificationStore,
+    InMemoryMappingDecisionStore,
+    XeroMappingService,
+)
 from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
 from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
 from hospo_os.telegram.files import (
@@ -1172,6 +1177,18 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
     identity_store = IdentityStore()
     event_store = InMemoryEventLogStore()
     group_invite_store = InMemoryGroupInviteStore()
+    clarification_store = InMemoryClarificationStore()
+    mapping_store = InMemoryMappingDecisionStore()
+    xero_mapping_service = XeroMappingService(
+        identity_store=identity_store,
+        telegram_client=telegram_client,
+        clarification_store=clarification_store,
+        mapping_store=mapping_store,
+        audit_log=audit_log,
+        event_store=event_store,
+        config_provider=get_effective_onboarding_config,
+        llm_client=None,
+    )
     onboarding_service = TelegramOnboardingService(
         identity_store=identity_store,
         audit_log=audit_log,
@@ -1179,6 +1196,7 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         telegram_client=telegram_client,
         config_provider=get_effective_onboarding_config,
         group_invite_store=group_invite_store,
+        xero_mapping_service=xero_mapping_service,
     )
     attachment_store = AttachmentStore(
         gcs=gcs,
