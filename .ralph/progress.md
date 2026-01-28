@@ -787,3 +787,34 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Cadence config validation needs full required schema fields in fixtures.
   - Run logs update on most commands; plan commits to keep the tree clean.
 ---
+## [2026-01-28 06:59:51] - CE-003: Canonical Cadence Engine tables + migrations (BigQuery DDL) + contract tests
+Thread: 
+Run: 20260128-065307-54384 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-065307-54384-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-065307-54384-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 8a1e70e feat(cadence-engine): add bq table contracts
+- Post-commit status: clean
+- Verification:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-065307-54384-1.md
+  - .ralph/.tmp/story-20260128-065307-54384-1.json
+  - .ralph/.tmp/story-20260128-065307-54384-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-063815-50821-iter-1.log
+  - .ralph/runs/run-20260128-063815-50821-iter-1.md
+  - .ralph/runs/run-20260128-065307-54384-iter-1.log
+  - hospo_os/cadence_engine/bq.py
+  - hospo_os/tests/test_cadence_engine_bq_contracts.py
+  - ralph/prd_cadence_engine_v0.1.2_loop.json
+- What was implemented
+  - Added Cadence Engine BigQuery table definitions with dataset-per-tenant DDL and MERGE helpers.
+  - Added contract tests covering required fields, dataset naming, and idempotent MERGE keys.
+- **Learnings for future iterations:**
+  - Ruff format checks fail on new files; run ruff format before validate.
+  - Run logs can update after commands; plan a final log/progress commit.
+---
