@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from hospo_os.cadence_engine.shift_report_modules import resolve_shift_report_module_ids
 from hospo_os.config.loader import (
     ConfigValidationError,
     load_config_files,
@@ -94,4 +95,6 @@ def get_effective_cadence_config(tenant_id: str, site_id: str) -> dict[str, Any]
     if validate_override:
         validate_config(site_override, site_schema_obj)
 
-    return deep_merge(tenant_policy, site_override)
+    merged = deep_merge(tenant_policy, site_override)
+    resolve_shift_report_module_ids(merged)
+    return merged

@@ -8,6 +8,14 @@ from urllib.parse import quote, unquote
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError
 from hospo_os.cadence_engine.config import get_effective_cadence_config
+from hospo_os.cadence_engine.shift_report_modules import (
+    MODULE_LIBRARY,
+    ShiftReportMetricsProvider,
+    ShiftReportMetricsSnapshot,
+    ShiftReportModuleTemplate,
+    build_module_prompt,
+    resolve_shift_report_module_ids,
+)
 from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
 
 CLAIM_CALLBACK_PREFIX = "shift_report_claim"
@@ -77,6 +85,7 @@ class ShiftReportSession:
     section_id: str
     state: str
     started_at: datetime
+    module_index: int = 0
 
 
 class ShiftReportStore:
@@ -241,6 +250,7 @@ class ShiftReportFlowService:
         identity_store: IdentityStore,
         audit_log: AuditLogStore,
         cadence_config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
+        metrics_provider: ShiftReportMetricsProvider | None = None,
     ) -> None:
         self._report_store = report_store
         self._section_store = section_store
@@ -249,6 +259,7 @@ class ShiftReportFlowService:
         self._identity_store = identity_store
         self._audit_log = audit_log
         self._cadence_config_provider = cadence_config_provider or get_effective_cadence_config
+        self._metrics_provider = metrics_provider
 
     def handle_claim_callback(
         self,
@@ -390,6 +401,7 @@ class ShiftReportFlowService:
         actor_id: str | None,
         site_id: str | None,
         text: str,
+        attachment_gcs_uris: list[str] | None = None,
         now: datetime | None = None,
     ) -> dict[str, Any] | None:
         if not actor_id:
@@ -452,9 +464,23 @@ class ShiftReportFlowService:
         if section.status == SECTION_STATUS_CLAIMED:
             self._send_dm(actor_id, "Reply START when you're ready to begin.")
             return {"status": "awaiting_start"}
-        if section.status == SECTION_STATUS_IN_PROGRESS:
-            self._send_dm(actor_id, "Reply SUBMIT when you're ready to submit the report.")
-            return {"status": "awaiting_submit"}
+        if section.status != SECTION_STATUS_IN_PROGRESS:
+            return None
+
+        attachments = (
+            [uri for uri in attachment_gcs_uris if isinstance(uri, str)]
+            if attachment_gcs_uris
+            else []
+        )
+        return self._capture_module_answer(
+            report=report,
+            section=section,
+            actor_id=binding.hospo_user_id,
+            actor_chat_id=actor_id,
+            text=text,
+            attachment_gcs_uris=attachments,
+            now=now_utc,
+        )
 
         return None
 
@@ -505,6 +531,194 @@ class ShiftReportFlowService:
                 },
             )
         return reopened
+
+    def _capture_module_answer(
+        self,
+        *,
+        report: ShiftReportInstance,
+        section: ShiftReportSection,
+        actor_id: str,
+        actor_chat_id: str,
+        text: str,
+        attachment_gcs_uris: list[str],
+        now: datetime,
+    ) -> dict[str, Any]:
+        modules = self._resolve_module_templates(report.tenant_id, report.site_id)
+        if not modules:
+            self._send_dm(actor_chat_id, "No shift report modules are configured.")
+            return {"status": "no_modules", "shift_report_id": report.shift_report_id}
+
+        session = self._session_store.peek(report.tenant_id, actor_chat_id)
+        if session:
+            module_index = session.module_index
+        else:
+            module_index = _next_unanswered_module_index(
+                modules,
+                _normalise_module_answers(section.module_answers_json),
+            )
+            if module_index is None:
+                module_index = len(modules)
+        if module_index >= len(modules):
+            self._send_dm(actor_chat_id, "All modules captured. Reply SUBMIT when ready.")
+            return {"status": "modules_complete", "shift_report_id": report.shift_report_id}
+
+        template = modules[module_index]
+        response_text = text.strip()
+        if not response_text:
+            self._send_dm(actor_chat_id, "Please enter a response for the current module.")
+            return {
+                "status": "empty_response",
+                "shift_report_id": report.shift_report_id,
+                "module_id": template.module_id,
+            }
+
+        metrics_snapshot = self._resolve_metrics_snapshot(report, template)
+        answer = _build_module_answer(
+            template=template,
+            response_text=response_text,
+            attachment_gcs_uris=attachment_gcs_uris,
+            metrics_snapshot=metrics_snapshot,
+            now=now,
+        )
+
+        updated_section = _apply_module_answer_to_section(section, answer)
+        self._section_store.update(updated_section)
+
+        updated_report = _apply_module_answer_to_report(report, updated_section, answer)
+        if updated_report != report:
+            self._report_store.update(updated_report)
+
+        next_index = module_index + 1
+        self._set_session_module_index(
+            actor_chat_id=actor_chat_id,
+            report=report,
+            section=section,
+            module_index=next_index,
+            now=now,
+        )
+
+        prompt_result = self._prompt_next_module(
+            report=updated_report,
+            section=updated_section,
+            actor_chat_id=actor_chat_id,
+            now=now,
+            module_index=next_index,
+        )
+        response = {
+            "status": "answered",
+            "shift_report_id": report.shift_report_id,
+            "module_id": template.module_id,
+        }
+        if prompt_result:
+            response["prompt"] = prompt_result
+        return response
+
+    def _prompt_next_module(
+        self,
+        *,
+        report: ShiftReportInstance,
+        section: ShiftReportSection,
+        actor_chat_id: str,
+        now: datetime,
+        module_index: int | None = None,
+    ) -> dict[str, Any] | None:
+        modules = self._resolve_module_templates(report.tenant_id, report.site_id)
+        if not modules:
+            self._send_dm(actor_chat_id, "No shift report modules are configured.")
+            return {"status": "no_modules", "shift_report_id": report.shift_report_id}
+
+        answers = _normalise_module_answers(section.module_answers_json)
+        resolved_index = module_index
+        if resolved_index is None:
+            session = self._session_store.peek(report.tenant_id, actor_chat_id)
+            if session and session.shift_report_id == report.shift_report_id:
+                resolved_index = session.module_index
+            if resolved_index is None:
+                resolved_index = _next_unanswered_module_index(modules, answers)
+        if resolved_index is None:
+            resolved_index = len(modules)
+
+        if resolved_index >= len(modules):
+            self._send_dm(actor_chat_id, "All modules captured. Reply SUBMIT when ready.")
+            return {"status": "modules_complete", "shift_report_id": report.shift_report_id}
+
+        template = modules[resolved_index]
+        metrics_snapshot = self._resolve_metrics_snapshot(report, template)
+        prompt = build_module_prompt(template, metrics=metrics_snapshot)
+        self._send_dm(actor_chat_id, prompt)
+        self._set_session_module_index(
+            actor_chat_id=actor_chat_id,
+            report=report,
+            section=section,
+            module_index=resolved_index,
+            now=now,
+        )
+        return {
+            "status": "prompted",
+            "shift_report_id": report.shift_report_id,
+            "module_id": template.module_id,
+            "response_type": template.response_type,
+        }
+
+    def _resolve_module_templates(
+        self,
+        tenant_id: str,
+        site_id: str,
+    ) -> list[ShiftReportModuleTemplate]:
+        try:
+            config = self._cadence_config_provider(tenant_id, site_id)
+            module_ids = resolve_shift_report_module_ids(config)
+        except Exception:
+            module_ids = [
+                "service_overview",
+                "ops_issues",
+                "boh_quality",
+                "followups_actions",
+            ]
+        templates: list[ShiftReportModuleTemplate] = []
+        for module_id in module_ids:
+            template = MODULE_LIBRARY.get(module_id)
+            if template:
+                templates.append(template)
+        return templates
+
+    def _resolve_metrics_snapshot(
+        self,
+        report: ShiftReportInstance,
+        template: ShiftReportModuleTemplate,
+    ) -> ShiftReportMetricsSnapshot | None:
+        if not template.uses_metrics or not self._metrics_provider:
+            return None
+        try:
+            snapshot = self._metrics_provider(
+                report.tenant_id,
+                report.site_id,
+                report.service_date,
+                report.service_name,
+            )
+            return snapshot
+        except Exception:
+            return None
+
+    def _set_session_module_index(
+        self,
+        *,
+        actor_chat_id: str,
+        report: ShiftReportInstance,
+        section: ShiftReportSection,
+        module_index: int,
+        now: datetime,
+    ) -> None:
+        session = ShiftReportSession(
+            tenant_id=report.tenant_id,
+            actor_id=actor_chat_id,
+            shift_report_id=report.shift_report_id,
+            section_id=section.section_id,
+            state=SECTION_STATUS_IN_PROGRESS,
+            started_at=now,
+            module_index=module_index,
+        )
+        self._session_store.start(session)
 
     def _start_section(
         self,
@@ -558,8 +772,23 @@ class ShiftReportFlowService:
             evidence_bundle_json=report.evidence_bundle_json,
         )
         self._report_store.update(updated_report)
-        self._send_dm(actor_id, "You're started. Reply SUBMIT when you're ready to submit.")
-        return {"status": "started", "shift_report_id": report.shift_report_id}
+        self._ensure_session(
+            actor_id,
+            report.tenant_id,
+            report.shift_report_id,
+            section.section_id,
+            now,
+        )
+        prompt_result = self._prompt_next_module(
+            report=updated_report,
+            section=updated_section,
+            actor_chat_id=actor_id,
+            now=now,
+        )
+        response = {"status": "started", "shift_report_id": report.shift_report_id}
+        if prompt_result:
+            response["prompt"] = prompt_result
+        return response
 
     def _submit_section(
         self,
@@ -572,6 +801,23 @@ class ShiftReportFlowService:
         if section.status == SECTION_STATUS_SUBMITTED:
             self._send_dm(actor_id, "This section has already been submitted.")
             return {"status": "already_submitted", "shift_report_id": report.shift_report_id}
+
+        modules = self._resolve_module_templates(report.tenant_id, report.site_id)
+        section_answers = _normalise_module_answers(section.module_answers_json)
+        missing_index = _next_unanswered_module_index(modules, section_answers)
+        if missing_index is not None:
+            self._send_dm(actor_id, "Please finish the remaining modules before submitting.")
+            prompt_result = self._prompt_next_module(
+                report=report,
+                section=section,
+                actor_chat_id=actor_id,
+                now=now,
+                module_index=missing_index,
+            )
+            response = {"status": "incomplete", "shift_report_id": report.shift_report_id}
+            if prompt_result:
+                response["prompt"] = prompt_result
+            return response
 
         updated_section = ShiftReportSection(
             tenant_id=section.tenant_id,
@@ -595,14 +841,24 @@ class ShiftReportFlowService:
         updated_report = report
         if report.template_mode == "foh_boh_split":
             required = {"foh", "boh"}
+            sections = self._section_store.list_by_shift_report(
+                report.tenant_id,
+                report.shift_report_id,
+            )
             submitted = {
-                sec.section_type
-                for sec in self._section_store.list_by_shift_report(
-                    report.tenant_id, report.shift_report_id
-                )
-                if sec.status == SECTION_STATUS_SUBMITTED
+                sec.section_type for sec in sections if sec.status == SECTION_STATUS_SUBMITTED
             }
             if required.issubset(submitted):
+                module_answers = {
+                    sec.section_type: _normalise_module_answers(sec.module_answers_json)
+                    for sec in sections
+                }
+                followups_text = _combine_followups(sections)
+                evidence_bundle = _build_shift_report_evidence_bundle(
+                    report.shift_report_id,
+                    module_answers,
+                    now,
+                )
                 updated_report = ShiftReportInstance(
                     tenant_id=report.tenant_id,
                     shift_report_id=report.shift_report_id,
@@ -614,11 +870,18 @@ class ShiftReportFlowService:
                     created_at=report.created_at,
                     created_by_user_id=report.created_by_user_id,
                     submitted_at=report.submitted_at or now,
-                    module_answers_json=report.module_answers_json,
-                    followups_text=report.followups_text,
-                    evidence_bundle_json=report.evidence_bundle_json,
+                    module_answers_json=module_answers,
+                    followups_text=followups_text,
+                    evidence_bundle_json=evidence_bundle,
                 )
         else:
+            module_answers = _normalise_module_answers(updated_section.module_answers_json)
+            followups_text = updated_section.followups_text
+            evidence_bundle = _build_shift_report_evidence_bundle(
+                report.shift_report_id,
+                {"single": module_answers},
+                now,
+            )
             updated_report = ShiftReportInstance(
                 tenant_id=report.tenant_id,
                 shift_report_id=report.shift_report_id,
@@ -630,9 +893,9 @@ class ShiftReportFlowService:
                 created_at=report.created_at,
                 created_by_user_id=report.created_by_user_id,
                 submitted_at=report.submitted_at or now,
-                module_answers_json=report.module_answers_json,
-                followups_text=report.followups_text,
-                evidence_bundle_json=report.evidence_bundle_json,
+                module_answers_json=module_answers,
+                followups_text=followups_text,
+                evidence_bundle_json=evidence_bundle,
             )
         if updated_report != report:
             self._report_store.update(updated_report)
@@ -700,6 +963,14 @@ class ShiftReportFlowService:
         section_id: str,
         now: datetime,
     ) -> None:
+        existing = self._session_store.peek(tenant_id, actor_id)
+        module_index = 0
+        if (
+            existing
+            and existing.shift_report_id == shift_report_id
+            and existing.section_id == section_id
+        ):
+            module_index = existing.module_index
         session = ShiftReportSession(
             tenant_id=tenant_id,
             actor_id=actor_id,
@@ -707,6 +978,7 @@ class ShiftReportFlowService:
             section_id=section_id,
             state=SECTION_STATUS_CLAIMED,
             started_at=now,
+            module_index=module_index,
         )
         self._session_store.start(session)
 
@@ -882,3 +1154,196 @@ def _claim_dm_text(report: ShiftReportInstance, section_type: str) -> str:
         f"You've claimed the {label} for {report.service_name} on {date_label}. "
         "Reply START when ready."
     )
+
+
+def _build_module_answer(
+    *,
+    template: ShiftReportModuleTemplate,
+    response_text: str,
+    attachment_gcs_uris: list[str],
+    metrics_snapshot: ShiftReportMetricsSnapshot | None,
+    now: datetime,
+) -> dict[str, Any]:
+    answer: dict[str, Any] = {
+        "module_id": template.module_id,
+        "response_type": template.response_type,
+        "response_text": response_text,
+        "attachments": attachment_gcs_uris if template.allow_attachments else [],
+        "entered_at": now.isoformat(),
+    }
+    if template.response_type == "actions":
+        answer["bullets"] = _parse_followup_bullets(response_text)
+    if template.uses_metrics:
+        snapshot = metrics_snapshot or ShiftReportMetricsSnapshot(
+            covers=None,
+            sales_gbp=None,
+            bookings=None,
+            weather=None,
+        )
+        answer["metrics"] = snapshot.as_dict()
+    return answer
+
+
+def _parse_followup_bullets(text: str) -> list[str]:
+    lines: list[str] = []
+    for raw_line in text.splitlines():
+        cleaned = raw_line.strip()
+        if not cleaned:
+            continue
+        if cleaned.startswith("-") or cleaned.startswith("*"):
+            cleaned = cleaned[1:].strip()
+        if cleaned:
+            lines.append(cleaned)
+    return lines
+
+
+def _apply_module_answer_to_section(
+    section: ShiftReportSection,
+    answer: Mapping[str, Any],
+) -> ShiftReportSection:
+    module_answers = _normalise_module_answers(section.module_answers_json)
+    module_id = answer.get("module_id")
+    if isinstance(module_id, str):
+        module_answers[module_id] = dict(answer)
+    followups_text = section.followups_text
+    if answer.get("response_type") == "actions":
+        response_text = answer.get("response_text")
+        if isinstance(response_text, str):
+            followups_text = response_text.strip()
+    return ShiftReportSection(
+        tenant_id=section.tenant_id,
+        shift_report_id=section.shift_report_id,
+        section_id=section.section_id,
+        section_type=section.section_type,
+        status=section.status,
+        claimed_by_user_id=section.claimed_by_user_id,
+        claimed_at=section.claimed_at,
+        started_at=section.started_at,
+        submitted_at=section.submitted_at,
+        module_answers_json=module_answers,
+        followups_text=followups_text,
+        audio_refs_json=section.audio_refs_json,
+        prompt_chat_id=section.prompt_chat_id,
+        claim_hold_mins=section.claim_hold_mins,
+        claim_hold_notified_at=section.claim_hold_notified_at,
+    )
+
+
+def _apply_module_answer_to_report(
+    report: ShiftReportInstance,
+    section: ShiftReportSection,
+    answer: Mapping[str, Any],
+) -> ShiftReportInstance:
+    section_answers = _normalise_module_answers(section.module_answers_json)
+    module_answers: Mapping[str, Any]
+    followups_text = report.followups_text
+    if report.template_mode == "foh_boh_split":
+        existing: dict[str, Any] = {}
+        if isinstance(report.module_answers_json, Mapping):
+            existing = dict(report.module_answers_json)
+        existing[section.section_type] = section_answers
+        module_answers = existing
+    else:
+        module_answers = section_answers
+        if answer.get("response_type") == "actions" and section.followups_text:
+            followups_text = section.followups_text
+    return ShiftReportInstance(
+        tenant_id=report.tenant_id,
+        shift_report_id=report.shift_report_id,
+        site_id=report.site_id,
+        service_date=report.service_date,
+        service_name=report.service_name,
+        template_mode=report.template_mode,
+        status=report.status,
+        created_at=report.created_at,
+        created_by_user_id=report.created_by_user_id,
+        submitted_at=report.submitted_at,
+        module_answers_json=module_answers,
+        followups_text=followups_text,
+        evidence_bundle_json=report.evidence_bundle_json,
+    )
+
+
+def _normalise_module_answers(payload: Mapping[str, Any] | None) -> dict[str, Any]:
+    if isinstance(payload, Mapping):
+        normalised: dict[str, Any] = {}
+        for key, value in payload.items():
+            if isinstance(value, Mapping):
+                normalised[str(key)] = dict(value)
+            else:
+                normalised[str(key)] = value
+        return normalised
+    return {}
+
+
+def _is_answer_complete(answer: Mapping[str, Any] | None) -> bool:
+    if not isinstance(answer, Mapping):
+        return False
+    text = answer.get("response_text")
+    if isinstance(text, str) and text.strip():
+        return True
+    return False
+
+
+def _next_unanswered_module_index(
+    modules: list[ShiftReportModuleTemplate],
+    answers: Mapping[str, Any],
+) -> int | None:
+    for index, template in enumerate(modules):
+        answer = answers.get(template.module_id)
+        if not _is_answer_complete(answer):
+            return index
+    return None
+
+
+def _combine_followups(sections: list[ShiftReportSection]) -> str | None:
+    entries: list[str] = []
+    for section in sections:
+        if section.status != SECTION_STATUS_SUBMITTED:
+            continue
+        if not section.followups_text:
+            continue
+        label = section.section_type.upper()
+        entries.append(f"{label}: {section.followups_text.strip()}")
+    if not entries:
+        return None
+    if len(entries) == 1:
+        return entries[0].split(": ", 1)[1]
+    return "\n".join(entries)
+
+
+def _build_shift_report_evidence_bundle(
+    shift_report_id: str,
+    module_answers_by_section: Mapping[str, Mapping[str, Any]],
+    now: datetime,
+) -> dict[str, Any]:
+    attachments: list[str] = []
+    metric_sources: list[dict[str, Any]] = []
+    metrics: dict[str, Any] = {}
+    for section_id, answers in module_answers_by_section.items():
+        for module_id, answer in answers.items():
+            if not isinstance(answer, Mapping):
+                continue
+            module_attachments = answer.get("attachments")
+            if isinstance(module_attachments, list):
+                for uri in module_attachments:
+                    if isinstance(uri, str) and uri.strip():
+                        attachments.append(uri)
+            metrics_payload = answer.get("metrics")
+            if isinstance(metrics_payload, Mapping):
+                metrics_key = f"{section_id}:{module_id}"
+                metrics[metrics_key] = dict(metrics_payload)
+                sources = metrics_payload.get("sources")
+                if isinstance(sources, list):
+                    for source in sources:
+                        if isinstance(source, Mapping):
+                            metric_sources.append(dict(source))
+    attachment_links = [{"type": "gcs_uri", "uri": uri} for uri in attachments]
+    return {
+        "source_record_ids": [shift_report_id],
+        "attachment_gcs_uris": attachments,
+        "evidence_links": attachment_links,
+        "metric_sources": metric_sources,
+        "metrics": metrics,
+        "generated_at": now.isoformat(),
+    }

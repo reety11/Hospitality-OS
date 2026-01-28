@@ -420,6 +420,7 @@ class CadenceTelegramWebhookHandler:
                     actor_id=from_id,
                     site_id=resolved_site_id,
                     text=text,
+                    attachment_gcs_uris=attachment_gcs_uris,
                 )
 
         messages = normalise_update(

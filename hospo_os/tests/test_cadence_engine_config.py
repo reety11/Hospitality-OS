@@ -3,7 +3,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from hospo_os.cadence_engine.config import get_effective_cadence_config
+from hospo_os.cadence_engine.shift_report_modules import resolve_shift_report_module_ids
+from hospo_os.config.loader import ConfigValidationError
 from hospo_os.onboarding.defaults import (
     apply_cadence_engine_site_overrides,
     build_cadence_engine_site_overrides,
@@ -144,3 +148,19 @@ def test_onboarding_sets_default_prompt_pin_override() -> None:
     base = {"site_id": "site-1"}
     applied = apply_cadence_engine_site_overrides(base)
     assert applied["agents"]["cadence_engine"]["shift_reports"]["prompt_pin_enabled"] is True
+
+
+def test_shift_report_modules_require_followups() -> None:
+    config = {
+        "shift_reports": {
+            "max_modules": 7,
+            "require_followups_module": True,
+            "modules_library": [
+                "service_overview",
+                "followups_actions",
+            ],
+            "default_modules_selected": ["service_overview"],
+        }
+    }
+    with pytest.raises(ConfigValidationError):
+        resolve_shift_report_module_ids(config)
