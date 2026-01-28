@@ -1524,3 +1524,41 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: run log files update during tool calls, so include them in log commits late in the run.
   - Useful context: validate.sh runs ruff + full pytest and should stay in AGENTS.md checks.
 ---
+## [2026-01-28 16:40:40] - ONB-009: Xero supplier/contact normalisation + dedupe suggestions + provider-first clarifications
+Thread: 
+Run: 20260128-161714-61065 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-161714-61065-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-161714-61065-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 50d96b5 feat(onboarding): add xero dedupe clarifications
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260128-161714-61065-1.md
+  - .ralph/.tmp/story-20260128-161714-61065-1.json
+  - .ralph/.tmp/story-20260128-161714-61065-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260128-155642-58201-iter-1.log
+  - .ralph/runs/run-20260128-155642-58201-iter-1.md
+  - .ralph/runs/run-20260128-161714-61065-iter-1.log
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/auth/rbac.py
+  - hospo_os/cadence_engine/telegram_inbound.py
+  - hospo_os/onboarding/telegram_onboarding.py
+  - hospo_os/onboarding/xero_mapping.py
+  - hospo_os/tests/test_onboarding_xero_mapping.py
+  - ralph/prd_onboarding_v0.1.2_loop.json
+- What was implemented
+  - Added deterministic Xero contact normalization, duplicate clustering, and provider-first clarification creation with client escalation flow.
+  - Implemented immutable mapping decision recording with supersession timestamps plus bounded LLM explainers.
+  - Wired clarification callbacks into Telegram onboarding and added coverage tests for dedupe, escalation, and decisions.
+- **Learnings for future iterations:**
+  - Patterns discovered: keep callback payloads delimiter-safe to handle IDs with colons.
+  - Gotchas encountered: run log files update after each command, so include them in a final log commit.
+  - Useful context: validate.sh runs ruff + full pytest and should stay in AGENTS.md checks.
+---
