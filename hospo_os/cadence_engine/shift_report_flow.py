@@ -1051,6 +1051,34 @@ class ShiftReportFlowService:
         voice_meta = voice_metadata_by_uri.get(voice_uri) if voice_metadata_by_uri else None
         duration_seconds = voice_meta.duration_seconds if voice_meta else None
         file_size = voice_meta.file_size if voice_meta else None
+        max_clip_seconds = _safe_int(voice_settings.get("max_single_clip_seconds"), 60)
+        if duration_seconds is not None and duration_seconds > max_clip_seconds:
+            self._send_dm(
+                actor_chat_id,
+                (
+                    f"That voice note is {duration_seconds}s. "
+                    f"Max is {max_clip_seconds}s. "
+                    "Please re-record a shorter clip or type your response."
+                ),
+            )
+            self._log_audit(
+                tenant_id=report.tenant_id,
+                site_id=report.site_id,
+                actor_id=actor_id,
+                action="cadence_voice_clip",
+                status="rejected",
+                message="max_single_clip_seconds",
+                payload={
+                    "shift_report_id": report.shift_report_id,
+                    "section_id": section.section_id,
+                    "module_id": template.module_id,
+                    "voice_gcs_uri": voice_uri,
+                    "duration_seconds": duration_seconds,
+                    "file_size_bytes": file_size,
+                    "max_single_clip_seconds": max_clip_seconds,
+                },
+            )
+            return {"status": "voice_too_long", "module_id": template.module_id}
         audio_refs = _normalise_audio_refs(section.audio_refs_json)
         existing_ref = audio_refs.get(template.module_id, {})
         rerecords_used = _safe_int(existing_ref.get("rerecords_used"), 0)
@@ -1064,6 +1092,24 @@ class ShiftReportFlowService:
             if rerecords_used >= voice_settings["max_rerecords_per_module"]:
                 self._send_dm(actor_chat_id, "Re-record limit reached. Please type your response.")
                 return {"status": "rerecord_limit", "module_id": template.module_id}
+
+        self._log_audit(
+            tenant_id=report.tenant_id,
+            site_id=report.site_id,
+            actor_id=actor_id,
+            action="cadence_voice_clip",
+            status="accepted",
+            message=None,
+            payload={
+                "shift_report_id": report.shift_report_id,
+                "section_id": section.section_id,
+                "module_id": template.module_id,
+                "voice_gcs_uri": voice_uri,
+                "duration_seconds": duration_seconds,
+                "file_size_bytes": file_size,
+                "max_single_clip_seconds": max_clip_seconds,
+            },
+        )
 
         transcription_status = TRANSCRIPTION_STATUS_PENDING
         job_id = None
@@ -1588,6 +1634,7 @@ class ShiftReportFlowService:
             "allow_rerecord": True,
             "max_rerecords_per_module": 1,
             "stt_timeout_seconds": 60,
+            "max_single_clip_seconds": 60,
         }
         try:
             config = self._cadence_config_provider(tenant_id, site_id)
@@ -1604,11 +1651,16 @@ class ShiftReportFlowService:
             defaults["max_rerecords_per_module"],
         )
         timeout = _safe_int(voice.get("stt_timeout_seconds"), defaults["stt_timeout_seconds"])
+        max_single_clip = _safe_int(
+            voice.get("max_single_clip_seconds"),
+            defaults["max_single_clip_seconds"],
+        )
         return {
             "enabled": enabled,
             "allow_rerecord": allow_rerecord,
             "max_rerecords_per_module": max(max_rerecords, 0),
             "stt_timeout_seconds": max(timeout, 1),
+            "max_single_clip_seconds": max(max_single_clip, 1),
         }
 
     def _reopen_section_claim(
