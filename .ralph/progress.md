@@ -1592,3 +1592,41 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: run logs are tracked, so include the current run log in the final log commit.
   - Useful context: validate.sh runs ruff + full pytest; keep it in AGENTS checks.
 ---
+## [2026-01-30 14:57:45] - ONB-011: Activation flow: pin config versions and mark tenant LIVE (approval-gated)
+Thread: 
+Run: 20260130-143913-18586 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260130-143913-18586-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260130-143913-18586-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 1f9a302 feat(onboarding): gate activation and pin configs; 67f0c38 chore(ralph): update run log
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/onboarding/state_machine.py
+  - hospo_os/onboarding/config.py
+  - hospo_os/app.py
+  - hospo_os/tests/test_onboarding_activation.py
+  - ralph/prd_onboarding_v0.1.2_loop.json
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260130-143913-18586-iter-1.log
+  - .ralph/runs/run-20260130-141203-11084-iter-1.log
+  - .ralph/runs/run-20260128-161714-61065-iter-1.log
+  - .ralph/runs/run-20260128-161714-61065-iter-1.md
+  - .ralph/runs/run-20260128-164332-67249-iter-1.log
+  - .ralph/runs/run-20260128-164332-67249-iter-1.md
+  - .ralph/runs/run-20260130-141203-11084-iter-1.md
+  - .ralph/.tmp/*
+- What was implemented
+  - Enforced activation gating on the latest gate run unless config override disables it.
+  - Pinned tenant/site config snapshots with audit entries and emitted onboarding.completed.
+  - Added activation tests for gate ordering, overrides, and pinning.
+- **Learnings for future iterations:**
+  - Patterns discovered: use gate run timestamps to select the latest outcome.
+  - Gotchas encountered: validate.sh runs ruff format checks; run logs update during the run.
+  - Useful context: activation pinning loads validated tenant/site config from HOSPO_CONFIG_DIR.
+---
