@@ -13,7 +13,7 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - Guardrails reviewed: yes
 - No-commit run: false
 - Commit: 071c9eb feat(onboarding): add staff invite/deactivate flows
-- Post-commit status: clean
+- Post-commit status: .ralph/runs/run-20260130-150151-25253-iter-1.log
 - Verification:
   - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
   - Command: ./scripts/validate.sh -> PASS
