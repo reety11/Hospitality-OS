@@ -643,6 +643,9 @@ def _resolve_recipient(
     tenant_id: str, task: Task, identity_store: IdentityStore
 ) -> NotificationTarget | None:
     if task.assigned_to_provider_user_id:
+        binding = identity_store.lookup_binding(tenant_id, task.assigned_to_provider_user_id)
+        if not binding or not binding.active:
+            return None
         return NotificationTarget(
             tenant_id=tenant_id,
             site_id=task.site_id,

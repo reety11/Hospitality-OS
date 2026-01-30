@@ -526,6 +526,15 @@ class TelegramWebhookHandler:
                 )
                 if onboarding_result is not None:
                     block_actions = True
+                staff_command_result = self._onboarding_service.handle_staff_command(
+                    tenant_id=tenant_id,
+                    telegram_user_id=from_id,
+                    chat_id=chat_id or from_id,
+                    text=text,
+                )
+                if staff_command_result is not None:
+                    command_result = staff_command_result
+                    block_actions = True
 
             bind_site_group_result = None
             if text and self._onboarding_service is not None:
@@ -1196,6 +1205,7 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         telegram_client=telegram_client,
         config_provider=get_effective_onboarding_config,
         group_invite_store=group_invite_store,
+        bot_username=None,
         xero_mapping_service=xero_mapping_service,
     )
     attachment_store = AttachmentStore(

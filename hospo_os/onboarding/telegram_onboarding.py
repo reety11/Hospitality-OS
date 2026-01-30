@@ -1,13 +1,25 @@
 from __future__ import annotations
 
+import secrets
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 from uuid import uuid4
 
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore
-from hospo_os.auth.identity import IdentityStore, InviteError, UnboundUserError, UserBinding
-from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+from hospo_os.auth.identity import (
+    IdentityStore,
+    InviteError,
+    InviteToken,
+    UnboundUserError,
+    UserBinding,
+)
+from hospo_os.auth.rbac import (
+    RBACError,
+    UserContext,
+    assert_role_allowed,
+    normalize_role,
+)
 from hospo_os.config.loader import ConfigValidationError
 from hospo_os.event_log import EventLogEntry, EventLogStore
 from hospo_os.onboarding.config import update_site_onboarding_telegram_binding
@@ -16,6 +28,9 @@ from hospo_os.onboarding.xero_mapping import XeroMappingService
 from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
 
 START_COMMAND = "/start"
+INVITE_STAFF_COMMAND = "/invite_staff"
+DEACTIVATE_STAFF_COMMAND = "/deactivate_staff"
+DEFAULT_BOT_USERNAME = "hospo_bot"
 NOT_ONBOARDED_MESSAGE = "Not onboarded — ask your manager for an invite link"
 GROUP_CONFIRM_PREFIX = "onboarding:group_joined"
 BIND_SITE_GROUP_COMMAND = "/bind_site_group"
@@ -110,6 +125,18 @@ def parse_start_payload(text: str | None) -> str | None:
         return None
     payload = parts[1].strip()
     return payload or None
+
+
+def _parse_staff_command(text: str | None) -> tuple[str, list[str]] | None:
+    if not text:
+        return None
+    parts = text.strip().split()
+    if not parts:
+        return None
+    command = parts[0].split("@", 1)[0].lower()
+    if command not in {INVITE_STAFF_COMMAND, DEACTIVATE_STAFF_COMMAND}:
+        return None
+    return command, parts[1:]
 
 
 def is_start_command(text: str | None) -> bool:
@@ -246,6 +273,7 @@ class TelegramOnboardingService:
         telegram_client: TelegramClient,
         config_provider: GroupConfigProvider,
         group_invite_store: GroupInviteStore,
+        bot_username: str | None = None,
         xero_mapping_service: XeroMappingService | None = None,
     ) -> None:
         self._identity_store = identity_store
@@ -255,6 +283,7 @@ class TelegramOnboardingService:
         self._config_provider = config_provider
         self._group_invites = group_invite_store
         self._xero_mapping = xero_mapping_service
+        self._bot_username = bot_username
 
     def handle_start(
         self,
@@ -357,6 +386,64 @@ class TelegramOnboardingService:
             "site_ids": list(binding.site_ids),
             "group_invites": invite_results,
         }
+
+    def handle_staff_command(
+        self,
+        *,
+        tenant_id: str,
+        telegram_user_id: str | None,
+        chat_id: str | None,
+        text: str | None,
+    ) -> dict[str, Any] | None:
+        parsed = _parse_staff_command(text)
+        if not parsed:
+            return None
+        command, args = parsed
+        if not telegram_user_id:
+            return {"command": command.lstrip("/"), "status": "ignored", "reason": "missing_user"}
+
+        try:
+            binding = self._identity_store.require_binding(tenant_id, telegram_user_id)
+        except UnboundUserError:
+            self._send_not_onboarded(telegram_user_id)
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=telegram_user_id,
+                action=command.lstrip("/"),
+                status="denied",
+                message="User is not onboarded",
+                payload={"command": command, "reason": "unbound_user"},
+            )
+            return {"command": command.lstrip("/"), "status": "denied", "reason": "unbound_user"}
+
+        user = UserContext(
+            tenant_id=binding.tenant_id,
+            user_id=binding.hospo_user_id,
+            roles=binding.roles,
+            site_ids=binding.site_ids,
+            active=binding.active,
+        )
+
+        if command == INVITE_STAFF_COMMAND:
+            return self._handle_invite_staff(
+                tenant_id=tenant_id,
+                binding=binding,
+                user=user,
+                chat_id=chat_id or telegram_user_id,
+                args=args,
+                raw_text=text or "",
+            )
+        if command == DEACTIVATE_STAFF_COMMAND:
+            return self._handle_deactivate_staff(
+                tenant_id=tenant_id,
+                binding=binding,
+                user=user,
+                chat_id=chat_id or telegram_user_id,
+                args=args,
+                raw_text=text or "",
+            )
+        return None
 
     def handle_callback(
         self,
@@ -688,6 +775,24 @@ class TelegramOnboardingService:
             return int(ttl)
         return None
 
+    def _resolve_invite_settings(self, tenant_id: str, site_id: str) -> tuple[int | None, bool]:
+        try:
+            config = self._config_provider(tenant_id, site_id)
+        except Exception:
+            return None, True
+        telegram = config.get("telegram") if isinstance(config.get("telegram"), Mapping) else {}
+        ttl = telegram.get("invite_token_ttl_minutes")
+        resolved_ttl: int | None
+        if isinstance(ttl, int):
+            resolved_ttl = ttl
+        elif isinstance(ttl, str) and ttl.isdigit():
+            resolved_ttl = int(ttl)
+        else:
+            resolved_ttl = None
+        single_use_raw = telegram.get("invite_token_single_use", True)
+        resolved_single_use = bool(single_use_raw)
+        return resolved_ttl, resolved_single_use
+
     def _send_group_invites(
         self,
         *,
@@ -745,6 +850,314 @@ class TelegramOnboardingService:
                     }
                 )
         return results
+
+    def _build_invite_link(self, token: str) -> str:
+        bot_username = self._bot_username or DEFAULT_BOT_USERNAME
+        return f"https://t.me/{bot_username}?start={token}"
+
+    def _handle_invite_staff(
+        self,
+        *,
+        tenant_id: str,
+        binding: UserBinding,
+        user: UserContext,
+        chat_id: str,
+        args: list[str],
+        raw_text: str,
+    ) -> dict[str, Any]:
+        try:
+            assert_role_allowed("invite_staff", user)
+        except RBACError as exc:
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=binding.hospo_user_id,
+                action="invite_staff",
+                status="denied",
+                message=str(exc),
+                payload={"command": INVITE_STAFF_COMMAND, "text": raw_text, "reason": "rbac"},
+            )
+            return {"command": "invite_staff", "status": "denied", "reason": "rbac"}
+
+        if len(args) < 2:
+            self._telegram.send_message(
+                chat_id=chat_id,
+                text="Usage: /invite_staff <site_id> <role>",
+            )
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=binding.hospo_user_id,
+                action="invite_staff",
+                status="denied",
+                message="Missing site or role",
+                payload={
+                    "command": INVITE_STAFF_COMMAND,
+                    "text": raw_text,
+                    "reason": "invalid_command",
+                },
+            )
+            return {"command": "invite_staff", "status": "denied", "reason": "invalid_command"}
+
+        site_id = args[0].strip()
+        role = " ".join(args[1:]).strip()
+        if not site_id or not role:
+            self._telegram.send_message(
+                chat_id=chat_id,
+                text="Usage: /invite_staff <site_id> <role>",
+            )
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=site_id or None,
+                actor_id=binding.hospo_user_id,
+                action="invite_staff",
+                status="denied",
+                message="Missing site or role",
+                payload={
+                    "command": INVITE_STAFF_COMMAND,
+                    "text": raw_text,
+                    "reason": "invalid_command",
+                },
+            )
+            return {"command": "invite_staff", "status": "denied", "reason": "invalid_command"}
+
+        if binding.site_ids and site_id not in binding.site_ids:
+            self._telegram.send_message(
+                chat_id=chat_id,
+                text=f"You do not have access to site {site_id}.",
+            )
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                actor_id=binding.hospo_user_id,
+                action="invite_staff",
+                status="denied",
+                message="User lacks site scope",
+                payload={
+                    "command": INVITE_STAFF_COMMAND,
+                    "site_id": site_id,
+                    "role": role,
+                    "reason": "site_scope",
+                },
+            )
+            return {"command": "invite_staff", "status": "denied", "reason": "site_scope"}
+
+        ttl_minutes, single_use = self._resolve_invite_settings(tenant_id, site_id)
+        token = secrets.token_urlsafe(16)
+        invite = self._identity_store.issue_invite(
+            token=token,
+            tenant_id=tenant_id,
+            roles=[normalize_role(role)],
+            site_ids=[site_id],
+            created_by=binding.hospo_user_id,
+            ttl_minutes=ttl_minutes,
+            single_use=single_use,
+        )
+        invite_link = self._build_invite_link(invite.token)
+        expires_at = invite.expires_at.isoformat() if invite.expires_at else "never"
+        self._telegram.send_message(
+            chat_id=chat_id,
+            text=(
+                "Staff invite created.\n"
+                f"Site: {site_id}\n"
+                f"Role: {role}\n"
+                f"Expires: {expires_at}\n"
+                f"Link: {invite_link}\n"
+                "Share this link with the staff member to onboard."
+            ),
+        )
+        self._emit_invite_created_event(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            actor_id=binding.hospo_user_id,
+            invite=invite,
+            invite_link=invite_link,
+        )
+        self._log_audit(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            actor_id=binding.hospo_user_id,
+            action="invite_staff",
+            status="success",
+            message="Invite created",
+            payload={
+                "invite_token": invite.token,
+                "invite_link": invite_link,
+                "role": role,
+                "roles": list(invite.roles),
+                "site_ids": list(invite.site_ids),
+                "expires_at": expires_at,
+                "single_use": invite.single_use,
+            },
+        )
+        return {
+            "command": "invite_staff",
+            "status": "created",
+            "invite_token": invite.token,
+            "invite_link": invite_link,
+            "expires_at": invite.expires_at.isoformat() if invite.expires_at else None,
+            "site_id": site_id,
+            "role": role,
+        }
+
+    def _handle_deactivate_staff(
+        self,
+        *,
+        tenant_id: str,
+        binding: UserBinding,
+        user: UserContext,
+        chat_id: str,
+        args: list[str],
+        raw_text: str,
+    ) -> dict[str, Any]:
+        try:
+            assert_role_allowed("deactivate_user", user)
+        except RBACError as exc:
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=binding.hospo_user_id,
+                action="deactivate_staff",
+                status="denied",
+                message=str(exc),
+                payload={"command": DEACTIVATE_STAFF_COMMAND, "text": raw_text, "reason": "rbac"},
+            )
+            return {"command": "deactivate_staff", "status": "denied", "reason": "rbac"}
+
+        if not args:
+            self._telegram.send_message(
+                chat_id=chat_id,
+                text="Usage: /deactivate_staff <telegram_user_id>",
+            )
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=binding.hospo_user_id,
+                action="deactivate_staff",
+                status="denied",
+                message="Missing target",
+                payload={
+                    "command": DEACTIVATE_STAFF_COMMAND,
+                    "text": raw_text,
+                    "reason": "invalid_command",
+                },
+            )
+            return {"command": "deactivate_staff", "status": "denied", "reason": "invalid_command"}
+
+        target_id = " ".join(args).strip().lstrip("@")
+        if not target_id:
+            self._telegram.send_message(
+                chat_id=chat_id,
+                text="Usage: /deactivate_staff <telegram_user_id>",
+            )
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=binding.hospo_user_id,
+                action="deactivate_staff",
+                status="denied",
+                message="Missing target",
+                payload={
+                    "command": DEACTIVATE_STAFF_COMMAND,
+                    "text": raw_text,
+                    "reason": "invalid_command",
+                },
+            )
+            return {"command": "deactivate_staff", "status": "denied", "reason": "invalid_command"}
+
+        target_binding = self._identity_store.lookup_binding(tenant_id, target_id)
+        if not target_binding:
+            self._telegram.send_message(
+                chat_id=chat_id,
+                text="That user is not onboarded.",
+            )
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=None,
+                actor_id=binding.hospo_user_id,
+                action="deactivate_staff",
+                status="denied",
+                message="Target not onboarded",
+                payload={
+                    "command": DEACTIVATE_STAFF_COMMAND,
+                    "target_id": target_id,
+                    "reason": "unbound_user",
+                },
+            )
+            return {"command": "deactivate_staff", "status": "denied", "reason": "unbound_user"}
+
+        if binding.site_ids and target_binding.site_ids:
+            if not set(binding.site_ids).intersection(target_binding.site_ids):
+                self._telegram.send_message(
+                    chat_id=chat_id,
+                    text="You do not have access to that user's site.",
+                )
+                self._log_audit(
+                    tenant_id=tenant_id,
+                    site_id=_primary_site(target_binding.site_ids),
+                    actor_id=binding.hospo_user_id,
+                    action="deactivate_staff",
+                    status="denied",
+                    message="User lacks site scope",
+                    payload={
+                        "command": DEACTIVATE_STAFF_COMMAND,
+                        "target_id": target_id,
+                        "reason": "site_scope",
+                    },
+                )
+                return {"command": "deactivate_staff", "status": "denied", "reason": "site_scope"}
+
+        if not target_binding.active:
+            self._telegram.send_message(
+                chat_id=chat_id,
+                text=f"User {target_id} is already deactivated.",
+            )
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=_primary_site(target_binding.site_ids),
+                actor_id=binding.hospo_user_id,
+                action="deactivate_staff",
+                status="noop",
+                message="User already inactive",
+                payload={
+                    "command": DEACTIVATE_STAFF_COMMAND,
+                    "target_id": target_id,
+                    "reason": "already_inactive",
+                },
+            )
+            return {"command": "deactivate_staff", "status": "noop", "target_id": target_id}
+
+        updated = self._identity_store.deactivate_user(tenant_id, target_id)
+        self._telegram.send_message(
+            chat_id=chat_id,
+            text=f"User {target_id} deactivated.",
+        )
+        self._emit_user_deactivated_event(
+            tenant_id=tenant_id,
+            site_id=_primary_site(updated.site_ids),
+            actor_id=binding.hospo_user_id,
+            target_id=target_id,
+        )
+        self._log_audit(
+            tenant_id=tenant_id,
+            site_id=_primary_site(updated.site_ids),
+            actor_id=binding.hospo_user_id,
+            action="deactivate_staff",
+            status="success",
+            message="User deactivated",
+            payload={
+                "command": DEACTIVATE_STAFF_COMMAND,
+                "target_id": target_id,
+                "roles": list(updated.roles),
+                "site_ids": list(updated.site_ids),
+            },
+        )
+        return {
+            "command": "deactivate_staff",
+            "status": "success",
+            "target_id": target_id,
+            "site_ids": list(updated.site_ids),
+        }
 
     def _send_not_onboarded(self, telegram_user_id: str) -> None:
         self._telegram.send_message(chat_id=telegram_user_id, text=NOT_ONBOARDED_MESSAGE)
@@ -829,6 +1242,70 @@ class TelegramOnboardingService:
                 "actor_id": actor_id,
                 "permissions": dict(permissions),
                 "permission_errors": dict(errors),
+            },
+        )
+        self._event_store.record(entry)
+
+    def _emit_invite_created_event(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str | None,
+        actor_id: str | None,
+        invite: InviteToken,
+        invite_link: str,
+    ) -> None:
+        if not self._event_store:
+            return
+        now = datetime.now(timezone.utc)
+        entry = EventLogEntry(
+            event_id=str(uuid4()),
+            event_type="onboarding.invite.created",
+            occurred_at=now,
+            received_at=now,
+            tenant_id=tenant_id,
+            site_id=site_id,
+            source_system="onboarding",
+            source_record_id=invite.token,
+            correlation_id=None,
+            idempotency_key=f"{tenant_id}:{invite.token}:invite_created",
+            payload={
+                "invite_token": invite.token,
+                "invite_link": invite_link,
+                "roles": list(invite.roles),
+                "site_ids": list(invite.site_ids),
+                "created_by": actor_id,
+                "expires_at": invite.expires_at.isoformat() if invite.expires_at else None,
+                "single_use": invite.single_use,
+            },
+        )
+        self._event_store.record(entry)
+
+    def _emit_user_deactivated_event(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str | None,
+        actor_id: str | None,
+        target_id: str,
+    ) -> None:
+        if not self._event_store:
+            return
+        now = datetime.now(timezone.utc)
+        entry = EventLogEntry(
+            event_id=str(uuid4()),
+            event_type="security.telegram_user.deactivated",
+            occurred_at=now,
+            received_at=now,
+            tenant_id=tenant_id,
+            site_id=site_id,
+            source_system="onboarding",
+            source_record_id=target_id,
+            correlation_id=None,
+            idempotency_key=f"{tenant_id}:{target_id}:telegram_user_deactivated",
+            payload={
+                "target_id": target_id,
+                "deactivated_by": actor_id,
             },
         )
         self._event_store.record(entry)

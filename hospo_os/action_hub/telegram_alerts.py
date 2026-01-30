@@ -656,6 +656,12 @@ class TelegramAlertsService:
             return {"status": "unavailable"}
 
         task = build_task_from_alert(alert, actor_id=actor_id)
+        if task.assigned_to_provider_user_id:
+            target_binding = self._identity_store.lookup_binding(
+                tenant_id, task.assigned_to_provider_user_id
+            )
+            if not target_binding or not target_binding.active:
+                task = replace(task, assigned_to_provider_user_id=actor_id)
         self._task_store.create(task)
         meta = build_task_meta_from_alert(alert, task_id=task.task_id)
         self._task_meta_store.upsert(meta)
@@ -676,11 +682,12 @@ class TelegramAlertsService:
             reply_markup=None,
         )
         assignee_chat_id = task.assigned_to_provider_user_id or actor_id
-        self._telegram.send_message(
-            chat_id=assignee_chat_id,
-            text=build_task_card(task),
-            reply_markup=build_task_update_buttons(task.task_id),
-        )
+        if assignee_chat_id:
+            self._telegram.send_message(
+                chat_id=assignee_chat_id,
+                text=build_task_card(task),
+                reply_markup=build_task_update_buttons(task.task_id),
+            )
         self._log_audit(
             tenant_id=tenant_id,
             site_id=alert.site_id,

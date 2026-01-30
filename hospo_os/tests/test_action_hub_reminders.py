@@ -380,3 +380,50 @@ def test_escalation_uses_role_chain() -> None:
     meta = meta_store.get("tenant-1", "task-1")
     assert meta is not None
     assert meta.escalation_level == 1
+
+
+def test_weekly_digest_skips_inactive_assignee() -> None:
+    task_store = InMemoryTaskStore()
+    telegram = InMemoryTelegramClient()
+    identity = IdentityStore()
+    audit_log = InMemoryAuditLogStore()
+
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="gm-1",
+        hospo_user_id="hospo-1",
+        roles=("GM",),
+        site_ids=("site-1",),
+    )
+    identity.deactivate_user("tenant-1", "gm-1")
+
+    task_store.create(
+        _make_task(
+            "task-1",
+            title="Fix freezer",
+            severity="P1",
+            assigned_to_provider_user_id="gm-1",
+            site_id="site-1",
+            due_date="2026-01-28",
+            due_time_local="09:00",
+        )
+    )
+
+    now = datetime(2026, 1, 26, 9, 0, tzinfo=timezone.utc)
+    deliveries = run_weekly_digest(
+        tenant_id="tenant-1",
+        task_store=task_store,
+        telegram_client=telegram,
+        identity_store=identity,
+        audit_log=audit_log,
+        policy_provider=_policy_provider,
+        effective_config_provider=lambda tenant_id, site_id: {
+            **_effective_config_provider(tenant_id, site_id),
+            "service_windows": [],
+        },
+        now_utc=now,
+    )
+
+    assert not deliveries
+    assert not telegram.list_sent()
