@@ -7,6 +7,7 @@ from typing import Any
 
 from hospo_os.config.loader import (
     ConfigValidationError,
+    LoadedConfig,
     load_config_files,
     load_json,
     load_schema_pointer,
@@ -98,6 +99,18 @@ def get_effective_onboarding_config(tenant_id: str, site_id: str) -> dict[str, A
 
     merged = deep_merge(tenant_policy, site_override)
     return merged
+
+
+def load_tenant_site_config(tenant_id: str, site_id: str) -> LoadedConfig:
+    """Load validated tenant + site config payloads for activation pinning."""
+    tenant_path, site_path = _config_paths(site_id)
+    schema_dir = _schema_dir()
+    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
+    site_schema = schema_dir / "site_config.schema.latest.json"
+
+    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
+    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
+    return loaded
 
 
 def _ensure_onboarding_site_overrides(site_config: dict[str, Any]) -> dict[str, Any]:

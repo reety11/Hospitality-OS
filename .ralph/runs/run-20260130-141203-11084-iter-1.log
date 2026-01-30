@@ -22161,4 +22161,4183 @@ index bbb2f9d0740c317e6966b8b5926ec3263af5c901..9d0a36108be55332c5000367a26aa1fe
          self,
 
 exec
-/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260130-141203-11084-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260130-141203-11084-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 91ms:
+
+file update:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715..ce263a9b4bd32c518f6941afaad307862fde792a
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -35,6 +35,8 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
++from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+ from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
+ 
+ 
+@@ -71,6 +73,7 @@
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
+     onboarding_service: OnboardingService | None = None,
++    gate_runner: CleanroomGateRunner | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -113,7 +116,17 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
+-    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
++    resolved_onboarding_service = onboarding_service
++    if resolved_onboarding_service is None:
++        connector_status_store = InMemoryConnectorStatusStore()
++        resolved_gate_runner = gate_runner or CleanroomGateRunner(
++            connector_status_store=connector_status_store,
++            telegram_client=getattr(handler, "_telegram_client", None),
++        )
++        resolved_onboarding_service = build_default_onboarding_service(
++            gate_runner=resolved_gate_runner
++        )
++    app.state.onboarding_service = resolved_onboarding_service
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -431,24 +444,60 @@
+         service = app.state.onboarding_service
+         payload = await request.json()
+         tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
+         onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
+         gate_run_id = _optional_str(payload.get("gate_run_id"))
+         actor_id = _optional_str(payload.get("actor_id"))
+-        status = _require_str(payload, "status")
++        status = _optional_str(payload.get("status"))
+         report = payload.get("report")
+-        if report is not None and not isinstance(report, dict):
+-            raise HTTPException(status_code=400, detail="Invalid report")
+-        result = service.run_gate(
+-            tenant_id=tenant_id,
+-            onboarding_run_id=onboarding_run_id,
+-            gate_run_id=gate_run_id,
+-            status=status,
+-            report=report,
+-            actor_id=actor_id,
+-            idempotency_key=_optional_str(payload.get("idempotency_key")),
+-        )
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        if status:
++            if report is not None and not isinstance(report, dict):
++                raise HTTPException(status_code=400, detail="Invalid report")
++            result = service.run_gate(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                gate_run_id=gate_run_id,
++                status=status,
++                report=report,
++                actor_id=actor_id,
++                idempotency_key=idempotency_key,
++            )
++        else:
++            if report is not None:
++                raise HTTPException(status_code=400, detail="Report requires status")
++            if not site_id:
++                raise HTTPException(status_code=400, detail="Missing site_id for gate run")
++            try:
++                result = service.run_cleanroom_gate(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    onboarding_run_id=onboarding_run_id,
++                    gate_run_id=gate_run_id,
++                    actor_id=actor_id,
++                    idempotency_key=idempotency_key,
++                )
++            except ValueError as exc:
++                raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/onboarding/gate/report", response_class=HTMLResponse)
++    def onboarding_gate_report(tenant_id: str, gate_run_id: str) -> HTMLResponse:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        html = render_gate_report_html(gate_run.report)
++        return HTMLResponse(html)
++
++    @app.get("/onboarding/gate/report.json")
++    def onboarding_gate_report_json(tenant_id: str, gate_run_id: str) -> dict:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        return gate_run.as_dict()
++
+     @app.post("/onboarding/activate")
+     async def onboarding_activate(request: Request) -> dict:
+         service = app.state.onboarding_service
+diff --git a/hospo_os/onboarding/cleanroom_gate.py b/hospo_os/onboarding/cleanroom_gate.py
+index 959b1ffffcf5ebd7aa2c52acf5b50ef44d74a6b8..442f9d618997067373c6b41c978d8bb2ebe67c5b
+--- a/hospo_os/onboarding/cleanroom_gate.py
++++ b/hospo_os/onboarding/cleanroom_gate.py
+@@ -3,8 +3,8 @@
+ import json
+ import os
+ from dataclasses import dataclass
+-from datetime import date, datetime, timezone
+-from typing import Any, Iterable, Mapping
++from datetime import datetime, timezone
++from typing import Any, Callable, Iterable, Mapping
+ from urllib.parse import urlencode, urlsplit, urlunsplit
+ 
+ from hospo_os.action_hub.candidates import InMemoryCandidateStore
+@@ -77,7 +77,7 @@
+         *,
+         connector_status_store: ConnectorStatusStore,
+         telegram_client: TelegramClient | None,
+-        config_provider: callable | None = None,
++        config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
+         report_base_url: str | None = None,
+     ) -> None:
+         self._connector_status_store = connector_status_store
+@@ -230,7 +230,9 @@
+     base = base_url or DEFAULT_GATE_REPORT_BASE_URL or DEFAULT_DASHBOARD_URL
+     split = urlsplit(base)
+     base_path = split.path.rstrip("/")
+-    report_path = f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    report_path = (
++        f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    )
+     if not report_path.startswith("/"):
+         report_path = f"/{report_path}"
+     query = urlencode({"tenant_id": tenant_id, "gate_run_id": gate_run_id})
+@@ -241,12 +243,9 @@
+ 
+ def render_gate_report_html(report: Mapping[str, Any]) -> str:
+     payload = json.dumps(report, indent=2, sort_keys=True)
+-    escaped = (
+-        payload.replace("&", "&amp;")
+-        .replace("<", "&lt;")
+-        .replace(">", "&gt;")
+-    )
+-    return """<!DOCTYPE html>
++    escaped = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++    return (
++        """<!DOCTYPE html>
+ <html lang="en">
+ <head>
+   <meta charset="UTF-8" />
+@@ -261,7 +260,9 @@
+   <h1>Onboarding Gate Report</h1>
+   <pre>%s</pre>
+ </body>
+-</html>""" % escaped
++</html>"""
++        % escaped
++    )
+ 
+ 
+ def _build_report(
+@@ -356,7 +357,9 @@
+     for status in statuses:
+         if status.connector_name not in by_connector:
+             continue
+-        by_connector[status.connector_name].append(status.as_dict())
++        record = status.as_dict()
++        record.pop("secret_ref", None)
++        by_connector[status.connector_name].append(record)
+     missing: list[str] = []
+     unhealthy: list[str] = []
+     for connector_name in required_connectors:
+@@ -517,7 +520,9 @@
+         now=now,
+         missing_sections=[],
+     )
+-    events = [entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"]
++    events = [
++        entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"
++    ]
+     if not events:
+         return GateCheckResult(
+             name="shift_report_to_action_hub_smoke",
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index b981e6d6e867e23e075ad65900fb1c1dd4f7dceb..8a5ffbbdfb1c6caaec4502cab893b6cbaac70db9
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -6,6 +6,7 @@
+ from uuid import uuid4
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
++from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -390,6 +391,8 @@
+         site_store: SiteStore,
+         config_store: OnboardingConfigDraftStore,
+         audit_log: AuditLogStore,
++        event_store: EventLogStore | None = None,
++        gate_runner: Any | None = None,
+     ) -> None:
+         self._run_store = run_store
+         self._gate_store = gate_store
+@@ -397,6 +400,8 @@
+         self._site_store = site_store
+         self._config_store = config_store
+         self._audit_log = audit_log
++        self._event_store = event_store
++        self._gate_runner = gate_runner
+ 
+     def create_run(
+         self,
+@@ -693,6 +698,50 @@
+             )
+         return ConfigDraftResult(draft=draft)
+ 
++    def get_gate_run(self, *, tenant_id: str, gate_run_id: str) -> OnboardingGateRun | None:
++        return self._gate_store.get(tenant_id, gate_run_id)
++
++    def run_cleanroom_gate(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str,
++        onboarding_run_id: str | None,
++        gate_run_id: str | None,
++        actor_id: str | None,
++        idempotency_key: str | None = None,
++        now: datetime | None = None,
++    ) -> OnboardingGateRunResult:
++        if not self._gate_runner:
++            raise ValueError("Cleanroom gate runner unavailable")
++        resolved_now = now or datetime.now(timezone.utc)
++        if idempotency_key:
++            existing = self._gate_store.find_by_idempotency_key(tenant_id, idempotency_key)
++            if existing:
++                return OnboardingGateRunResult(gate_run=existing, created=False)
++        if gate_run_id:
++            existing_by_id = self._gate_store.get(tenant_id, gate_run_id)
++            if existing_by_id:
++                return OnboardingGateRunResult(gate_run=existing_by_id, created=False)
++        resolved_gate_id = gate_run_id or str(uuid4())
++        outcome = self._gate_runner.run(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            gate_run_id=resolved_gate_id,
++            now=resolved_now,
++        )
++        status = outcome.status if isinstance(outcome.status, str) else "failed"
++        return self.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=resolved_gate_id,
++            status=status,
++            report=outcome.report,
++            actor_id=actor_id,
++            idempotency_key=idempotency_key,
++            now=resolved_now,
++        )
++
+     def run_gate(
+         self,
+         *,
+@@ -757,6 +806,7 @@
+                 actor_id=actor_id,
+                 now=resolved_now,
+             )
++        self._emit_gate_event(gate_run, resolved_now)
+         return OnboardingGateRunResult(gate_run=gate_run, created=True)
+ 
+     def activate(
+@@ -833,6 +883,33 @@
+             raise ValueError("Onboarding run not found")
+         return run
+ 
++    def _emit_gate_event(self, gate_run: OnboardingGateRun, now: datetime) -> None:
++        if not self._event_store:
++            return
++        status_value = gate_run.status.lower()
++        event_type = (
++            "onboarding.gate.passed" if status_value == "passed" else "onboarding.gate.failed"
++        )
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=gate_run.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=gate_run.gate_run_id,
++            correlation_id=gate_run.gate_run_id,
++            idempotency_key=f"{gate_run.tenant_id}:{gate_run.gate_run_id}",
++            payload={
++                "gate_run_id": gate_run.gate_run_id,
++                "onboarding_run_id": gate_run.onboarding_run_id,
++                "status": gate_run.status,
++                "report": gate_run.report,
++            },
++        )
++        self._event_store.record(event)
++
+     def _log_audit(
+         self,
+         *,
+@@ -858,7 +935,11 @@
+         self._audit_log.log(entry)
+ 
+ 
+-def build_default_onboarding_service() -> OnboardingService:
++def build_default_onboarding_service(
++    *,
++    event_store: EventLogStore | None = None,
++    gate_runner: Any | None = None,
++) -> OnboardingService:
+     return OnboardingService(
+         run_store=InMemoryOnboardingRunStore(),
+         gate_store=InMemoryOnboardingGateRunStore(),
+@@ -866,4 +947,6 @@
+         site_store=InMemorySiteStore(),
+         config_store=InMemoryOnboardingConfigDraftStore(),
+         audit_log=InMemoryAuditLogStore(),
++        event_store=event_store or InMemoryEventLogStore(),
++        gate_runner=gate_runner,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index bbb2f9d0740c317e6966b8b5926ec3263af5c901..9d0a36108be55332c5000367a26aa1fe5e44a667
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -229,6 +229,13 @@
+     return checks, errors
+ 
+ 
++def validate_group_permissions(
++    telegram_client: TelegramClient,
++    chat_id: str,
++) -> tuple[dict[str, bool], dict[str, str]]:
++    return _validate_group_permissions(telegram_client, chat_id)
++
++
+ class TelegramOnboardingService:
+     def __init__(
+         self,
+
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update run logs
+
+Record ONB-010 activity log, progress entry, and run log
+for the current iteration."' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 107ms:
+[main dda65f2] chore(ralph): update run logs
+ 3 files changed, 22205 insertions(+)
+ create mode 100644 .ralph/runs/run-20260130-141203-11084-iter-1.log
+file update:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715..ce263a9b4bd32c518f6941afaad307862fde792a
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -35,6 +35,8 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
++from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+ from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
+ 
+ 
+@@ -71,6 +73,7 @@
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
+     onboarding_service: OnboardingService | None = None,
++    gate_runner: CleanroomGateRunner | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -113,7 +116,17 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
+-    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
++    resolved_onboarding_service = onboarding_service
++    if resolved_onboarding_service is None:
++        connector_status_store = InMemoryConnectorStatusStore()
++        resolved_gate_runner = gate_runner or CleanroomGateRunner(
++            connector_status_store=connector_status_store,
++            telegram_client=getattr(handler, "_telegram_client", None),
++        )
++        resolved_onboarding_service = build_default_onboarding_service(
++            gate_runner=resolved_gate_runner
++        )
++    app.state.onboarding_service = resolved_onboarding_service
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -431,24 +444,60 @@
+         service = app.state.onboarding_service
+         payload = await request.json()
+         tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
+         onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
+         gate_run_id = _optional_str(payload.get("gate_run_id"))
+         actor_id = _optional_str(payload.get("actor_id"))
+-        status = _require_str(payload, "status")
++        status = _optional_str(payload.get("status"))
+         report = payload.get("report")
+-        if report is not None and not isinstance(report, dict):
+-            raise HTTPException(status_code=400, detail="Invalid report")
+-        result = service.run_gate(
+-            tenant_id=tenant_id,
+-            onboarding_run_id=onboarding_run_id,
+-            gate_run_id=gate_run_id,
+-            status=status,
+-            report=report,
+-            actor_id=actor_id,
+-            idempotency_key=_optional_str(payload.get("idempotency_key")),
+-        )
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        if status:
++            if report is not None and not isinstance(report, dict):
++                raise HTTPException(status_code=400, detail="Invalid report")
++            result = service.run_gate(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                gate_run_id=gate_run_id,
++                status=status,
++                report=report,
++                actor_id=actor_id,
++                idempotency_key=idempotency_key,
++            )
++        else:
++            if report is not None:
++                raise HTTPException(status_code=400, detail="Report requires status")
++            if not site_id:
++                raise HTTPException(status_code=400, detail="Missing site_id for gate run")
++            try:
++                result = service.run_cleanroom_gate(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    onboarding_run_id=onboarding_run_id,
++                    gate_run_id=gate_run_id,
++                    actor_id=actor_id,
++                    idempotency_key=idempotency_key,
++                )
++            except ValueError as exc:
++                raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/onboarding/gate/report", response_class=HTMLResponse)
++    def onboarding_gate_report(tenant_id: str, gate_run_id: str) -> HTMLResponse:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        html = render_gate_report_html(gate_run.report)
++        return HTMLResponse(html)
++
++    @app.get("/onboarding/gate/report.json")
++    def onboarding_gate_report_json(tenant_id: str, gate_run_id: str) -> dict:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        return gate_run.as_dict()
++
+     @app.post("/onboarding/activate")
+     async def onboarding_activate(request: Request) -> dict:
+         service = app.state.onboarding_service
+diff --git a/hospo_os/onboarding/cleanroom_gate.py b/hospo_os/onboarding/cleanroom_gate.py
+index 959b1ffffcf5ebd7aa2c52acf5b50ef44d74a6b8..442f9d618997067373c6b41c978d8bb2ebe67c5b
+--- a/hospo_os/onboarding/cleanroom_gate.py
++++ b/hospo_os/onboarding/cleanroom_gate.py
+@@ -3,8 +3,8 @@
+ import json
+ import os
+ from dataclasses import dataclass
+-from datetime import date, datetime, timezone
+-from typing import Any, Iterable, Mapping
++from datetime import datetime, timezone
++from typing import Any, Callable, Iterable, Mapping
+ from urllib.parse import urlencode, urlsplit, urlunsplit
+ 
+ from hospo_os.action_hub.candidates import InMemoryCandidateStore
+@@ -77,7 +77,7 @@
+         *,
+         connector_status_store: ConnectorStatusStore,
+         telegram_client: TelegramClient | None,
+-        config_provider: callable | None = None,
++        config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
+         report_base_url: str | None = None,
+     ) -> None:
+         self._connector_status_store = connector_status_store
+@@ -230,7 +230,9 @@
+     base = base_url or DEFAULT_GATE_REPORT_BASE_URL or DEFAULT_DASHBOARD_URL
+     split = urlsplit(base)
+     base_path = split.path.rstrip("/")
+-    report_path = f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    report_path = (
++        f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    )
+     if not report_path.startswith("/"):
+         report_path = f"/{report_path}"
+     query = urlencode({"tenant_id": tenant_id, "gate_run_id": gate_run_id})
+@@ -241,12 +243,9 @@
+ 
+ def render_gate_report_html(report: Mapping[str, Any]) -> str:
+     payload = json.dumps(report, indent=2, sort_keys=True)
+-    escaped = (
+-        payload.replace("&", "&amp;")
+-        .replace("<", "&lt;")
+-        .replace(">", "&gt;")
+-    )
+-    return """<!DOCTYPE html>
++    escaped = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++    return (
++        """<!DOCTYPE html>
+ <html lang="en">
+ <head>
+   <meta charset="UTF-8" />
+@@ -261,7 +260,9 @@
+   <h1>Onboarding Gate Report</h1>
+   <pre>%s</pre>
+ </body>
+-</html>""" % escaped
++</html>"""
++        % escaped
++    )
+ 
+ 
+ def _build_report(
+@@ -356,7 +357,9 @@
+     for status in statuses:
+         if status.connector_name not in by_connector:
+             continue
+-        by_connector[status.connector_name].append(status.as_dict())
++        record = status.as_dict()
++        record.pop("secret_ref", None)
++        by_connector[status.connector_name].append(record)
+     missing: list[str] = []
+     unhealthy: list[str] = []
+     for connector_name in required_connectors:
+@@ -517,7 +520,9 @@
+         now=now,
+         missing_sections=[],
+     )
+-    events = [entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"]
++    events = [
++        entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"
++    ]
+     if not events:
+         return GateCheckResult(
+             name="shift_report_to_action_hub_smoke",
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index b981e6d6e867e23e075ad65900fb1c1dd4f7dceb..8a5ffbbdfb1c6caaec4502cab893b6cbaac70db9
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -6,6 +6,7 @@
+ from uuid import uuid4
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
++from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -390,6 +391,8 @@
+         site_store: SiteStore,
+         config_store: OnboardingConfigDraftStore,
+         audit_log: AuditLogStore,
++        event_store: EventLogStore | None = None,
++        gate_runner: Any | None = None,
+     ) -> None:
+         self._run_store = run_store
+         self._gate_store = gate_store
+@@ -397,6 +400,8 @@
+         self._site_store = site_store
+         self._config_store = config_store
+         self._audit_log = audit_log
++        self._event_store = event_store
++        self._gate_runner = gate_runner
+ 
+     def create_run(
+         self,
+@@ -693,6 +698,50 @@
+             )
+         return ConfigDraftResult(draft=draft)
+ 
++    def get_gate_run(self, *, tenant_id: str, gate_run_id: str) -> OnboardingGateRun | None:
++        return self._gate_store.get(tenant_id, gate_run_id)
++
++    def run_cleanroom_gate(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str,
++        onboarding_run_id: str | None,
++        gate_run_id: str | None,
++        actor_id: str | None,
++        idempotency_key: str | None = None,
++        now: datetime | None = None,
++    ) -> OnboardingGateRunResult:
++        if not self._gate_runner:
++            raise ValueError("Cleanroom gate runner unavailable")
++        resolved_now = now or datetime.now(timezone.utc)
++        if idempotency_key:
++            existing = self._gate_store.find_by_idempotency_key(tenant_id, idempotency_key)
++            if existing:
++                return OnboardingGateRunResult(gate_run=existing, created=False)
++        if gate_run_id:
++            existing_by_id = self._gate_store.get(tenant_id, gate_run_id)
++            if existing_by_id:
++                return OnboardingGateRunResult(gate_run=existing_by_id, created=False)
++        resolved_gate_id = gate_run_id or str(uuid4())
++        outcome = self._gate_runner.run(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            gate_run_id=resolved_gate_id,
++            now=resolved_now,
++        )
++        status = outcome.status if isinstance(outcome.status, str) else "failed"
++        return self.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=resolved_gate_id,
++            status=status,
++            report=outcome.report,
++            actor_id=actor_id,
++            idempotency_key=idempotency_key,
++            now=resolved_now,
++        )
++
+     def run_gate(
+         self,
+         *,
+@@ -757,6 +806,7 @@
+                 actor_id=actor_id,
+                 now=resolved_now,
+             )
++        self._emit_gate_event(gate_run, resolved_now)
+         return OnboardingGateRunResult(gate_run=gate_run, created=True)
+ 
+     def activate(
+@@ -833,6 +883,33 @@
+             raise ValueError("Onboarding run not found")
+         return run
+ 
++    def _emit_gate_event(self, gate_run: OnboardingGateRun, now: datetime) -> None:
++        if not self._event_store:
++            return
++        status_value = gate_run.status.lower()
++        event_type = (
++            "onboarding.gate.passed" if status_value == "passed" else "onboarding.gate.failed"
++        )
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=gate_run.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=gate_run.gate_run_id,
++            correlation_id=gate_run.gate_run_id,
++            idempotency_key=f"{gate_run.tenant_id}:{gate_run.gate_run_id}",
++            payload={
++                "gate_run_id": gate_run.gate_run_id,
++                "onboarding_run_id": gate_run.onboarding_run_id,
++                "status": gate_run.status,
++                "report": gate_run.report,
++            },
++        )
++        self._event_store.record(event)
++
+     def _log_audit(
+         self,
+         *,
+@@ -858,7 +935,11 @@
+         self._audit_log.log(entry)
+ 
+ 
+-def build_default_onboarding_service() -> OnboardingService:
++def build_default_onboarding_service(
++    *,
++    event_store: EventLogStore | None = None,
++    gate_runner: Any | None = None,
++) -> OnboardingService:
+     return OnboardingService(
+         run_store=InMemoryOnboardingRunStore(),
+         gate_store=InMemoryOnboardingGateRunStore(),
+@@ -866,4 +947,6 @@
+         site_store=InMemorySiteStore(),
+         config_store=InMemoryOnboardingConfigDraftStore(),
+         audit_log=InMemoryAuditLogStore(),
++        event_store=event_store or InMemoryEventLogStore(),
++        gate_runner=gate_runner,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index bbb2f9d0740c317e6966b8b5926ec3263af5c901..9d0a36108be55332c5000367a26aa1fe5e44a667
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -229,6 +229,13 @@
+     return checks, errors
+ 
+ 
++def validate_group_permissions(
++    telegram_client: TelegramClient,
++    chat_id: str,
++) -> tuple[dict[str, bool], dict[str, str]]:
++    return _validate_group_permissions(telegram_client, chat_id)
++
++
+ class TelegramOnboardingService:
+     def __init__(
+         self,
+
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 74ms:
+ M .ralph/errors.log
+ M .ralph/runs/run-20260128-161714-61065-iter-1.log
+ M .ralph/runs/run-20260130-141203-11084-iter-1.log
+ M ralph/prd_onboarding_v0.1.2_loop.json
+?? .ralph/.tmp/prompt-20260128-164332-67249-1.md
+?? .ralph/.tmp/prompt-20260130-141203-11084-1.md
+?? .ralph/.tmp/story-20260128-164332-67249-1.json
+?? .ralph/.tmp/story-20260128-164332-67249-1.md
+?? .ralph/.tmp/story-20260130-141203-11084-1.json
+?? .ralph/.tmp/story-20260130-141203-11084-1.md
+?? .ralph/runs/run-20260128-161714-61065-iter-1.md
+?? .ralph/runs/run-20260128-164332-67249-iter-1.log
+?? .ralph/runs/run-20260128-164332-67249-iter-1.md
+file update:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715..ce263a9b4bd32c518f6941afaad307862fde792a
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -35,6 +35,8 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
++from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+ from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
+ 
+ 
+@@ -71,6 +73,7 @@
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
+     onboarding_service: OnboardingService | None = None,
++    gate_runner: CleanroomGateRunner | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -113,7 +116,17 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
+-    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
++    resolved_onboarding_service = onboarding_service
++    if resolved_onboarding_service is None:
++        connector_status_store = InMemoryConnectorStatusStore()
++        resolved_gate_runner = gate_runner or CleanroomGateRunner(
++            connector_status_store=connector_status_store,
++            telegram_client=getattr(handler, "_telegram_client", None),
++        )
++        resolved_onboarding_service = build_default_onboarding_service(
++            gate_runner=resolved_gate_runner
++        )
++    app.state.onboarding_service = resolved_onboarding_service
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -431,24 +444,60 @@
+         service = app.state.onboarding_service
+         payload = await request.json()
+         tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
+         onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
+         gate_run_id = _optional_str(payload.get("gate_run_id"))
+         actor_id = _optional_str(payload.get("actor_id"))
+-        status = _require_str(payload, "status")
++        status = _optional_str(payload.get("status"))
+         report = payload.get("report")
+-        if report is not None and not isinstance(report, dict):
+-            raise HTTPException(status_code=400, detail="Invalid report")
+-        result = service.run_gate(
+-            tenant_id=tenant_id,
+-            onboarding_run_id=onboarding_run_id,
+-            gate_run_id=gate_run_id,
+-            status=status,
+-            report=report,
+-            actor_id=actor_id,
+-            idempotency_key=_optional_str(payload.get("idempotency_key")),
+-        )
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        if status:
++            if report is not None and not isinstance(report, dict):
++                raise HTTPException(status_code=400, detail="Invalid report")
++            result = service.run_gate(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                gate_run_id=gate_run_id,
++                status=status,
++                report=report,
++                actor_id=actor_id,
++                idempotency_key=idempotency_key,
++            )
++        else:
++            if report is not None:
++                raise HTTPException(status_code=400, detail="Report requires status")
++            if not site_id:
++                raise HTTPException(status_code=400, detail="Missing site_id for gate run")
++            try:
++                result = service.run_cleanroom_gate(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    onboarding_run_id=onboarding_run_id,
++                    gate_run_id=gate_run_id,
++                    actor_id=actor_id,
++                    idempotency_key=idempotency_key,
++                )
++            except ValueError as exc:
++                raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/onboarding/gate/report", response_class=HTMLResponse)
++    def onboarding_gate_report(tenant_id: str, gate_run_id: str) -> HTMLResponse:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        html = render_gate_report_html(gate_run.report)
++        return HTMLResponse(html)
++
++    @app.get("/onboarding/gate/report.json")
++    def onboarding_gate_report_json(tenant_id: str, gate_run_id: str) -> dict:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        return gate_run.as_dict()
++
+     @app.post("/onboarding/activate")
+     async def onboarding_activate(request: Request) -> dict:
+         service = app.state.onboarding_service
+diff --git a/hospo_os/onboarding/cleanroom_gate.py b/hospo_os/onboarding/cleanroom_gate.py
+index 959b1ffffcf5ebd7aa2c52acf5b50ef44d74a6b8..442f9d618997067373c6b41c978d8bb2ebe67c5b
+--- a/hospo_os/onboarding/cleanroom_gate.py
++++ b/hospo_os/onboarding/cleanroom_gate.py
+@@ -3,8 +3,8 @@
+ import json
+ import os
+ from dataclasses import dataclass
+-from datetime import date, datetime, timezone
+-from typing import Any, Iterable, Mapping
++from datetime import datetime, timezone
++from typing import Any, Callable, Iterable, Mapping
+ from urllib.parse import urlencode, urlsplit, urlunsplit
+ 
+ from hospo_os.action_hub.candidates import InMemoryCandidateStore
+@@ -77,7 +77,7 @@
+         *,
+         connector_status_store: ConnectorStatusStore,
+         telegram_client: TelegramClient | None,
+-        config_provider: callable | None = None,
++        config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
+         report_base_url: str | None = None,
+     ) -> None:
+         self._connector_status_store = connector_status_store
+@@ -230,7 +230,9 @@
+     base = base_url or DEFAULT_GATE_REPORT_BASE_URL or DEFAULT_DASHBOARD_URL
+     split = urlsplit(base)
+     base_path = split.path.rstrip("/")
+-    report_path = f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    report_path = (
++        f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    )
+     if not report_path.startswith("/"):
+         report_path = f"/{report_path}"
+     query = urlencode({"tenant_id": tenant_id, "gate_run_id": gate_run_id})
+@@ -241,12 +243,9 @@
+ 
+ def render_gate_report_html(report: Mapping[str, Any]) -> str:
+     payload = json.dumps(report, indent=2, sort_keys=True)
+-    escaped = (
+-        payload.replace("&", "&amp;")
+-        .replace("<", "&lt;")
+-        .replace(">", "&gt;")
+-    )
+-    return """<!DOCTYPE html>
++    escaped = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++    return (
++        """<!DOCTYPE html>
+ <html lang="en">
+ <head>
+   <meta charset="UTF-8" />
+@@ -261,7 +260,9 @@
+   <h1>Onboarding Gate Report</h1>
+   <pre>%s</pre>
+ </body>
+-</html>""" % escaped
++</html>"""
++        % escaped
++    )
+ 
+ 
+ def _build_report(
+@@ -356,7 +357,9 @@
+     for status in statuses:
+         if status.connector_name not in by_connector:
+             continue
+-        by_connector[status.connector_name].append(status.as_dict())
++        record = status.as_dict()
++        record.pop("secret_ref", None)
++        by_connector[status.connector_name].append(record)
+     missing: list[str] = []
+     unhealthy: list[str] = []
+     for connector_name in required_connectors:
+@@ -517,7 +520,9 @@
+         now=now,
+         missing_sections=[],
+     )
+-    events = [entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"]
++    events = [
++        entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"
++    ]
+     if not events:
+         return GateCheckResult(
+             name="shift_report_to_action_hub_smoke",
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index b981e6d6e867e23e075ad65900fb1c1dd4f7dceb..8a5ffbbdfb1c6caaec4502cab893b6cbaac70db9
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -6,6 +6,7 @@
+ from uuid import uuid4
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
++from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -390,6 +391,8 @@
+         site_store: SiteStore,
+         config_store: OnboardingConfigDraftStore,
+         audit_log: AuditLogStore,
++        event_store: EventLogStore | None = None,
++        gate_runner: Any | None = None,
+     ) -> None:
+         self._run_store = run_store
+         self._gate_store = gate_store
+@@ -397,6 +400,8 @@
+         self._site_store = site_store
+         self._config_store = config_store
+         self._audit_log = audit_log
++        self._event_store = event_store
++        self._gate_runner = gate_runner
+ 
+     def create_run(
+         self,
+@@ -693,6 +698,50 @@
+             )
+         return ConfigDraftResult(draft=draft)
+ 
++    def get_gate_run(self, *, tenant_id: str, gate_run_id: str) -> OnboardingGateRun | None:
++        return self._gate_store.get(tenant_id, gate_run_id)
++
++    def run_cleanroom_gate(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str,
++        onboarding_run_id: str | None,
++        gate_run_id: str | None,
++        actor_id: str | None,
++        idempotency_key: str | None = None,
++        now: datetime | None = None,
++    ) -> OnboardingGateRunResult:
++        if not self._gate_runner:
++            raise ValueError("Cleanroom gate runner unavailable")
++        resolved_now = now or datetime.now(timezone.utc)
++        if idempotency_key:
++            existing = self._gate_store.find_by_idempotency_key(tenant_id, idempotency_key)
++            if existing:
++                return OnboardingGateRunResult(gate_run=existing, created=False)
++        if gate_run_id:
++            existing_by_id = self._gate_store.get(tenant_id, gate_run_id)
++            if existing_by_id:
++                return OnboardingGateRunResult(gate_run=existing_by_id, created=False)
++        resolved_gate_id = gate_run_id or str(uuid4())
++        outcome = self._gate_runner.run(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            gate_run_id=resolved_gate_id,
++            now=resolved_now,
++        )
++        status = outcome.status if isinstance(outcome.status, str) else "failed"
++        return self.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=resolved_gate_id,
++            status=status,
++            report=outcome.report,
++            actor_id=actor_id,
++            idempotency_key=idempotency_key,
++            now=resolved_now,
++        )
++
+     def run_gate(
+         self,
+         *,
+@@ -757,6 +806,7 @@
+                 actor_id=actor_id,
+                 now=resolved_now,
+             )
++        self._emit_gate_event(gate_run, resolved_now)
+         return OnboardingGateRunResult(gate_run=gate_run, created=True)
+ 
+     def activate(
+@@ -833,6 +883,33 @@
+             raise ValueError("Onboarding run not found")
+         return run
+ 
++    def _emit_gate_event(self, gate_run: OnboardingGateRun, now: datetime) -> None:
++        if not self._event_store:
++            return
++        status_value = gate_run.status.lower()
++        event_type = (
++            "onboarding.gate.passed" if status_value == "passed" else "onboarding.gate.failed"
++        )
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=gate_run.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=gate_run.gate_run_id,
++            correlation_id=gate_run.gate_run_id,
++            idempotency_key=f"{gate_run.tenant_id}:{gate_run.gate_run_id}",
++            payload={
++                "gate_run_id": gate_run.gate_run_id,
++                "onboarding_run_id": gate_run.onboarding_run_id,
++                "status": gate_run.status,
++                "report": gate_run.report,
++            },
++        )
++        self._event_store.record(event)
++
+     def _log_audit(
+         self,
+         *,
+@@ -858,7 +935,11 @@
+         self._audit_log.log(entry)
+ 
+ 
+-def build_default_onboarding_service() -> OnboardingService:
++def build_default_onboarding_service(
++    *,
++    event_store: EventLogStore | None = None,
++    gate_runner: Any | None = None,
++) -> OnboardingService:
+     return OnboardingService(
+         run_store=InMemoryOnboardingRunStore(),
+         gate_store=InMemoryOnboardingGateRunStore(),
+@@ -866,4 +947,6 @@
+         site_store=InMemorySiteStore(),
+         config_store=InMemoryOnboardingConfigDraftStore(),
+         audit_log=InMemoryAuditLogStore(),
++        event_store=event_store or InMemoryEventLogStore(),
++        gate_runner=gate_runner,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index bbb2f9d0740c317e6966b8b5926ec3263af5c901..9d0a36108be55332c5000367a26aa1fe5e44a667
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -229,6 +229,13 @@
+     return checks, errors
+ 
+ 
++def validate_group_permissions(
++    telegram_client: TelegramClient,
++    chat_id: str,
++) -> tuple[dict[str, bool], dict[str, str]]:
++    return _validate_group_permissions(telegram_client, chat_id)
++
++
+ class TelegramOnboardingService:
+     def __init__(
+         self,
+
+file update
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+@@ -1572,3 +1572,3 @@
+ - Commit: 1c5b1a3 feat(onboarding): add cleanroom gate runner
+-- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
++- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, .ralph/runs/run-20260130-141203-11084-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
+ - Verification:
+apply_patch(auto_approved=true) exited 0 in 63ms:
+Success. Updated the following files:
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 33b6ad7354afabdfc064bd5ea41cb5688b86803b..679a3b83c5e1e830ff9e4231a1850f2f628d63dd
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -1570,7 +1570,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 1c5b1a3 feat(onboarding): add cleanroom gate runner
+-- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
++- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, .ralph/runs/run-20260130-141203-11084-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
+ - Verification:
+   - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+   - Command: ./scripts/validate.sh -> PASS
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715..ce263a9b4bd32c518f6941afaad307862fde792a
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -35,6 +35,8 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
++from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+ from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
+ 
+ 
+@@ -71,6 +73,7 @@
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
+     onboarding_service: OnboardingService | None = None,
++    gate_runner: CleanroomGateRunner | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -113,7 +116,17 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
+-    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
++    resolved_onboarding_service = onboarding_service
++    if resolved_onboarding_service is None:
++        connector_status_store = InMemoryConnectorStatusStore()
++        resolved_gate_runner = gate_runner or CleanroomGateRunner(
++            connector_status_store=connector_status_store,
++            telegram_client=getattr(handler, "_telegram_client", None),
++        )
++        resolved_onboarding_service = build_default_onboarding_service(
++            gate_runner=resolved_gate_runner
++        )
++    app.state.onboarding_service = resolved_onboarding_service
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -431,24 +444,60 @@
+         service = app.state.onboarding_service
+         payload = await request.json()
+         tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
+         onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
+         gate_run_id = _optional_str(payload.get("gate_run_id"))
+         actor_id = _optional_str(payload.get("actor_id"))
+-        status = _require_str(payload, "status")
++        status = _optional_str(payload.get("status"))
+         report = payload.get("report")
+-        if report is not None and not isinstance(report, dict):
+-            raise HTTPException(status_code=400, detail="Invalid report")
+-        result = service.run_gate(
+-            tenant_id=tenant_id,
+-            onboarding_run_id=onboarding_run_id,
+-            gate_run_id=gate_run_id,
+-            status=status,
+-            report=report,
+-            actor_id=actor_id,
+-            idempotency_key=_optional_str(payload.get("idempotency_key")),
+-        )
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        if status:
++            if report is not None and not isinstance(report, dict):
++                raise HTTPException(status_code=400, detail="Invalid report")
++            result = service.run_gate(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                gate_run_id=gate_run_id,
++                status=status,
++                report=report,
++                actor_id=actor_id,
++                idempotency_key=idempotency_key,
++            )
++        else:
++            if report is not None:
++                raise HTTPException(status_code=400, detail="Report requires status")
++            if not site_id:
++                raise HTTPException(status_code=400, detail="Missing site_id for gate run")
++            try:
++                result = service.run_cleanroom_gate(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    onboarding_run_id=onboarding_run_id,
++                    gate_run_id=gate_run_id,
++                    actor_id=actor_id,
++                    idempotency_key=idempotency_key,
++                )
++            except ValueError as exc:
++                raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/onboarding/gate/report", response_class=HTMLResponse)
++    def onboarding_gate_report(tenant_id: str, gate_run_id: str) -> HTMLResponse:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        html = render_gate_report_html(gate_run.report)
++        return HTMLResponse(html)
++
++    @app.get("/onboarding/gate/report.json")
++    def onboarding_gate_report_json(tenant_id: str, gate_run_id: str) -> dict:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        return gate_run.as_dict()
++
+     @app.post("/onboarding/activate")
+     async def onboarding_activate(request: Request) -> dict:
+         service = app.state.onboarding_service
+diff --git a/hospo_os/onboarding/cleanroom_gate.py b/hospo_os/onboarding/cleanroom_gate.py
+index 959b1ffffcf5ebd7aa2c52acf5b50ef44d74a6b8..442f9d618997067373c6b41c978d8bb2ebe67c5b
+--- a/hospo_os/onboarding/cleanroom_gate.py
++++ b/hospo_os/onboarding/cleanroom_gate.py
+@@ -3,8 +3,8 @@
+ import json
+ import os
+ from dataclasses import dataclass
+-from datetime import date, datetime, timezone
+-from typing import Any, Iterable, Mapping
++from datetime import datetime, timezone
++from typing import Any, Callable, Iterable, Mapping
+ from urllib.parse import urlencode, urlsplit, urlunsplit
+ 
+ from hospo_os.action_hub.candidates import InMemoryCandidateStore
+@@ -77,7 +77,7 @@
+         *,
+         connector_status_store: ConnectorStatusStore,
+         telegram_client: TelegramClient | None,
+-        config_provider: callable | None = None,
++        config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
+         report_base_url: str | None = None,
+     ) -> None:
+         self._connector_status_store = connector_status_store
+@@ -230,7 +230,9 @@
+     base = base_url or DEFAULT_GATE_REPORT_BASE_URL or DEFAULT_DASHBOARD_URL
+     split = urlsplit(base)
+     base_path = split.path.rstrip("/")
+-    report_path = f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    report_path = (
++        f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    )
+     if not report_path.startswith("/"):
+         report_path = f"/{report_path}"
+     query = urlencode({"tenant_id": tenant_id, "gate_run_id": gate_run_id})
+@@ -241,12 +243,9 @@
+ 
+ def render_gate_report_html(report: Mapping[str, Any]) -> str:
+     payload = json.dumps(report, indent=2, sort_keys=True)
+-    escaped = (
+-        payload.replace("&", "&amp;")
+-        .replace("<", "&lt;")
+-        .replace(">", "&gt;")
+-    )
+-    return """<!DOCTYPE html>
++    escaped = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++    return (
++        """<!DOCTYPE html>
+ <html lang="en">
+ <head>
+   <meta charset="UTF-8" />
+@@ -261,7 +260,9 @@
+   <h1>Onboarding Gate Report</h1>
+   <pre>%s</pre>
+ </body>
+-</html>""" % escaped
++</html>"""
++        % escaped
++    )
+ 
+ 
+ def _build_report(
+@@ -356,7 +357,9 @@
+     for status in statuses:
+         if status.connector_name not in by_connector:
+             continue
+-        by_connector[status.connector_name].append(status.as_dict())
++        record = status.as_dict()
++        record.pop("secret_ref", None)
++        by_connector[status.connector_name].append(record)
+     missing: list[str] = []
+     unhealthy: list[str] = []
+     for connector_name in required_connectors:
+@@ -517,7 +520,9 @@
+         now=now,
+         missing_sections=[],
+     )
+-    events = [entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"]
++    events = [
++        entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"
++    ]
+     if not events:
+         return GateCheckResult(
+             name="shift_report_to_action_hub_smoke",
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index b981e6d6e867e23e075ad65900fb1c1dd4f7dceb..8a5ffbbdfb1c6caaec4502cab893b6cbaac70db9
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -6,6 +6,7 @@
+ from uuid import uuid4
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
++from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -390,6 +391,8 @@
+         site_store: SiteStore,
+         config_store: OnboardingConfigDraftStore,
+         audit_log: AuditLogStore,
++        event_store: EventLogStore | None = None,
++        gate_runner: Any | None = None,
+     ) -> None:
+         self._run_store = run_store
+         self._gate_store = gate_store
+@@ -397,6 +400,8 @@
+         self._site_store = site_store
+         self._config_store = config_store
+         self._audit_log = audit_log
++        self._event_store = event_store
++        self._gate_runner = gate_runner
+ 
+     def create_run(
+         self,
+@@ -693,6 +698,50 @@
+             )
+         return ConfigDraftResult(draft=draft)
+ 
++    def get_gate_run(self, *, tenant_id: str, gate_run_id: str) -> OnboardingGateRun | None:
++        return self._gate_store.get(tenant_id, gate_run_id)
++
++    def run_cleanroom_gate(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str,
++        onboarding_run_id: str | None,
++        gate_run_id: str | None,
++        actor_id: str | None,
++        idempotency_key: str | None = None,
++        now: datetime | None = None,
++    ) -> OnboardingGateRunResult:
++        if not self._gate_runner:
++            raise ValueError("Cleanroom gate runner unavailable")
++        resolved_now = now or datetime.now(timezone.utc)
++        if idempotency_key:
++            existing = self._gate_store.find_by_idempotency_key(tenant_id, idempotency_key)
++            if existing:
++                return OnboardingGateRunResult(gate_run=existing, created=False)
++        if gate_run_id:
++            existing_by_id = self._gate_store.get(tenant_id, gate_run_id)
++            if existing_by_id:
++                return OnboardingGateRunResult(gate_run=existing_by_id, created=False)
++        resolved_gate_id = gate_run_id or str(uuid4())
++        outcome = self._gate_runner.run(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            gate_run_id=resolved_gate_id,
++            now=resolved_now,
++        )
++        status = outcome.status if isinstance(outcome.status, str) else "failed"
++        return self.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=resolved_gate_id,
++            status=status,
++            report=outcome.report,
++            actor_id=actor_id,
++            idempotency_key=idempotency_key,
++            now=resolved_now,
++        )
++
+     def run_gate(
+         self,
+         *,
+@@ -757,6 +806,7 @@
+                 actor_id=actor_id,
+                 now=resolved_now,
+             )
++        self._emit_gate_event(gate_run, resolved_now)
+         return OnboardingGateRunResult(gate_run=gate_run, created=True)
+ 
+     def activate(
+@@ -833,6 +883,33 @@
+             raise ValueError("Onboarding run not found")
+         return run
+ 
++    def _emit_gate_event(self, gate_run: OnboardingGateRun, now: datetime) -> None:
++        if not self._event_store:
++            return
++        status_value = gate_run.status.lower()
++        event_type = (
++            "onboarding.gate.passed" if status_value == "passed" else "onboarding.gate.failed"
++        )
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=gate_run.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=gate_run.gate_run_id,
++            correlation_id=gate_run.gate_run_id,
++            idempotency_key=f"{gate_run.tenant_id}:{gate_run.gate_run_id}",
++            payload={
++                "gate_run_id": gate_run.gate_run_id,
++                "onboarding_run_id": gate_run.onboarding_run_id,
++                "status": gate_run.status,
++                "report": gate_run.report,
++            },
++        )
++        self._event_store.record(event)
++
+     def _log_audit(
+         self,
+         *,
+@@ -858,7 +935,11 @@
+         self._audit_log.log(entry)
+ 
+ 
+-def build_default_onboarding_service() -> OnboardingService:
++def build_default_onboarding_service(
++    *,
++    event_store: EventLogStore | None = None,
++    gate_runner: Any | None = None,
++) -> OnboardingService:
+     return OnboardingService(
+         run_store=InMemoryOnboardingRunStore(),
+         gate_store=InMemoryOnboardingGateRunStore(),
+@@ -866,4 +947,6 @@
+         site_store=InMemorySiteStore(),
+         config_store=InMemoryOnboardingConfigDraftStore(),
+         audit_log=InMemoryAuditLogStore(),
++        event_store=event_store or InMemoryEventLogStore(),
++        gate_runner=gate_runner,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index bbb2f9d0740c317e6966b8b5926ec3263af5c901..9d0a36108be55332c5000367a26aa1fe5e44a667
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -229,6 +229,13 @@
+     return checks, errors
+ 
+ 
++def validate_group_permissions(
++    telegram_client: TelegramClient,
++    chat_id: str,
++) -> tuple[dict[str, bool], dict[str, str]]:
++    return _validate_group_permissions(telegram_client, chat_id)
++
++
+ class TelegramOnboardingService:
+     def __init__(
+         self,
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 33b6ad7354afabdfc064bd5ea41cb5688b86803b..679a3b83c5e1e830ff9e4231a1850f2f628d63dd
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -1570,7 +1570,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 1c5b1a3 feat(onboarding): add cleanroom gate runner
+-- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
++- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, .ralph/runs/run-20260130-141203-11084-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
+ - Verification:
+   - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+   - Command: ./scripts/validate.sh -> PASS
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715..ce263a9b4bd32c518f6941afaad307862fde792a
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -35,6 +35,8 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
++from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+ from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
+ 
+ 
+@@ -71,6 +73,7 @@
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
+     onboarding_service: OnboardingService | None = None,
++    gate_runner: CleanroomGateRunner | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -113,7 +116,17 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
+-    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
++    resolved_onboarding_service = onboarding_service
++    if resolved_onboarding_service is None:
++        connector_status_store = InMemoryConnectorStatusStore()
++        resolved_gate_runner = gate_runner or CleanroomGateRunner(
++            connector_status_store=connector_status_store,
++            telegram_client=getattr(handler, "_telegram_client", None),
++        )
++        resolved_onboarding_service = build_default_onboarding_service(
++            gate_runner=resolved_gate_runner
++        )
++    app.state.onboarding_service = resolved_onboarding_service
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -431,24 +444,60 @@
+         service = app.state.onboarding_service
+         payload = await request.json()
+         tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
+         onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
+         gate_run_id = _optional_str(payload.get("gate_run_id"))
+         actor_id = _optional_str(payload.get("actor_id"))
+-        status = _require_str(payload, "status")
++        status = _optional_str(payload.get("status"))
+         report = payload.get("report")
+-        if report is not None and not isinstance(report, dict):
+-            raise HTTPException(status_code=400, detail="Invalid report")
+-        result = service.run_gate(
+-            tenant_id=tenant_id,
+-            onboarding_run_id=onboarding_run_id,
+-            gate_run_id=gate_run_id,
+-            status=status,
+-            report=report,
+-            actor_id=actor_id,
+-            idempotency_key=_optional_str(payload.get("idempotency_key")),
+-        )
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        if status:
++            if report is not None and not isinstance(report, dict):
++                raise HTTPException(status_code=400, detail="Invalid report")
++            result = service.run_gate(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                gate_run_id=gate_run_id,
++                status=status,
++                report=report,
++                actor_id=actor_id,
++                idempotency_key=idempotency_key,
++            )
++        else:
++            if report is not None:
++                raise HTTPException(status_code=400, detail="Report requires status")
++            if not site_id:
++                raise HTTPException(status_code=400, detail="Missing site_id for gate run")
++            try:
++                result = service.run_cleanroom_gate(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    onboarding_run_id=onboarding_run_id,
++                    gate_run_id=gate_run_id,
++                    actor_id=actor_id,
++                    idempotency_key=idempotency_key,
++                )
++            except ValueError as exc:
++                raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/onboarding/gate/report", response_class=HTMLResponse)
++    def onboarding_gate_report(tenant_id: str, gate_run_id: str) -> HTMLResponse:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        html = render_gate_report_html(gate_run.report)
++        return HTMLResponse(html)
++
++    @app.get("/onboarding/gate/report.json")
++    def onboarding_gate_report_json(tenant_id: str, gate_run_id: str) -> dict:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        return gate_run.as_dict()
++
+     @app.post("/onboarding/activate")
+     async def onboarding_activate(request: Request) -> dict:
+         service = app.state.onboarding_service
+diff --git a/hospo_os/onboarding/cleanroom_gate.py b/hospo_os/onboarding/cleanroom_gate.py
+index 959b1ffffcf5ebd7aa2c52acf5b50ef44d74a6b8..442f9d618997067373c6b41c978d8bb2ebe67c5b
+--- a/hospo_os/onboarding/cleanroom_gate.py
++++ b/hospo_os/onboarding/cleanroom_gate.py
+@@ -3,8 +3,8 @@
+ import json
+ import os
+ from dataclasses import dataclass
+-from datetime import date, datetime, timezone
+-from typing import Any, Iterable, Mapping
++from datetime import datetime, timezone
++from typing import Any, Callable, Iterable, Mapping
+ from urllib.parse import urlencode, urlsplit, urlunsplit
+ 
+ from hospo_os.action_hub.candidates import InMemoryCandidateStore
+@@ -77,7 +77,7 @@
+         *,
+         connector_status_store: ConnectorStatusStore,
+         telegram_client: TelegramClient | None,
+-        config_provider: callable | None = None,
++        config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
+         report_base_url: str | None = None,
+     ) -> None:
+         self._connector_status_store = connector_status_store
+@@ -230,7 +230,9 @@
+     base = base_url or DEFAULT_GATE_REPORT_BASE_URL or DEFAULT_DASHBOARD_URL
+     split = urlsplit(base)
+     base_path = split.path.rstrip("/")
+-    report_path = f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    report_path = (
++        f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    )
+     if not report_path.startswith("/"):
+         report_path = f"/{report_path}"
+     query = urlencode({"tenant_id": tenant_id, "gate_run_id": gate_run_id})
+@@ -241,12 +243,9 @@
+ 
+ def render_gate_report_html(report: Mapping[str, Any]) -> str:
+     payload = json.dumps(report, indent=2, sort_keys=True)
+-    escaped = (
+-        payload.replace("&", "&amp;")
+-        .replace("<", "&lt;")
+-        .replace(">", "&gt;")
+-    )
+-    return """<!DOCTYPE html>
++    escaped = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++    return (
++        """<!DOCTYPE html>
+ <html lang="en">
+ <head>
+   <meta charset="UTF-8" />
+@@ -261,7 +260,9 @@
+   <h1>Onboarding Gate Report</h1>
+   <pre>%s</pre>
+ </body>
+-</html>""" % escaped
++</html>"""
++        % escaped
++    )
+ 
+ 
+ def _build_report(
+@@ -356,7 +357,9 @@
+     for status in statuses:
+         if status.connector_name not in by_connector:
+             continue
+-        by_connector[status.connector_name].append(status.as_dict())
++        record = status.as_dict()
++        record.pop("secret_ref", None)
++        by_connector[status.connector_name].append(record)
+     missing: list[str] = []
+     unhealthy: list[str] = []
+     for connector_name in required_connectors:
+@@ -517,7 +520,9 @@
+         now=now,
+         missing_sections=[],
+     )
+-    events = [entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"]
++    events = [
++        entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"
++    ]
+     if not events:
+         return GateCheckResult(
+             name="shift_report_to_action_hub_smoke",
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index b981e6d6e867e23e075ad65900fb1c1dd4f7dceb..8a5ffbbdfb1c6caaec4502cab893b6cbaac70db9
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -6,6 +6,7 @@
+ from uuid import uuid4
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
++from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -390,6 +391,8 @@
+         site_store: SiteStore,
+         config_store: OnboardingConfigDraftStore,
+         audit_log: AuditLogStore,
++        event_store: EventLogStore | None = None,
++        gate_runner: Any | None = None,
+     ) -> None:
+         self._run_store = run_store
+         self._gate_store = gate_store
+@@ -397,6 +400,8 @@
+         self._site_store = site_store
+         self._config_store = config_store
+         self._audit_log = audit_log
++        self._event_store = event_store
++        self._gate_runner = gate_runner
+ 
+     def create_run(
+         self,
+@@ -693,6 +698,50 @@
+             )
+         return ConfigDraftResult(draft=draft)
+ 
++    def get_gate_run(self, *, tenant_id: str, gate_run_id: str) -> OnboardingGateRun | None:
++        return self._gate_store.get(tenant_id, gate_run_id)
++
++    def run_cleanroom_gate(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str,
++        onboarding_run_id: str | None,
++        gate_run_id: str | None,
++        actor_id: str | None,
++        idempotency_key: str | None = None,
++        now: datetime | None = None,
++    ) -> OnboardingGateRunResult:
++        if not self._gate_runner:
++            raise ValueError("Cleanroom gate runner unavailable")
++        resolved_now = now or datetime.now(timezone.utc)
++        if idempotency_key:
++            existing = self._gate_store.find_by_idempotency_key(tenant_id, idempotency_key)
++            if existing:
++                return OnboardingGateRunResult(gate_run=existing, created=False)
++        if gate_run_id:
++            existing_by_id = self._gate_store.get(tenant_id, gate_run_id)
++            if existing_by_id:
++                return OnboardingGateRunResult(gate_run=existing_by_id, created=False)
++        resolved_gate_id = gate_run_id or str(uuid4())
++        outcome = self._gate_runner.run(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            gate_run_id=resolved_gate_id,
++            now=resolved_now,
++        )
++        status = outcome.status if isinstance(outcome.status, str) else "failed"
++        return self.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=resolved_gate_id,
++            status=status,
++            report=outcome.report,
++            actor_id=actor_id,
++            idempotency_key=idempotency_key,
++            now=resolved_now,
++        )
++
+     def run_gate(
+         self,
+         *,
+@@ -757,6 +806,7 @@
+                 actor_id=actor_id,
+                 now=resolved_now,
+             )
++        self._emit_gate_event(gate_run, resolved_now)
+         return OnboardingGateRunResult(gate_run=gate_run, created=True)
+ 
+     def activate(
+@@ -833,6 +883,33 @@
+             raise ValueError("Onboarding run not found")
+         return run
+ 
++    def _emit_gate_event(self, gate_run: OnboardingGateRun, now: datetime) -> None:
++        if not self._event_store:
++            return
++        status_value = gate_run.status.lower()
++        event_type = (
++            "onboarding.gate.passed" if status_value == "passed" else "onboarding.gate.failed"
++        )
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=gate_run.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=gate_run.gate_run_id,
++            correlation_id=gate_run.gate_run_id,
++            idempotency_key=f"{gate_run.tenant_id}:{gate_run.gate_run_id}",
++            payload={
++                "gate_run_id": gate_run.gate_run_id,
++                "onboarding_run_id": gate_run.onboarding_run_id,
++                "status": gate_run.status,
++                "report": gate_run.report,
++            },
++        )
++        self._event_store.record(event)
++
+     def _log_audit(
+         self,
+         *,
+@@ -858,7 +935,11 @@
+         self._audit_log.log(entry)
+ 
+ 
+-def build_default_onboarding_service() -> OnboardingService:
++def build_default_onboarding_service(
++    *,
++    event_store: EventLogStore | None = None,
++    gate_runner: Any | None = None,
++) -> OnboardingService:
+     return OnboardingService(
+         run_store=InMemoryOnboardingRunStore(),
+         gate_store=InMemoryOnboardingGateRunStore(),
+@@ -866,4 +947,6 @@
+         site_store=InMemorySiteStore(),
+         config_store=InMemoryOnboardingConfigDraftStore(),
+         audit_log=InMemoryAuditLogStore(),
++        event_store=event_store or InMemoryEventLogStore(),
++        gate_runner=gate_runner,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index bbb2f9d0740c317e6966b8b5926ec3263af5c901..9d0a36108be55332c5000367a26aa1fe5e44a667
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -229,6 +229,13 @@
+     return checks, errors
+ 
+ 
++def validate_group_permissions(
++    telegram_client: TelegramClient,
++    chat_id: str,
++) -> tuple[dict[str, bool], dict[str, str]]:
++    return _validate_group_permissions(telegram_client, chat_id)
++
++
+ class TelegramOnboardingService:
+     def __init__(
+         self,
+
+exec
+/bin/zsh -lc '/Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph/log-activity.sh "Adjusted progress log post-commit status for ONB-010"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 69ms:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 33b6ad7354afabdfc064bd5ea41cb5688b86803b..679a3b83c5e1e830ff9e4231a1850f2f628d63dd
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -1570,7 +1570,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 1c5b1a3 feat(onboarding): add cleanroom gate runner
+-- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
++- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, .ralph/runs/run-20260130-141203-11084-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
+ - Verification:
+   - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+   - Command: ./scripts/validate.sh -> PASS
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715..ce263a9b4bd32c518f6941afaad307862fde792a
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -35,6 +35,8 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
++from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+ from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
+ 
+ 
+@@ -71,6 +73,7 @@
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
+     onboarding_service: OnboardingService | None = None,
++    gate_runner: CleanroomGateRunner | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -113,7 +116,17 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
+-    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
++    resolved_onboarding_service = onboarding_service
++    if resolved_onboarding_service is None:
++        connector_status_store = InMemoryConnectorStatusStore()
++        resolved_gate_runner = gate_runner or CleanroomGateRunner(
++            connector_status_store=connector_status_store,
++            telegram_client=getattr(handler, "_telegram_client", None),
++        )
++        resolved_onboarding_service = build_default_onboarding_service(
++            gate_runner=resolved_gate_runner
++        )
++    app.state.onboarding_service = resolved_onboarding_service
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -431,24 +444,60 @@
+         service = app.state.onboarding_service
+         payload = await request.json()
+         tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
+         onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
+         gate_run_id = _optional_str(payload.get("gate_run_id"))
+         actor_id = _optional_str(payload.get("actor_id"))
+-        status = _require_str(payload, "status")
++        status = _optional_str(payload.get("status"))
+         report = payload.get("report")
+-        if report is not None and not isinstance(report, dict):
+-            raise HTTPException(status_code=400, detail="Invalid report")
+-        result = service.run_gate(
+-            tenant_id=tenant_id,
+-            onboarding_run_id=onboarding_run_id,
+-            gate_run_id=gate_run_id,
+-            status=status,
+-            report=report,
+-            actor_id=actor_id,
+-            idempotency_key=_optional_str(payload.get("idempotency_key")),
+-        )
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        if status:
++            if report is not None and not isinstance(report, dict):
++                raise HTTPException(status_code=400, detail="Invalid report")
++            result = service.run_gate(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                gate_run_id=gate_run_id,
++                status=status,
++                report=report,
++                actor_id=actor_id,
++                idempotency_key=idempotency_key,
++            )
++        else:
++            if report is not None:
++                raise HTTPException(status_code=400, detail="Report requires status")
++            if not site_id:
++                raise HTTPException(status_code=400, detail="Missing site_id for gate run")
++            try:
++                result = service.run_cleanroom_gate(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    onboarding_run_id=onboarding_run_id,
++                    gate_run_id=gate_run_id,
++                    actor_id=actor_id,
++                    idempotency_key=idempotency_key,
++                )
++            except ValueError as exc:
++                raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/onboarding/gate/report", response_class=HTMLResponse)
++    def onboarding_gate_report(tenant_id: str, gate_run_id: str) -> HTMLResponse:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        html = render_gate_report_html(gate_run.report)
++        return HTMLResponse(html)
++
++    @app.get("/onboarding/gate/report.json")
++    def onboarding_gate_report_json(tenant_id: str, gate_run_id: str) -> dict:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        return gate_run.as_dict()
++
+     @app.post("/onboarding/activate")
+     async def onboarding_activate(request: Request) -> dict:
+         service = app.state.onboarding_service
+diff --git a/hospo_os/onboarding/cleanroom_gate.py b/hospo_os/onboarding/cleanroom_gate.py
+index 959b1ffffcf5ebd7aa2c52acf5b50ef44d74a6b8..442f9d618997067373c6b41c978d8bb2ebe67c5b
+--- a/hospo_os/onboarding/cleanroom_gate.py
++++ b/hospo_os/onboarding/cleanroom_gate.py
+@@ -3,8 +3,8 @@
+ import json
+ import os
+ from dataclasses import dataclass
+-from datetime import date, datetime, timezone
+-from typing import Any, Iterable, Mapping
++from datetime import datetime, timezone
++from typing import Any, Callable, Iterable, Mapping
+ from urllib.parse import urlencode, urlsplit, urlunsplit
+ 
+ from hospo_os.action_hub.candidates import InMemoryCandidateStore
+@@ -77,7 +77,7 @@
+         *,
+         connector_status_store: ConnectorStatusStore,
+         telegram_client: TelegramClient | None,
+-        config_provider: callable | None = None,
++        config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
+         report_base_url: str | None = None,
+     ) -> None:
+         self._connector_status_store = connector_status_store
+@@ -230,7 +230,9 @@
+     base = base_url or DEFAULT_GATE_REPORT_BASE_URL or DEFAULT_DASHBOARD_URL
+     split = urlsplit(base)
+     base_path = split.path.rstrip("/")
+-    report_path = f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    report_path = (
++        f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    )
+     if not report_path.startswith("/"):
+         report_path = f"/{report_path}"
+     query = urlencode({"tenant_id": tenant_id, "gate_run_id": gate_run_id})
+@@ -241,12 +243,9 @@
+ 
+ def render_gate_report_html(report: Mapping[str, Any]) -> str:
+     payload = json.dumps(report, indent=2, sort_keys=True)
+-    escaped = (
+-        payload.replace("&", "&amp;")
+-        .replace("<", "&lt;")
+-        .replace(">", "&gt;")
+-    )
+-    return """<!DOCTYPE html>
++    escaped = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++    return (
++        """<!DOCTYPE html>
+ <html lang="en">
+ <head>
+   <meta charset="UTF-8" />
+@@ -261,7 +260,9 @@
+   <h1>Onboarding Gate Report</h1>
+   <pre>%s</pre>
+ </body>
+-</html>""" % escaped
++</html>"""
++        % escaped
++    )
+ 
+ 
+ def _build_report(
+@@ -356,7 +357,9 @@
+     for status in statuses:
+         if status.connector_name not in by_connector:
+             continue
+-        by_connector[status.connector_name].append(status.as_dict())
++        record = status.as_dict()
++        record.pop("secret_ref", None)
++        by_connector[status.connector_name].append(record)
+     missing: list[str] = []
+     unhealthy: list[str] = []
+     for connector_name in required_connectors:
+@@ -517,7 +520,9 @@
+         now=now,
+         missing_sections=[],
+     )
+-    events = [entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"]
++    events = [
++        entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"
++    ]
+     if not events:
+         return GateCheckResult(
+             name="shift_report_to_action_hub_smoke",
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index b981e6d6e867e23e075ad65900fb1c1dd4f7dceb..8a5ffbbdfb1c6caaec4502cab893b6cbaac70db9
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -6,6 +6,7 @@
+ from uuid import uuid4
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
++from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -390,6 +391,8 @@
+         site_store: SiteStore,
+         config_store: OnboardingConfigDraftStore,
+         audit_log: AuditLogStore,
++        event_store: EventLogStore | None = None,
++        gate_runner: Any | None = None,
+     ) -> None:
+         self._run_store = run_store
+         self._gate_store = gate_store
+@@ -397,6 +400,8 @@
+         self._site_store = site_store
+         self._config_store = config_store
+         self._audit_log = audit_log
++        self._event_store = event_store
++        self._gate_runner = gate_runner
+ 
+     def create_run(
+         self,
+@@ -693,6 +698,50 @@
+             )
+         return ConfigDraftResult(draft=draft)
+ 
++    def get_gate_run(self, *, tenant_id: str, gate_run_id: str) -> OnboardingGateRun | None:
++        return self._gate_store.get(tenant_id, gate_run_id)
++
++    def run_cleanroom_gate(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str,
++        onboarding_run_id: str | None,
++        gate_run_id: str | None,
++        actor_id: str | None,
++        idempotency_key: str | None = None,
++        now: datetime | None = None,
++    ) -> OnboardingGateRunResult:
++        if not self._gate_runner:
++            raise ValueError("Cleanroom gate runner unavailable")
++        resolved_now = now or datetime.now(timezone.utc)
++        if idempotency_key:
++            existing = self._gate_store.find_by_idempotency_key(tenant_id, idempotency_key)
++            if existing:
++                return OnboardingGateRunResult(gate_run=existing, created=False)
++        if gate_run_id:
++            existing_by_id = self._gate_store.get(tenant_id, gate_run_id)
++            if existing_by_id:
++                return OnboardingGateRunResult(gate_run=existing_by_id, created=False)
++        resolved_gate_id = gate_run_id or str(uuid4())
++        outcome = self._gate_runner.run(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            gate_run_id=resolved_gate_id,
++            now=resolved_now,
++        )
++        status = outcome.status if isinstance(outcome.status, str) else "failed"
++        return self.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=resolved_gate_id,
++            status=status,
++            report=outcome.report,
++            actor_id=actor_id,
++            idempotency_key=idempotency_key,
++            now=resolved_now,
++        )
++
+     def run_gate(
+         self,
+         *,
+@@ -757,6 +806,7 @@
+                 actor_id=actor_id,
+                 now=resolved_now,
+             )
++        self._emit_gate_event(gate_run, resolved_now)
+         return OnboardingGateRunResult(gate_run=gate_run, created=True)
+ 
+     def activate(
+@@ -833,6 +883,33 @@
+             raise ValueError("Onboarding run not found")
+         return run
+ 
++    def _emit_gate_event(self, gate_run: OnboardingGateRun, now: datetime) -> None:
++        if not self._event_store:
++            return
++        status_value = gate_run.status.lower()
++        event_type = (
++            "onboarding.gate.passed" if status_value == "passed" else "onboarding.gate.failed"
++        )
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=gate_run.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=gate_run.gate_run_id,
++            correlation_id=gate_run.gate_run_id,
++            idempotency_key=f"{gate_run.tenant_id}:{gate_run.gate_run_id}",
++            payload={
++                "gate_run_id": gate_run.gate_run_id,
++                "onboarding_run_id": gate_run.onboarding_run_id,
++                "status": gate_run.status,
++                "report": gate_run.report,
++            },
++        )
++        self._event_store.record(event)
++
+     def _log_audit(
+         self,
+         *,
+@@ -858,7 +935,11 @@
+         self._audit_log.log(entry)
+ 
+ 
+-def build_default_onboarding_service() -> OnboardingService:
++def build_default_onboarding_service(
++    *,
++    event_store: EventLogStore | None = None,
++    gate_runner: Any | None = None,
++) -> OnboardingService:
+     return OnboardingService(
+         run_store=InMemoryOnboardingRunStore(),
+         gate_store=InMemoryOnboardingGateRunStore(),
+@@ -866,4 +947,6 @@
+         site_store=InMemorySiteStore(),
+         config_store=InMemoryOnboardingConfigDraftStore(),
+         audit_log=InMemoryAuditLogStore(),
++        event_store=event_store or InMemoryEventLogStore(),
++        gate_runner=gate_runner,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index bbb2f9d0740c317e6966b8b5926ec3263af5c901..9d0a36108be55332c5000367a26aa1fe5e44a667
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -229,6 +229,13 @@
+     return checks, errors
+ 
+ 
++def validate_group_permissions(
++    telegram_client: TelegramClient,
++    chat_id: str,
++) -> tuple[dict[str, bool], dict[str, str]]:
++    return _validate_group_permissions(telegram_client, chat_id)
++
++
+ class TelegramOnboardingService:
+     def __init__(
+         self,
+
+exec
+/bin/zsh -lc 'git add .ralph/progress.md .ralph/activity.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 64ms:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 33b6ad7354afabdfc064bd5ea41cb5688b86803b..679a3b83c5e1e830ff9e4231a1850f2f628d63dd
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -1570,7 +1570,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 1c5b1a3 feat(onboarding): add cleanroom gate runner
+-- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
++- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, .ralph/runs/run-20260130-141203-11084-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
+ - Verification:
+   - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+   - Command: ./scripts/validate.sh -> PASS
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715..ce263a9b4bd32c518f6941afaad307862fde792a
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -35,6 +35,8 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
++from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+ from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
+ 
+ 
+@@ -71,6 +73,7 @@
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
+     onboarding_service: OnboardingService | None = None,
++    gate_runner: CleanroomGateRunner | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -113,7 +116,17 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
+-    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
++    resolved_onboarding_service = onboarding_service
++    if resolved_onboarding_service is None:
++        connector_status_store = InMemoryConnectorStatusStore()
++        resolved_gate_runner = gate_runner or CleanroomGateRunner(
++            connector_status_store=connector_status_store,
++            telegram_client=getattr(handler, "_telegram_client", None),
++        )
++        resolved_onboarding_service = build_default_onboarding_service(
++            gate_runner=resolved_gate_runner
++        )
++    app.state.onboarding_service = resolved_onboarding_service
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -431,24 +444,60 @@
+         service = app.state.onboarding_service
+         payload = await request.json()
+         tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
+         onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
+         gate_run_id = _optional_str(payload.get("gate_run_id"))
+         actor_id = _optional_str(payload.get("actor_id"))
+-        status = _require_str(payload, "status")
++        status = _optional_str(payload.get("status"))
+         report = payload.get("report")
+-        if report is not None and not isinstance(report, dict):
+-            raise HTTPException(status_code=400, detail="Invalid report")
+-        result = service.run_gate(
+-            tenant_id=tenant_id,
+-            onboarding_run_id=onboarding_run_id,
+-            gate_run_id=gate_run_id,
+-            status=status,
+-            report=report,
+-            actor_id=actor_id,
+-            idempotency_key=_optional_str(payload.get("idempotency_key")),
+-        )
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        if status:
++            if report is not None and not isinstance(report, dict):
++                raise HTTPException(status_code=400, detail="Invalid report")
++            result = service.run_gate(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                gate_run_id=gate_run_id,
++                status=status,
++                report=report,
++                actor_id=actor_id,
++                idempotency_key=idempotency_key,
++            )
++        else:
++            if report is not None:
++                raise HTTPException(status_code=400, detail="Report requires status")
++            if not site_id:
++                raise HTTPException(status_code=400, detail="Missing site_id for gate run")
++            try:
++                result = service.run_cleanroom_gate(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    onboarding_run_id=onboarding_run_id,
++                    gate_run_id=gate_run_id,
++                    actor_id=actor_id,
++                    idempotency_key=idempotency_key,
++                )
++            except ValueError as exc:
++                raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/onboarding/gate/report", response_class=HTMLResponse)
++    def onboarding_gate_report(tenant_id: str, gate_run_id: str) -> HTMLResponse:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        html = render_gate_report_html(gate_run.report)
++        return HTMLResponse(html)
++
++    @app.get("/onboarding/gate/report.json")
++    def onboarding_gate_report_json(tenant_id: str, gate_run_id: str) -> dict:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        return gate_run.as_dict()
++
+     @app.post("/onboarding/activate")
+     async def onboarding_activate(request: Request) -> dict:
+         service = app.state.onboarding_service
+diff --git a/hospo_os/onboarding/cleanroom_gate.py b/hospo_os/onboarding/cleanroom_gate.py
+index 959b1ffffcf5ebd7aa2c52acf5b50ef44d74a6b8..442f9d618997067373c6b41c978d8bb2ebe67c5b
+--- a/hospo_os/onboarding/cleanroom_gate.py
++++ b/hospo_os/onboarding/cleanroom_gate.py
+@@ -3,8 +3,8 @@
+ import json
+ import os
+ from dataclasses import dataclass
+-from datetime import date, datetime, timezone
+-from typing import Any, Iterable, Mapping
++from datetime import datetime, timezone
++from typing import Any, Callable, Iterable, Mapping
+ from urllib.parse import urlencode, urlsplit, urlunsplit
+ 
+ from hospo_os.action_hub.candidates import InMemoryCandidateStore
+@@ -77,7 +77,7 @@
+         *,
+         connector_status_store: ConnectorStatusStore,
+         telegram_client: TelegramClient | None,
+-        config_provider: callable | None = None,
++        config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
+         report_base_url: str | None = None,
+     ) -> None:
+         self._connector_status_store = connector_status_store
+@@ -230,7 +230,9 @@
+     base = base_url or DEFAULT_GATE_REPORT_BASE_URL or DEFAULT_DASHBOARD_URL
+     split = urlsplit(base)
+     base_path = split.path.rstrip("/")
+-    report_path = f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    report_path = (
++        f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    )
+     if not report_path.startswith("/"):
+         report_path = f"/{report_path}"
+     query = urlencode({"tenant_id": tenant_id, "gate_run_id": gate_run_id})
+@@ -241,12 +243,9 @@
+ 
+ def render_gate_report_html(report: Mapping[str, Any]) -> str:
+     payload = json.dumps(report, indent=2, sort_keys=True)
+-    escaped = (
+-        payload.replace("&", "&amp;")
+-        .replace("<", "&lt;")
+-        .replace(">", "&gt;")
+-    )
+-    return """<!DOCTYPE html>
++    escaped = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++    return (
++        """<!DOCTYPE html>
+ <html lang="en">
+ <head>
+   <meta charset="UTF-8" />
+@@ -261,7 +260,9 @@
+   <h1>Onboarding Gate Report</h1>
+   <pre>%s</pre>
+ </body>
+-</html>""" % escaped
++</html>"""
++        % escaped
++    )
+ 
+ 
+ def _build_report(
+@@ -356,7 +357,9 @@
+     for status in statuses:
+         if status.connector_name not in by_connector:
+             continue
+-        by_connector[status.connector_name].append(status.as_dict())
++        record = status.as_dict()
++        record.pop("secret_ref", None)
++        by_connector[status.connector_name].append(record)
+     missing: list[str] = []
+     unhealthy: list[str] = []
+     for connector_name in required_connectors:
+@@ -517,7 +520,9 @@
+         now=now,
+         missing_sections=[],
+     )
+-    events = [entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"]
++    events = [
++        entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"
++    ]
+     if not events:
+         return GateCheckResult(
+             name="shift_report_to_action_hub_smoke",
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index b981e6d6e867e23e075ad65900fb1c1dd4f7dceb..8a5ffbbdfb1c6caaec4502cab893b6cbaac70db9
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -6,6 +6,7 @@
+ from uuid import uuid4
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
++from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -390,6 +391,8 @@
+         site_store: SiteStore,
+         config_store: OnboardingConfigDraftStore,
+         audit_log: AuditLogStore,
++        event_store: EventLogStore | None = None,
++        gate_runner: Any | None = None,
+     ) -> None:
+         self._run_store = run_store
+         self._gate_store = gate_store
+@@ -397,6 +400,8 @@
+         self._site_store = site_store
+         self._config_store = config_store
+         self._audit_log = audit_log
++        self._event_store = event_store
++        self._gate_runner = gate_runner
+ 
+     def create_run(
+         self,
+@@ -693,6 +698,50 @@
+             )
+         return ConfigDraftResult(draft=draft)
+ 
++    def get_gate_run(self, *, tenant_id: str, gate_run_id: str) -> OnboardingGateRun | None:
++        return self._gate_store.get(tenant_id, gate_run_id)
++
++    def run_cleanroom_gate(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str,
++        onboarding_run_id: str | None,
++        gate_run_id: str | None,
++        actor_id: str | None,
++        idempotency_key: str | None = None,
++        now: datetime | None = None,
++    ) -> OnboardingGateRunResult:
++        if not self._gate_runner:
++            raise ValueError("Cleanroom gate runner unavailable")
++        resolved_now = now or datetime.now(timezone.utc)
++        if idempotency_key:
++            existing = self._gate_store.find_by_idempotency_key(tenant_id, idempotency_key)
++            if existing:
++                return OnboardingGateRunResult(gate_run=existing, created=False)
++        if gate_run_id:
++            existing_by_id = self._gate_store.get(tenant_id, gate_run_id)
++            if existing_by_id:
++                return OnboardingGateRunResult(gate_run=existing_by_id, created=False)
++        resolved_gate_id = gate_run_id or str(uuid4())
++        outcome = self._gate_runner.run(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            gate_run_id=resolved_gate_id,
++            now=resolved_now,
++        )
++        status = outcome.status if isinstance(outcome.status, str) else "failed"
++        return self.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=resolved_gate_id,
++            status=status,
++            report=outcome.report,
++            actor_id=actor_id,
++            idempotency_key=idempotency_key,
++            now=resolved_now,
++        )
++
+     def run_gate(
+         self,
+         *,
+@@ -757,6 +806,7 @@
+                 actor_id=actor_id,
+                 now=resolved_now,
+             )
++        self._emit_gate_event(gate_run, resolved_now)
+         return OnboardingGateRunResult(gate_run=gate_run, created=True)
+ 
+     def activate(
+@@ -833,6 +883,33 @@
+             raise ValueError("Onboarding run not found")
+         return run
+ 
++    def _emit_gate_event(self, gate_run: OnboardingGateRun, now: datetime) -> None:
++        if not self._event_store:
++            return
++        status_value = gate_run.status.lower()
++        event_type = (
++            "onboarding.gate.passed" if status_value == "passed" else "onboarding.gate.failed"
++        )
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=gate_run.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=gate_run.gate_run_id,
++            correlation_id=gate_run.gate_run_id,
++            idempotency_key=f"{gate_run.tenant_id}:{gate_run.gate_run_id}",
++            payload={
++                "gate_run_id": gate_run.gate_run_id,
++                "onboarding_run_id": gate_run.onboarding_run_id,
++                "status": gate_run.status,
++                "report": gate_run.report,
++            },
++        )
++        self._event_store.record(event)
++
+     def _log_audit(
+         self,
+         *,
+@@ -858,7 +935,11 @@
+         self._audit_log.log(entry)
+ 
+ 
+-def build_default_onboarding_service() -> OnboardingService:
++def build_default_onboarding_service(
++    *,
++    event_store: EventLogStore | None = None,
++    gate_runner: Any | None = None,
++) -> OnboardingService:
+     return OnboardingService(
+         run_store=InMemoryOnboardingRunStore(),
+         gate_store=InMemoryOnboardingGateRunStore(),
+@@ -866,4 +947,6 @@
+         site_store=InMemorySiteStore(),
+         config_store=InMemoryOnboardingConfigDraftStore(),
+         audit_log=InMemoryAuditLogStore(),
++        event_store=event_store or InMemoryEventLogStore(),
++        gate_runner=gate_runner,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index bbb2f9d0740c317e6966b8b5926ec3263af5c901..9d0a36108be55332c5000367a26aa1fe5e44a667
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -229,6 +229,13 @@
+     return checks, errors
+ 
+ 
++def validate_group_permissions(
++    telegram_client: TelegramClient,
++    chat_id: str,
++) -> tuple[dict[str, bool], dict[str, str]]:
++    return _validate_group_permissions(telegram_client, chat_id)
++
++
+ class TelegramOnboardingService:
+     def __init__(
+         self,
+
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update progress entry
+
+Adjust ONB-010 progress log and activity trail."' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 85ms:
+[main f0ba3bf] chore(ralph): update progress entry
+ 2 files changed, 2 insertions(+), 1 deletion(-)
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 33b6ad7354afabdfc064bd5ea41cb5688b86803b..679a3b83c5e1e830ff9e4231a1850f2f628d63dd
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -1570,7 +1570,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 1c5b1a3 feat(onboarding): add cleanroom gate runner
+-- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
++- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, .ralph/runs/run-20260130-141203-11084-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
+ - Verification:
+   - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+   - Command: ./scripts/validate.sh -> PASS
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715..ce263a9b4bd32c518f6941afaad307862fde792a
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -35,6 +35,8 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
++from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+ from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
+ 
+ 
+@@ -71,6 +73,7 @@
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
+     onboarding_service: OnboardingService | None = None,
++    gate_runner: CleanroomGateRunner | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -113,7 +116,17 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
+-    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
++    resolved_onboarding_service = onboarding_service
++    if resolved_onboarding_service is None:
++        connector_status_store = InMemoryConnectorStatusStore()
++        resolved_gate_runner = gate_runner or CleanroomGateRunner(
++            connector_status_store=connector_status_store,
++            telegram_client=getattr(handler, "_telegram_client", None),
++        )
++        resolved_onboarding_service = build_default_onboarding_service(
++            gate_runner=resolved_gate_runner
++        )
++    app.state.onboarding_service = resolved_onboarding_service
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -431,24 +444,60 @@
+         service = app.state.onboarding_service
+         payload = await request.json()
+         tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
+         onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
+         gate_run_id = _optional_str(payload.get("gate_run_id"))
+         actor_id = _optional_str(payload.get("actor_id"))
+-        status = _require_str(payload, "status")
++        status = _optional_str(payload.get("status"))
+         report = payload.get("report")
+-        if report is not None and not isinstance(report, dict):
+-            raise HTTPException(status_code=400, detail="Invalid report")
+-        result = service.run_gate(
+-            tenant_id=tenant_id,
+-            onboarding_run_id=onboarding_run_id,
+-            gate_run_id=gate_run_id,
+-            status=status,
+-            report=report,
+-            actor_id=actor_id,
+-            idempotency_key=_optional_str(payload.get("idempotency_key")),
+-        )
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        if status:
++            if report is not None and not isinstance(report, dict):
++                raise HTTPException(status_code=400, detail="Invalid report")
++            result = service.run_gate(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                gate_run_id=gate_run_id,
++                status=status,
++                report=report,
++                actor_id=actor_id,
++                idempotency_key=idempotency_key,
++            )
++        else:
++            if report is not None:
++                raise HTTPException(status_code=400, detail="Report requires status")
++            if not site_id:
++                raise HTTPException(status_code=400, detail="Missing site_id for gate run")
++            try:
++                result = service.run_cleanroom_gate(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    onboarding_run_id=onboarding_run_id,
++                    gate_run_id=gate_run_id,
++                    actor_id=actor_id,
++                    idempotency_key=idempotency_key,
++                )
++            except ValueError as exc:
++                raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/onboarding/gate/report", response_class=HTMLResponse)
++    def onboarding_gate_report(tenant_id: str, gate_run_id: str) -> HTMLResponse:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        html = render_gate_report_html(gate_run.report)
++        return HTMLResponse(html)
++
++    @app.get("/onboarding/gate/report.json")
++    def onboarding_gate_report_json(tenant_id: str, gate_run_id: str) -> dict:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        return gate_run.as_dict()
++
+     @app.post("/onboarding/activate")
+     async def onboarding_activate(request: Request) -> dict:
+         service = app.state.onboarding_service
+diff --git a/hospo_os/onboarding/cleanroom_gate.py b/hospo_os/onboarding/cleanroom_gate.py
+index 959b1ffffcf5ebd7aa2c52acf5b50ef44d74a6b8..442f9d618997067373c6b41c978d8bb2ebe67c5b
+--- a/hospo_os/onboarding/cleanroom_gate.py
++++ b/hospo_os/onboarding/cleanroom_gate.py
+@@ -3,8 +3,8 @@
+ import json
+ import os
+ from dataclasses import dataclass
+-from datetime import date, datetime, timezone
+-from typing import Any, Iterable, Mapping
++from datetime import datetime, timezone
++from typing import Any, Callable, Iterable, Mapping
+ from urllib.parse import urlencode, urlsplit, urlunsplit
+ 
+ from hospo_os.action_hub.candidates import InMemoryCandidateStore
+@@ -77,7 +77,7 @@
+         *,
+         connector_status_store: ConnectorStatusStore,
+         telegram_client: TelegramClient | None,
+-        config_provider: callable | None = None,
++        config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
+         report_base_url: str | None = None,
+     ) -> None:
+         self._connector_status_store = connector_status_store
+@@ -230,7 +230,9 @@
+     base = base_url or DEFAULT_GATE_REPORT_BASE_URL or DEFAULT_DASHBOARD_URL
+     split = urlsplit(base)
+     base_path = split.path.rstrip("/")
+-    report_path = f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    report_path = (
++        f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    )
+     if not report_path.startswith("/"):
+         report_path = f"/{report_path}"
+     query = urlencode({"tenant_id": tenant_id, "gate_run_id": gate_run_id})
+@@ -241,12 +243,9 @@
+ 
+ def render_gate_report_html(report: Mapping[str, Any]) -> str:
+     payload = json.dumps(report, indent=2, sort_keys=True)
+-    escaped = (
+-        payload.replace("&", "&amp;")
+-        .replace("<", "&lt;")
+-        .replace(">", "&gt;")
+-    )
+-    return """<!DOCTYPE html>
++    escaped = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++    return (
++        """<!DOCTYPE html>
+ <html lang="en">
+ <head>
+   <meta charset="UTF-8" />
+@@ -261,7 +260,9 @@
+   <h1>Onboarding Gate Report</h1>
+   <pre>%s</pre>
+ </body>
+-</html>""" % escaped
++</html>"""
++        % escaped
++    )
+ 
+ 
+ def _build_report(
+@@ -356,7 +357,9 @@
+     for status in statuses:
+         if status.connector_name not in by_connector:
+             continue
+-        by_connector[status.connector_name].append(status.as_dict())
++        record = status.as_dict()
++        record.pop("secret_ref", None)
++        by_connector[status.connector_name].append(record)
+     missing: list[str] = []
+     unhealthy: list[str] = []
+     for connector_name in required_connectors:
+@@ -517,7 +520,9 @@
+         now=now,
+         missing_sections=[],
+     )
+-    events = [entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"]
++    events = [
++        entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"
++    ]
+     if not events:
+         return GateCheckResult(
+             name="shift_report_to_action_hub_smoke",
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index b981e6d6e867e23e075ad65900fb1c1dd4f7dceb..8a5ffbbdfb1c6caaec4502cab893b6cbaac70db9
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -6,6 +6,7 @@
+ from uuid import uuid4
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
++from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -390,6 +391,8 @@
+         site_store: SiteStore,
+         config_store: OnboardingConfigDraftStore,
+         audit_log: AuditLogStore,
++        event_store: EventLogStore | None = None,
++        gate_runner: Any | None = None,
+     ) -> None:
+         self._run_store = run_store
+         self._gate_store = gate_store
+@@ -397,6 +400,8 @@
+         self._site_store = site_store
+         self._config_store = config_store
+         self._audit_log = audit_log
++        self._event_store = event_store
++        self._gate_runner = gate_runner
+ 
+     def create_run(
+         self,
+@@ -693,6 +698,50 @@
+             )
+         return ConfigDraftResult(draft=draft)
+ 
++    def get_gate_run(self, *, tenant_id: str, gate_run_id: str) -> OnboardingGateRun | None:
++        return self._gate_store.get(tenant_id, gate_run_id)
++
++    def run_cleanroom_gate(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str,
++        onboarding_run_id: str | None,
++        gate_run_id: str | None,
++        actor_id: str | None,
++        idempotency_key: str | None = None,
++        now: datetime | None = None,
++    ) -> OnboardingGateRunResult:
++        if not self._gate_runner:
++            raise ValueError("Cleanroom gate runner unavailable")
++        resolved_now = now or datetime.now(timezone.utc)
++        if idempotency_key:
++            existing = self._gate_store.find_by_idempotency_key(tenant_id, idempotency_key)
++            if existing:
++                return OnboardingGateRunResult(gate_run=existing, created=False)
++        if gate_run_id:
++            existing_by_id = self._gate_store.get(tenant_id, gate_run_id)
++            if existing_by_id:
++                return OnboardingGateRunResult(gate_run=existing_by_id, created=False)
++        resolved_gate_id = gate_run_id or str(uuid4())
++        outcome = self._gate_runner.run(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            gate_run_id=resolved_gate_id,
++            now=resolved_now,
++        )
++        status = outcome.status if isinstance(outcome.status, str) else "failed"
++        return self.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=resolved_gate_id,
++            status=status,
++            report=outcome.report,
++            actor_id=actor_id,
++            idempotency_key=idempotency_key,
++            now=resolved_now,
++        )
++
+     def run_gate(
+         self,
+         *,
+@@ -757,6 +806,7 @@
+                 actor_id=actor_id,
+                 now=resolved_now,
+             )
++        self._emit_gate_event(gate_run, resolved_now)
+         return OnboardingGateRunResult(gate_run=gate_run, created=True)
+ 
+     def activate(
+@@ -833,6 +883,33 @@
+             raise ValueError("Onboarding run not found")
+         return run
+ 
++    def _emit_gate_event(self, gate_run: OnboardingGateRun, now: datetime) -> None:
++        if not self._event_store:
++            return
++        status_value = gate_run.status.lower()
++        event_type = (
++            "onboarding.gate.passed" if status_value == "passed" else "onboarding.gate.failed"
++        )
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=gate_run.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=gate_run.gate_run_id,
++            correlation_id=gate_run.gate_run_id,
++            idempotency_key=f"{gate_run.tenant_id}:{gate_run.gate_run_id}",
++            payload={
++                "gate_run_id": gate_run.gate_run_id,
++                "onboarding_run_id": gate_run.onboarding_run_id,
++                "status": gate_run.status,
++                "report": gate_run.report,
++            },
++        )
++        self._event_store.record(event)
++
+     def _log_audit(
+         self,
+         *,
+@@ -858,7 +935,11 @@
+         self._audit_log.log(entry)
+ 
+ 
+-def build_default_onboarding_service() -> OnboardingService:
++def build_default_onboarding_service(
++    *,
++    event_store: EventLogStore | None = None,
++    gate_runner: Any | None = None,
++) -> OnboardingService:
+     return OnboardingService(
+         run_store=InMemoryOnboardingRunStore(),
+         gate_store=InMemoryOnboardingGateRunStore(),
+@@ -866,4 +947,6 @@
+         site_store=InMemorySiteStore(),
+         config_store=InMemoryOnboardingConfigDraftStore(),
+         audit_log=InMemoryAuditLogStore(),
++        event_store=event_store or InMemoryEventLogStore(),
++        gate_runner=gate_runner,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index bbb2f9d0740c317e6966b8b5926ec3263af5c901..9d0a36108be55332c5000367a26aa1fe5e44a667
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -229,6 +229,13 @@
+     return checks, errors
+ 
+ 
++def validate_group_permissions(
++    telegram_client: TelegramClient,
++    chat_id: str,
++) -> tuple[dict[str, bool], dict[str, str]]:
++    return _validate_group_permissions(telegram_client, chat_id)
++
++
+ class TelegramOnboardingService:
+     def __init__(
+         self,
+
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 73ms:
+ M .ralph/errors.log
+ M .ralph/runs/run-20260128-161714-61065-iter-1.log
+ M .ralph/runs/run-20260130-141203-11084-iter-1.log
+ M ralph/prd_onboarding_v0.1.2_loop.json
+?? .ralph/.tmp/prompt-20260128-164332-67249-1.md
+?? .ralph/.tmp/prompt-20260130-141203-11084-1.md
+?? .ralph/.tmp/story-20260128-164332-67249-1.json
+?? .ralph/.tmp/story-20260128-164332-67249-1.md
+?? .ralph/.tmp/story-20260130-141203-11084-1.json
+?? .ralph/.tmp/story-20260130-141203-11084-1.md
+?? .ralph/runs/run-20260128-161714-61065-iter-1.md
+?? .ralph/runs/run-20260128-164332-67249-iter-1.log
+?? .ralph/runs/run-20260128-164332-67249-iter-1.md
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 33b6ad7354afabdfc064bd5ea41cb5688b86803b..679a3b83c5e1e830ff9e4231a1850f2f628d63dd
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -1570,7 +1570,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 1c5b1a3 feat(onboarding): add cleanroom gate runner
+-- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
++- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, .ralph/runs/run-20260130-141203-11084-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
+ - Verification:
+   - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+   - Command: ./scripts/validate.sh -> PASS
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715..ce263a9b4bd32c518f6941afaad307862fde792a
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -35,6 +35,8 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
++from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+ from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
+ 
+ 
+@@ -71,6 +73,7 @@
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
+     onboarding_service: OnboardingService | None = None,
++    gate_runner: CleanroomGateRunner | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -113,7 +116,17 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
+-    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
++    resolved_onboarding_service = onboarding_service
++    if resolved_onboarding_service is None:
++        connector_status_store = InMemoryConnectorStatusStore()
++        resolved_gate_runner = gate_runner or CleanroomGateRunner(
++            connector_status_store=connector_status_store,
++            telegram_client=getattr(handler, "_telegram_client", None),
++        )
++        resolved_onboarding_service = build_default_onboarding_service(
++            gate_runner=resolved_gate_runner
++        )
++    app.state.onboarding_service = resolved_onboarding_service
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -431,24 +444,60 @@
+         service = app.state.onboarding_service
+         payload = await request.json()
+         tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
+         onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
+         gate_run_id = _optional_str(payload.get("gate_run_id"))
+         actor_id = _optional_str(payload.get("actor_id"))
+-        status = _require_str(payload, "status")
++        status = _optional_str(payload.get("status"))
+         report = payload.get("report")
+-        if report is not None and not isinstance(report, dict):
+-            raise HTTPException(status_code=400, detail="Invalid report")
+-        result = service.run_gate(
+-            tenant_id=tenant_id,
+-            onboarding_run_id=onboarding_run_id,
+-            gate_run_id=gate_run_id,
+-            status=status,
+-            report=report,
+-            actor_id=actor_id,
+-            idempotency_key=_optional_str(payload.get("idempotency_key")),
+-        )
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        if status:
++            if report is not None and not isinstance(report, dict):
++                raise HTTPException(status_code=400, detail="Invalid report")
++            result = service.run_gate(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                gate_run_id=gate_run_id,
++                status=status,
++                report=report,
++                actor_id=actor_id,
++                idempotency_key=idempotency_key,
++            )
++        else:
++            if report is not None:
++                raise HTTPException(status_code=400, detail="Report requires status")
++            if not site_id:
++                raise HTTPException(status_code=400, detail="Missing site_id for gate run")
++            try:
++                result = service.run_cleanroom_gate(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    onboarding_run_id=onboarding_run_id,
++                    gate_run_id=gate_run_id,
++                    actor_id=actor_id,
++                    idempotency_key=idempotency_key,
++                )
++            except ValueError as exc:
++                raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/onboarding/gate/report", response_class=HTMLResponse)
++    def onboarding_gate_report(tenant_id: str, gate_run_id: str) -> HTMLResponse:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        html = render_gate_report_html(gate_run.report)
++        return HTMLResponse(html)
++
++    @app.get("/onboarding/gate/report.json")
++    def onboarding_gate_report_json(tenant_id: str, gate_run_id: str) -> dict:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        return gate_run.as_dict()
++
+     @app.post("/onboarding/activate")
+     async def onboarding_activate(request: Request) -> dict:
+         service = app.state.onboarding_service
+diff --git a/hospo_os/onboarding/cleanroom_gate.py b/hospo_os/onboarding/cleanroom_gate.py
+index 959b1ffffcf5ebd7aa2c52acf5b50ef44d74a6b8..442f9d618997067373c6b41c978d8bb2ebe67c5b
+--- a/hospo_os/onboarding/cleanroom_gate.py
++++ b/hospo_os/onboarding/cleanroom_gate.py
+@@ -3,8 +3,8 @@
+ import json
+ import os
+ from dataclasses import dataclass
+-from datetime import date, datetime, timezone
+-from typing import Any, Iterable, Mapping
++from datetime import datetime, timezone
++from typing import Any, Callable, Iterable, Mapping
+ from urllib.parse import urlencode, urlsplit, urlunsplit
+ 
+ from hospo_os.action_hub.candidates import InMemoryCandidateStore
+@@ -77,7 +77,7 @@
+         *,
+         connector_status_store: ConnectorStatusStore,
+         telegram_client: TelegramClient | None,
+-        config_provider: callable | None = None,
++        config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
+         report_base_url: str | None = None,
+     ) -> None:
+         self._connector_status_store = connector_status_store
+@@ -230,7 +230,9 @@
+     base = base_url or DEFAULT_GATE_REPORT_BASE_URL or DEFAULT_DASHBOARD_URL
+     split = urlsplit(base)
+     base_path = split.path.rstrip("/")
+-    report_path = f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    report_path = (
++        f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    )
+     if not report_path.startswith("/"):
+         report_path = f"/{report_path}"
+     query = urlencode({"tenant_id": tenant_id, "gate_run_id": gate_run_id})
+@@ -241,12 +243,9 @@
+ 
+ def render_gate_report_html(report: Mapping[str, Any]) -> str:
+     payload = json.dumps(report, indent=2, sort_keys=True)
+-    escaped = (
+-        payload.replace("&", "&amp;")
+-        .replace("<", "&lt;")
+-        .replace(">", "&gt;")
+-    )
+-    return """<!DOCTYPE html>
++    escaped = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++    return (
++        """<!DOCTYPE html>
+ <html lang="en">
+ <head>
+   <meta charset="UTF-8" />
+@@ -261,7 +260,9 @@
+   <h1>Onboarding Gate Report</h1>
+   <pre>%s</pre>
+ </body>
+-</html>""" % escaped
++</html>"""
++        % escaped
++    )
+ 
+ 
+ def _build_report(
+@@ -356,7 +357,9 @@
+     for status in statuses:
+         if status.connector_name not in by_connector:
+             continue
+-        by_connector[status.connector_name].append(status.as_dict())
++        record = status.as_dict()
++        record.pop("secret_ref", None)
++        by_connector[status.connector_name].append(record)
+     missing: list[str] = []
+     unhealthy: list[str] = []
+     for connector_name in required_connectors:
+@@ -517,7 +520,9 @@
+         now=now,
+         missing_sections=[],
+     )
+-    events = [entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"]
++    events = [
++        entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"
++    ]
+     if not events:
+         return GateCheckResult(
+             name="shift_report_to_action_hub_smoke",
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index b981e6d6e867e23e075ad65900fb1c1dd4f7dceb..8a5ffbbdfb1c6caaec4502cab893b6cbaac70db9
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -6,6 +6,7 @@
+ from uuid import uuid4
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
++from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -390,6 +391,8 @@
+         site_store: SiteStore,
+         config_store: OnboardingConfigDraftStore,
+         audit_log: AuditLogStore,
++        event_store: EventLogStore | None = None,
++        gate_runner: Any | None = None,
+     ) -> None:
+         self._run_store = run_store
+         self._gate_store = gate_store
+@@ -397,6 +400,8 @@
+         self._site_store = site_store
+         self._config_store = config_store
+         self._audit_log = audit_log
++        self._event_store = event_store
++        self._gate_runner = gate_runner
+ 
+     def create_run(
+         self,
+@@ -693,6 +698,50 @@
+             )
+         return ConfigDraftResult(draft=draft)
+ 
++    def get_gate_run(self, *, tenant_id: str, gate_run_id: str) -> OnboardingGateRun | None:
++        return self._gate_store.get(tenant_id, gate_run_id)
++
++    def run_cleanroom_gate(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str,
++        onboarding_run_id: str | None,
++        gate_run_id: str | None,
++        actor_id: str | None,
++        idempotency_key: str | None = None,
++        now: datetime | None = None,
++    ) -> OnboardingGateRunResult:
++        if not self._gate_runner:
++            raise ValueError("Cleanroom gate runner unavailable")
++        resolved_now = now or datetime.now(timezone.utc)
++        if idempotency_key:
++            existing = self._gate_store.find_by_idempotency_key(tenant_id, idempotency_key)
++            if existing:
++                return OnboardingGateRunResult(gate_run=existing, created=False)
++        if gate_run_id:
++            existing_by_id = self._gate_store.get(tenant_id, gate_run_id)
++            if existing_by_id:
++                return OnboardingGateRunResult(gate_run=existing_by_id, created=False)
++        resolved_gate_id = gate_run_id or str(uuid4())
++        outcome = self._gate_runner.run(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            gate_run_id=resolved_gate_id,
++            now=resolved_now,
++        )
++        status = outcome.status if isinstance(outcome.status, str) else "failed"
++        return self.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=resolved_gate_id,
++            status=status,
++            report=outcome.report,
++            actor_id=actor_id,
++            idempotency_key=idempotency_key,
++            now=resolved_now,
++        )
++
+     def run_gate(
+         self,
+         *,
+@@ -757,6 +806,7 @@
+                 actor_id=actor_id,
+                 now=resolved_now,
+             )
++        self._emit_gate_event(gate_run, resolved_now)
+         return OnboardingGateRunResult(gate_run=gate_run, created=True)
+ 
+     def activate(
+@@ -833,6 +883,33 @@
+             raise ValueError("Onboarding run not found")
+         return run
+ 
++    def _emit_gate_event(self, gate_run: OnboardingGateRun, now: datetime) -> None:
++        if not self._event_store:
++            return
++        status_value = gate_run.status.lower()
++        event_type = (
++            "onboarding.gate.passed" if status_value == "passed" else "onboarding.gate.failed"
++        )
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=gate_run.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=gate_run.gate_run_id,
++            correlation_id=gate_run.gate_run_id,
++            idempotency_key=f"{gate_run.tenant_id}:{gate_run.gate_run_id}",
++            payload={
++                "gate_run_id": gate_run.gate_run_id,
++                "onboarding_run_id": gate_run.onboarding_run_id,
++                "status": gate_run.status,
++                "report": gate_run.report,
++            },
++        )
++        self._event_store.record(event)
++
+     def _log_audit(
+         self,
+         *,
+@@ -858,7 +935,11 @@
+         self._audit_log.log(entry)
+ 
+ 
+-def build_default_onboarding_service() -> OnboardingService:
++def build_default_onboarding_service(
++    *,
++    event_store: EventLogStore | None = None,
++    gate_runner: Any | None = None,
++) -> OnboardingService:
+     return OnboardingService(
+         run_store=InMemoryOnboardingRunStore(),
+         gate_store=InMemoryOnboardingGateRunStore(),
+@@ -866,4 +947,6 @@
+         site_store=InMemorySiteStore(),
+         config_store=InMemoryOnboardingConfigDraftStore(),
+         audit_log=InMemoryAuditLogStore(),
++        event_store=event_store or InMemoryEventLogStore(),
++        gate_runner=gate_runner,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index bbb2f9d0740c317e6966b8b5926ec3263af5c901..9d0a36108be55332c5000367a26aa1fe5e44a667
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -229,6 +229,13 @@
+     return checks, errors
+ 
+ 
++def validate_group_permissions(
++    telegram_client: TelegramClient,
++    chat_id: str,
++) -> tuple[dict[str, bool], dict[str, str]]:
++    return _validate_group_permissions(telegram_client, chat_id)
++
++
+ class TelegramOnboardingService:
+     def __init__(
+         self,
+
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 69ms:
+f0ba3bf chore(ralph): update progress entry
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 33b6ad7354afabdfc064bd5ea41cb5688b86803b..679a3b83c5e1e830ff9e4231a1850f2f628d63dd
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -1570,7 +1570,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 1c5b1a3 feat(onboarding): add cleanroom gate runner
+-- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
++- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, .ralph/runs/run-20260130-141203-11084-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
+ - Verification:
+   - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+   - Command: ./scripts/validate.sh -> PASS
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715..ce263a9b4bd32c518f6941afaad307862fde792a
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -35,6 +35,8 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
++from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+ from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
+ 
+ 
+@@ -71,6 +73,7 @@
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
+     onboarding_service: OnboardingService | None = None,
++    gate_runner: CleanroomGateRunner | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -113,7 +116,17 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
+-    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
++    resolved_onboarding_service = onboarding_service
++    if resolved_onboarding_service is None:
++        connector_status_store = InMemoryConnectorStatusStore()
++        resolved_gate_runner = gate_runner or CleanroomGateRunner(
++            connector_status_store=connector_status_store,
++            telegram_client=getattr(handler, "_telegram_client", None),
++        )
++        resolved_onboarding_service = build_default_onboarding_service(
++            gate_runner=resolved_gate_runner
++        )
++    app.state.onboarding_service = resolved_onboarding_service
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -431,24 +444,60 @@
+         service = app.state.onboarding_service
+         payload = await request.json()
+         tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
+         onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
+         gate_run_id = _optional_str(payload.get("gate_run_id"))
+         actor_id = _optional_str(payload.get("actor_id"))
+-        status = _require_str(payload, "status")
++        status = _optional_str(payload.get("status"))
+         report = payload.get("report")
+-        if report is not None and not isinstance(report, dict):
+-            raise HTTPException(status_code=400, detail="Invalid report")
+-        result = service.run_gate(
+-            tenant_id=tenant_id,
+-            onboarding_run_id=onboarding_run_id,
+-            gate_run_id=gate_run_id,
+-            status=status,
+-            report=report,
+-            actor_id=actor_id,
+-            idempotency_key=_optional_str(payload.get("idempotency_key")),
+-        )
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        if status:
++            if report is not None and not isinstance(report, dict):
++                raise HTTPException(status_code=400, detail="Invalid report")
++            result = service.run_gate(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                gate_run_id=gate_run_id,
++                status=status,
++                report=report,
++                actor_id=actor_id,
++                idempotency_key=idempotency_key,
++            )
++        else:
++            if report is not None:
++                raise HTTPException(status_code=400, detail="Report requires status")
++            if not site_id:
++                raise HTTPException(status_code=400, detail="Missing site_id for gate run")
++            try:
++                result = service.run_cleanroom_gate(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    onboarding_run_id=onboarding_run_id,
++                    gate_run_id=gate_run_id,
++                    actor_id=actor_id,
++                    idempotency_key=idempotency_key,
++                )
++            except ValueError as exc:
++                raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/onboarding/gate/report", response_class=HTMLResponse)
++    def onboarding_gate_report(tenant_id: str, gate_run_id: str) -> HTMLResponse:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        html = render_gate_report_html(gate_run.report)
++        return HTMLResponse(html)
++
++    @app.get("/onboarding/gate/report.json")
++    def onboarding_gate_report_json(tenant_id: str, gate_run_id: str) -> dict:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        return gate_run.as_dict()
++
+     @app.post("/onboarding/activate")
+     async def onboarding_activate(request: Request) -> dict:
+         service = app.state.onboarding_service
+diff --git a/hospo_os/onboarding/cleanroom_gate.py b/hospo_os/onboarding/cleanroom_gate.py
+index 959b1ffffcf5ebd7aa2c52acf5b50ef44d74a6b8..442f9d618997067373c6b41c978d8bb2ebe67c5b
+--- a/hospo_os/onboarding/cleanroom_gate.py
++++ b/hospo_os/onboarding/cleanroom_gate.py
+@@ -3,8 +3,8 @@
+ import json
+ import os
+ from dataclasses import dataclass
+-from datetime import date, datetime, timezone
+-from typing import Any, Iterable, Mapping
++from datetime import datetime, timezone
++from typing import Any, Callable, Iterable, Mapping
+ from urllib.parse import urlencode, urlsplit, urlunsplit
+ 
+ from hospo_os.action_hub.candidates import InMemoryCandidateStore
+@@ -77,7 +77,7 @@
+         *,
+         connector_status_store: ConnectorStatusStore,
+         telegram_client: TelegramClient | None,
+-        config_provider: callable | None = None,
++        config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
+         report_base_url: str | None = None,
+     ) -> None:
+         self._connector_status_store = connector_status_store
+@@ -230,7 +230,9 @@
+     base = base_url or DEFAULT_GATE_REPORT_BASE_URL or DEFAULT_DASHBOARD_URL
+     split = urlsplit(base)
+     base_path = split.path.rstrip("/")
+-    report_path = f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    report_path = (
++        f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    )
+     if not report_path.startswith("/"):
+         report_path = f"/{report_path}"
+     query = urlencode({"tenant_id": tenant_id, "gate_run_id": gate_run_id})
+@@ -241,12 +243,9 @@
+ 
+ def render_gate_report_html(report: Mapping[str, Any]) -> str:
+     payload = json.dumps(report, indent=2, sort_keys=True)
+-    escaped = (
+-        payload.replace("&", "&amp;")
+-        .replace("<", "&lt;")
+-        .replace(">", "&gt;")
+-    )
+-    return """<!DOCTYPE html>
++    escaped = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++    return (
++        """<!DOCTYPE html>
+ <html lang="en">
+ <head>
+   <meta charset="UTF-8" />
+@@ -261,7 +260,9 @@
+   <h1>Onboarding Gate Report</h1>
+   <pre>%s</pre>
+ </body>
+-</html>""" % escaped
++</html>"""
++        % escaped
++    )
+ 
+ 
+ def _build_report(
+@@ -356,7 +357,9 @@
+     for status in statuses:
+         if status.connector_name not in by_connector:
+             continue
+-        by_connector[status.connector_name].append(status.as_dict())
++        record = status.as_dict()
++        record.pop("secret_ref", None)
++        by_connector[status.connector_name].append(record)
+     missing: list[str] = []
+     unhealthy: list[str] = []
+     for connector_name in required_connectors:
+@@ -517,7 +520,9 @@
+         now=now,
+         missing_sections=[],
+     )
+-    events = [entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"]
++    events = [
++        entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"
++    ]
+     if not events:
+         return GateCheckResult(
+             name="shift_report_to_action_hub_smoke",
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index b981e6d6e867e23e075ad65900fb1c1dd4f7dceb..8a5ffbbdfb1c6caaec4502cab893b6cbaac70db9
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -6,6 +6,7 @@
+ from uuid import uuid4
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
++from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -390,6 +391,8 @@
+         site_store: SiteStore,
+         config_store: OnboardingConfigDraftStore,
+         audit_log: AuditLogStore,
++        event_store: EventLogStore | None = None,
++        gate_runner: Any | None = None,
+     ) -> None:
+         self._run_store = run_store
+         self._gate_store = gate_store
+@@ -397,6 +400,8 @@
+         self._site_store = site_store
+         self._config_store = config_store
+         self._audit_log = audit_log
++        self._event_store = event_store
++        self._gate_runner = gate_runner
+ 
+     def create_run(
+         self,
+@@ -693,6 +698,50 @@
+             )
+         return ConfigDraftResult(draft=draft)
+ 
++    def get_gate_run(self, *, tenant_id: str, gate_run_id: str) -> OnboardingGateRun | None:
++        return self._gate_store.get(tenant_id, gate_run_id)
++
++    def run_cleanroom_gate(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str,
++        onboarding_run_id: str | None,
++        gate_run_id: str | None,
++        actor_id: str | None,
++        idempotency_key: str | None = None,
++        now: datetime | None = None,
++    ) -> OnboardingGateRunResult:
++        if not self._gate_runner:
++            raise ValueError("Cleanroom gate runner unavailable")
++        resolved_now = now or datetime.now(timezone.utc)
++        if idempotency_key:
++            existing = self._gate_store.find_by_idempotency_key(tenant_id, idempotency_key)
++            if existing:
++                return OnboardingGateRunResult(gate_run=existing, created=False)
++        if gate_run_id:
++            existing_by_id = self._gate_store.get(tenant_id, gate_run_id)
++            if existing_by_id:
++                return OnboardingGateRunResult(gate_run=existing_by_id, created=False)
++        resolved_gate_id = gate_run_id or str(uuid4())
++        outcome = self._gate_runner.run(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            gate_run_id=resolved_gate_id,
++            now=resolved_now,
++        )
++        status = outcome.status if isinstance(outcome.status, str) else "failed"
++        return self.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=resolved_gate_id,
++            status=status,
++            report=outcome.report,
++            actor_id=actor_id,
++            idempotency_key=idempotency_key,
++            now=resolved_now,
++        )
++
+     def run_gate(
+         self,
+         *,
+@@ -757,6 +806,7 @@
+                 actor_id=actor_id,
+                 now=resolved_now,
+             )
++        self._emit_gate_event(gate_run, resolved_now)
+         return OnboardingGateRunResult(gate_run=gate_run, created=True)
+ 
+     def activate(
+@@ -833,6 +883,33 @@
+             raise ValueError("Onboarding run not found")
+         return run
+ 
++    def _emit_gate_event(self, gate_run: OnboardingGateRun, now: datetime) -> None:
++        if not self._event_store:
++            return
++        status_value = gate_run.status.lower()
++        event_type = (
++            "onboarding.gate.passed" if status_value == "passed" else "onboarding.gate.failed"
++        )
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=gate_run.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=gate_run.gate_run_id,
++            correlation_id=gate_run.gate_run_id,
++            idempotency_key=f"{gate_run.tenant_id}:{gate_run.gate_run_id}",
++            payload={
++                "gate_run_id": gate_run.gate_run_id,
++                "onboarding_run_id": gate_run.onboarding_run_id,
++                "status": gate_run.status,
++                "report": gate_run.report,
++            },
++        )
++        self._event_store.record(event)
++
+     def _log_audit(
+         self,
+         *,
+@@ -858,7 +935,11 @@
+         self._audit_log.log(entry)
+ 
+ 
+-def build_default_onboarding_service() -> OnboardingService:
++def build_default_onboarding_service(
++    *,
++    event_store: EventLogStore | None = None,
++    gate_runner: Any | None = None,
++) -> OnboardingService:
+     return OnboardingService(
+         run_store=InMemoryOnboardingRunStore(),
+         gate_store=InMemoryOnboardingGateRunStore(),
+@@ -866,4 +947,6 @@
+         site_store=InMemorySiteStore(),
+         config_store=InMemoryOnboardingConfigDraftStore(),
+         audit_log=InMemoryAuditLogStore(),
++        event_store=event_store or InMemoryEventLogStore(),
++        gate_runner=gate_runner,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index bbb2f9d0740c317e6966b8b5926ec3263af5c901..9d0a36108be55332c5000367a26aa1fe5e44a667
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -229,6 +229,13 @@
+     return checks, errors
+ 
+ 
++def validate_group_permissions(
++    telegram_client: TelegramClient,
++    chat_id: str,
++) -> tuple[dict[str, bool], dict[str, str]]:
++    return _validate_group_permissions(telegram_client, chat_id)
++
++
+ class TelegramOnboardingService:
+     def __init__(
+         self,
+
+codex
+Implemented a deterministic cleanroom gate runner with connector/Telegram/config/smoke checks, persisted gate runs with pass/fail events, and added HTML/JSON report endpoints plus coverage tests. Core logic lives in `hospo_os/onboarding/cleanroom_gate.py`, orchestration/events in `hospo_os/onboarding/state_machine.py`, and API wiring in `hospo_os/app.py`; permission validation is exposed from `hospo_os/onboarding/telegram_onboarding.py` and tests are in `hospo_os/tests/test_onboarding_cleanroom_gate.py`.
+
+- Files touched for feature/workflow: `hospo_os/onboarding/cleanroom_gate.py`, `hospo_os/onboarding/state_machine.py`, `hospo_os/app.py`, `hospo_os/onboarding/telegram_onboarding.py`, `hospo_os/tests/test_onboarding_cleanroom_gate.py`
+- Logs/progress: `.ralph/activity.log`, `.ralph/progress.md`, `.ralph/runs/run-20260130-141203-11084-iter-1.log`
+- Commits:
+  - `1c5b1a3 feat(onboarding): add cleanroom gate runner`
+  - `dda65f2 chore(ralph): update run logs`
+  - `f0ba3bf chore(ralph): update progress entry`
+
+Tests run:
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+Remaining dirty files (pre-existing or loop-generated, not touched by me):
+- `.ralph/errors.log`
+- `.ralph/runs/run-20260128-161714-61065-iter-1.log`
+- `.ralph/runs/run-20260130-141203-11084-iter-1.log`
+- `ralph/prd_onboarding_v0.1.2_loop.json`
+- `.ralph/.tmp/*`
+- `.ralph/runs/run-20260128-161714-61065-iter-1.md`
+- `.ralph/runs/run-20260128-164332-67249-iter-1.log`
+- `.ralph/runs/run-20260128-164332-67249-iter-1.md`
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 33b6ad7354afabdfc064bd5ea41cb5688b86803b..679a3b83c5e1e830ff9e4231a1850f2f628d63dd
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -1570,7 +1570,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 1c5b1a3 feat(onboarding): add cleanroom gate runner
+-- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
++- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, .ralph/runs/run-20260130-141203-11084-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
+ - Verification:
+   - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+   - Command: ./scripts/validate.sh -> PASS
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index dd349af6feb2589f2a2d0f97f6ba9b68c4f9f715..ce263a9b4bd32c518f6941afaad307862fde792a
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -35,6 +35,8 @@
+     CadenceTelegramWebhookPayloadError,
+     build_default_cadence_telegram_handler,
+ )
++from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
++from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+ from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
+ 
+ 
+@@ -71,6 +73,7 @@
+     forecast_service: ForecastService | None = None,
+     cadence_prompt_log_store: CadencePromptLogStore | None = None,
+     onboarding_service: OnboardingService | None = None,
++    gate_runner: CleanroomGateRunner | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -113,7 +116,17 @@
+             audit_log=getattr(cadence_handler, "_audit_log", None),
+         )
+     )
+-    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
++    resolved_onboarding_service = onboarding_service
++    if resolved_onboarding_service is None:
++        connector_status_store = InMemoryConnectorStatusStore()
++        resolved_gate_runner = gate_runner or CleanroomGateRunner(
++            connector_status_store=connector_status_store,
++            telegram_client=getattr(handler, "_telegram_client", None),
++        )
++        resolved_onboarding_service = build_default_onboarding_service(
++            gate_runner=resolved_gate_runner
++        )
++    app.state.onboarding_service = resolved_onboarding_service
+ 
+     @app.get("/healthz")
+     def healthz() -> dict:
+@@ -431,24 +444,60 @@
+         service = app.state.onboarding_service
+         payload = await request.json()
+         tenant_id = _require_str(payload, "tenant_id")
++        site_id = _optional_str(payload.get("site_id"))
+         onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
+         gate_run_id = _optional_str(payload.get("gate_run_id"))
+         actor_id = _optional_str(payload.get("actor_id"))
+-        status = _require_str(payload, "status")
++        status = _optional_str(payload.get("status"))
+         report = payload.get("report")
+-        if report is not None and not isinstance(report, dict):
+-            raise HTTPException(status_code=400, detail="Invalid report")
+-        result = service.run_gate(
+-            tenant_id=tenant_id,
+-            onboarding_run_id=onboarding_run_id,
+-            gate_run_id=gate_run_id,
+-            status=status,
+-            report=report,
+-            actor_id=actor_id,
+-            idempotency_key=_optional_str(payload.get("idempotency_key")),
+-        )
++        idempotency_key = _optional_str(payload.get("idempotency_key"))
++        if status:
++            if report is not None and not isinstance(report, dict):
++                raise HTTPException(status_code=400, detail="Invalid report")
++            result = service.run_gate(
++                tenant_id=tenant_id,
++                onboarding_run_id=onboarding_run_id,
++                gate_run_id=gate_run_id,
++                status=status,
++                report=report,
++                actor_id=actor_id,
++                idempotency_key=idempotency_key,
++            )
++        else:
++            if report is not None:
++                raise HTTPException(status_code=400, detail="Report requires status")
++            if not site_id:
++                raise HTTPException(status_code=400, detail="Missing site_id for gate run")
++            try:
++                result = service.run_cleanroom_gate(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    onboarding_run_id=onboarding_run_id,
++                    gate_run_id=gate_run_id,
++                    actor_id=actor_id,
++                    idempotency_key=idempotency_key,
++                )
++            except ValueError as exc:
++                raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/onboarding/gate/report", response_class=HTMLResponse)
++    def onboarding_gate_report(tenant_id: str, gate_run_id: str) -> HTMLResponse:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        html = render_gate_report_html(gate_run.report)
++        return HTMLResponse(html)
++
++    @app.get("/onboarding/gate/report.json")
++    def onboarding_gate_report_json(tenant_id: str, gate_run_id: str) -> dict:
++        service = app.state.onboarding_service
++        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
++        if not gate_run:
++            raise HTTPException(status_code=404, detail="Gate run not found")
++        return gate_run.as_dict()
++
+     @app.post("/onboarding/activate")
+     async def onboarding_activate(request: Request) -> dict:
+         service = app.state.onboarding_service
+diff --git a/hospo_os/onboarding/cleanroom_gate.py b/hospo_os/onboarding/cleanroom_gate.py
+index 959b1ffffcf5ebd7aa2c52acf5b50ef44d74a6b8..442f9d618997067373c6b41c978d8bb2ebe67c5b
+--- a/hospo_os/onboarding/cleanroom_gate.py
++++ b/hospo_os/onboarding/cleanroom_gate.py
+@@ -3,8 +3,8 @@
+ import json
+ import os
+ from dataclasses import dataclass
+-from datetime import date, datetime, timezone
+-from typing import Any, Iterable, Mapping
++from datetime import datetime, timezone
++from typing import Any, Callable, Iterable, Mapping
+ from urllib.parse import urlencode, urlsplit, urlunsplit
+ 
+ from hospo_os.action_hub.candidates import InMemoryCandidateStore
+@@ -77,7 +77,7 @@
+         *,
+         connector_status_store: ConnectorStatusStore,
+         telegram_client: TelegramClient | None,
+-        config_provider: callable | None = None,
++        config_provider: Callable[[str, str], Mapping[str, Any]] | None = None,
+         report_base_url: str | None = None,
+     ) -> None:
+         self._connector_status_store = connector_status_store
+@@ -230,7 +230,9 @@
+     base = base_url or DEFAULT_GATE_REPORT_BASE_URL or DEFAULT_DASHBOARD_URL
+     split = urlsplit(base)
+     base_path = split.path.rstrip("/")
+-    report_path = f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    report_path = (
++        f"{base_path}/{DEFAULT_GATE_REPORT_PATH}" if base_path else DEFAULT_GATE_REPORT_PATH
++    )
+     if not report_path.startswith("/"):
+         report_path = f"/{report_path}"
+     query = urlencode({"tenant_id": tenant_id, "gate_run_id": gate_run_id})
+@@ -241,12 +243,9 @@
+ 
+ def render_gate_report_html(report: Mapping[str, Any]) -> str:
+     payload = json.dumps(report, indent=2, sort_keys=True)
+-    escaped = (
+-        payload.replace("&", "&amp;")
+-        .replace("<", "&lt;")
+-        .replace(">", "&gt;")
+-    )
+-    return """<!DOCTYPE html>
++    escaped = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++    return (
++        """<!DOCTYPE html>
+ <html lang="en">
+ <head>
+   <meta charset="UTF-8" />
+@@ -261,7 +260,9 @@
+   <h1>Onboarding Gate Report</h1>
+   <pre>%s</pre>
+ </body>
+-</html>""" % escaped
++</html>"""
++        % escaped
++    )
+ 
+ 
+ def _build_report(
+@@ -356,7 +357,9 @@
+     for status in statuses:
+         if status.connector_name not in by_connector:
+             continue
+-        by_connector[status.connector_name].append(status.as_dict())
++        record = status.as_dict()
++        record.pop("secret_ref", None)
++        by_connector[status.connector_name].append(record)
+     missing: list[str] = []
+     unhealthy: list[str] = []
+     for connector_name in required_connectors:
+@@ -517,7 +520,9 @@
+         now=now,
+         missing_sections=[],
+     )
+-    events = [entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"]
++    events = [
++        entry for entry in event_store.list_all() if entry.event_type == "shift_report.submitted"
++    ]
+     if not events:
+         return GateCheckResult(
+             name="shift_report_to_action_hub_smoke",
+diff --git a/hospo_os/onboarding/state_machine.py b/hospo_os/onboarding/state_machine.py
+index b981e6d6e867e23e075ad65900fb1c1dd4f7dceb..8a5ffbbdfb1c6caaec4502cab893b6cbaac70db9
+--- a/hospo_os/onboarding/state_machine.py
++++ b/hospo_os/onboarding/state_machine.py
+@@ -6,6 +6,7 @@
+ from uuid import uuid4
+ 
+ from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
++from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
+ 
+ RUN_STATUS_IN_PROGRESS = "in_progress"
+ RUN_STATUS_COMPLETED = "completed"
+@@ -390,6 +391,8 @@
+         site_store: SiteStore,
+         config_store: OnboardingConfigDraftStore,
+         audit_log: AuditLogStore,
++        event_store: EventLogStore | None = None,
++        gate_runner: Any | None = None,
+     ) -> None:
+         self._run_store = run_store
+         self._gate_store = gate_store
+@@ -397,6 +400,8 @@
+         self._site_store = site_store
+         self._config_store = config_store
+         self._audit_log = audit_log
++        self._event_store = event_store
++        self._gate_runner = gate_runner
+ 
+     def create_run(
+         self,
+@@ -693,6 +698,50 @@
+             )
+         return ConfigDraftResult(draft=draft)
+ 
++    def get_gate_run(self, *, tenant_id: str, gate_run_id: str) -> OnboardingGateRun | None:
++        return self._gate_store.get(tenant_id, gate_run_id)
++
++    def run_cleanroom_gate(
++        self,
++        *,
++        tenant_id: str,
++        site_id: str,
++        onboarding_run_id: str | None,
++        gate_run_id: str | None,
++        actor_id: str | None,
++        idempotency_key: str | None = None,
++        now: datetime | None = None,
++    ) -> OnboardingGateRunResult:
++        if not self._gate_runner:
++            raise ValueError("Cleanroom gate runner unavailable")
++        resolved_now = now or datetime.now(timezone.utc)
++        if idempotency_key:
++            existing = self._gate_store.find_by_idempotency_key(tenant_id, idempotency_key)
++            if existing:
++                return OnboardingGateRunResult(gate_run=existing, created=False)
++        if gate_run_id:
++            existing_by_id = self._gate_store.get(tenant_id, gate_run_id)
++            if existing_by_id:
++                return OnboardingGateRunResult(gate_run=existing_by_id, created=False)
++        resolved_gate_id = gate_run_id or str(uuid4())
++        outcome = self._gate_runner.run(
++            tenant_id=tenant_id,
++            site_id=site_id,
++            gate_run_id=resolved_gate_id,
++            now=resolved_now,
++        )
++        status = outcome.status if isinstance(outcome.status, str) else "failed"
++        return self.run_gate(
++            tenant_id=tenant_id,
++            onboarding_run_id=onboarding_run_id,
++            gate_run_id=resolved_gate_id,
++            status=status,
++            report=outcome.report,
++            actor_id=actor_id,
++            idempotency_key=idempotency_key,
++            now=resolved_now,
++        )
++
+     def run_gate(
+         self,
+         *,
+@@ -757,6 +806,7 @@
+                 actor_id=actor_id,
+                 now=resolved_now,
+             )
++        self._emit_gate_event(gate_run, resolved_now)
+         return OnboardingGateRunResult(gate_run=gate_run, created=True)
+ 
+     def activate(
+@@ -833,6 +883,33 @@
+             raise ValueError("Onboarding run not found")
+         return run
+ 
++    def _emit_gate_event(self, gate_run: OnboardingGateRun, now: datetime) -> None:
++        if not self._event_store:
++            return
++        status_value = gate_run.status.lower()
++        event_type = (
++            "onboarding.gate.passed" if status_value == "passed" else "onboarding.gate.failed"
++        )
++        event = EventLogEntry(
++            event_id=str(uuid4()),
++            event_type=event_type,
++            occurred_at=now,
++            received_at=now,
++            tenant_id=gate_run.tenant_id,
++            site_id=None,
++            source_system="onboarding",
++            source_record_id=gate_run.gate_run_id,
++            correlation_id=gate_run.gate_run_id,
++            idempotency_key=f"{gate_run.tenant_id}:{gate_run.gate_run_id}",
++            payload={
++                "gate_run_id": gate_run.gate_run_id,
++                "onboarding_run_id": gate_run.onboarding_run_id,
++                "status": gate_run.status,
++                "report": gate_run.report,
++            },
++        )
++        self._event_store.record(event)
++
+     def _log_audit(
+         self,
+         *,
+@@ -858,7 +935,11 @@
+         self._audit_log.log(entry)
+ 
+ 
+-def build_default_onboarding_service() -> OnboardingService:
++def build_default_onboarding_service(
++    *,
++    event_store: EventLogStore | None = None,
++    gate_runner: Any | None = None,
++) -> OnboardingService:
+     return OnboardingService(
+         run_store=InMemoryOnboardingRunStore(),
+         gate_store=InMemoryOnboardingGateRunStore(),
+@@ -866,4 +947,6 @@
+         site_store=InMemorySiteStore(),
+         config_store=InMemoryOnboardingConfigDraftStore(),
+         audit_log=InMemoryAuditLogStore(),
++        event_store=event_store or InMemoryEventLogStore(),
++        gate_runner=gate_runner,
+     )
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index bbb2f9d0740c317e6966b8b5926ec3263af5c901..9d0a36108be55332c5000367a26aa1fe5e44a667
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -229,6 +229,13 @@
+     return checks, errors
+ 
+ 
++def validate_group_permissions(
++    telegram_client: TelegramClient,
++    chat_id: str,
++) -> tuple[dict[str, bool], dict[str, str]]:
++    return _validate_group_permissions(telegram_client, chat_id)
++
++
+ class TelegramOnboardingService:
+     def __init__(
+         self,
+
+tokens used
+238,552
+Implemented a deterministic cleanroom gate runner with connector/Telegram/config/smoke checks, persisted gate runs with pass/fail events, and added HTML/JSON report endpoints plus coverage tests. Core logic lives in `hospo_os/onboarding/cleanroom_gate.py`, orchestration/events in `hospo_os/onboarding/state_machine.py`, and API wiring in `hospo_os/app.py`; permission validation is exposed from `hospo_os/onboarding/telegram_onboarding.py` and tests are in `hospo_os/tests/test_onboarding_cleanroom_gate.py`.
+
+- Files touched for feature/workflow: `hospo_os/onboarding/cleanroom_gate.py`, `hospo_os/onboarding/state_machine.py`, `hospo_os/app.py`, `hospo_os/onboarding/telegram_onboarding.py`, `hospo_os/tests/test_onboarding_cleanroom_gate.py`
+- Logs/progress: `.ralph/activity.log`, `.ralph/progress.md`, `.ralph/runs/run-20260130-141203-11084-iter-1.log`
+- Commits:
+  - `1c5b1a3 feat(onboarding): add cleanroom gate runner`
+  - `dda65f2 chore(ralph): update run logs`
+  - `f0ba3bf chore(ralph): update progress entry`
+
+Tests run:
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+Remaining dirty files (pre-existing or loop-generated, not touched by me):
+- `.ralph/errors.log`
+- `.ralph/runs/run-20260128-161714-61065-iter-1.log`
+- `.ralph/runs/run-20260130-141203-11084-iter-1.log`
+- `ralph/prd_onboarding_v0.1.2_loop.json`
+- `.ralph/.tmp/*`
+- `.ralph/runs/run-20260128-161714-61065-iter-1.md`
+- `.ralph/runs/run-20260128-164332-67249-iter-1.log`
+- `.ralph/runs/run-20260128-164332-67249-iter-1.md`
+
+<promise>COMPLETE</promise>

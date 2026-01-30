@@ -37,7 +37,11 @@ from hospo_os.cadence_engine.telegram_inbound import (
 )
 from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
 from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
-from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
+from hospo_os.onboarding.state_machine import (
+    ActivationBlockedError,
+    OnboardingService,
+    build_default_onboarding_service,
+)
 
 
 def _require_str(payload: Mapping[str, Any], field: str) -> str:
@@ -519,6 +523,8 @@ def create_app(
                 onboarding_run_id=onboarding_run_id,
                 site_ids=site_ids,
             )
+        except ActivationBlockedError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return result.as_dict()
