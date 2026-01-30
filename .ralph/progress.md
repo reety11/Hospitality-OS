@@ -1570,7 +1570,7 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - Guardrails reviewed: yes
 - No-commit run: false
 - Commit: 1c5b1a3 feat(onboarding): add cleanroom gate runner
-- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
+- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, .ralph/runs/run-20260130-141203-11084-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
 - Verification:
   - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
   - Command: ./scripts/validate.sh -> PASS
