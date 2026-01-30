@@ -1670,3 +1670,45 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: validate.sh runs ruff format checks; run logs update during the run.
   - Useful context: activation pinning loads validated tenant/site config from HOSPO_CONFIG_DIR.
 ---
+## [2026-01-30 15:55:31] - ONB-013: Observability: onboarding metrics + connector health dashboard plumbing
+Thread: 
+Run: 20260130-152303-32321 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260130-152303-32321-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260130-152303-32321-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 8db5002 feat(onboarding): add observability plumbing
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260130-150151-25253-iter-1.log
+  - .ralph/runs/run-20260130-150151-25253-iter-1.md
+  - .ralph/runs/run-20260130-152303-32321-iter-1.log
+  - .ralph/.tmp/prompt-20260130-152303-32321-1.md
+  - .ralph/.tmp/story-20260130-152303-32321-1.json
+  - .ralph/.tmp/story-20260130-152303-32321-1.md
+  - hospo_os/app.py
+  - hospo_os/onboarding/backfill.py
+  - hospo_os/onboarding/bq_views.py
+  - hospo_os/onboarding/connectors.py
+  - hospo_os/onboarding/metrics.py
+  - hospo_os/onboarding/state_machine.py
+  - hospo_os/onboarding/xero_mapping.py
+  - hospo_os/tests/test_onboarding_bq_views.py
+  - hospo_os/tests/test_onboarding_connector_health.py
+  - hospo_os/tests/test_onboarding_metrics.py
+  - ralph/prd_onboarding_v0.1.2_loop.json
+- What was implemented
+  - Added onboarding metrics service + endpoint covering PRD observability KPIs.
+  - Logged connector health checks, backfill bytes, and LLM usage; added consecutive-failure P1 alert/DMs.
+  - Added BQ view definitions for onboarding run status and connector health with tests.
+- **Learnings for future iterations:**
+  - Patterns discovered: use audit/event logs for lightweight metrics aggregation and alerting.
+  - Gotchas encountered: ruff format enforcement requires formatting new files.
+  - Useful context: run logs update on each command; stage them after final validation.
+---
