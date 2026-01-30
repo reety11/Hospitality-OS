@@ -480,6 +480,73 @@ events:
   - Notifier
   typical_consumers:
   - AuditLogger
+- event_type: telegram.group.bound
+  domain: onboarding
+  description: A Telegram group was bound to a site and group type for onboarding workflows.
+  typical_producers:
+  - OnboardingAgent
+  typical_consumers:
+  - OnboardingAgent
+  - CadenceEngine
+  - ActionHub
+- event_type: connector.auth.succeeded
+  domain: onboarding
+  description: Connector credentials validated and stored (secret ref persisted).
+  typical_producers:
+  - OnboardingAgent
+  typical_consumers:
+  - OnboardingAgent
+  - ProviderDashboard
+- event_type: connector.auth.failed
+  domain: onboarding
+  description: Connector auth failed (includes failure_reason).
+  typical_producers:
+  - OnboardingAgent
+  typical_consumers:
+  - OnboardingAgent
+  - ProviderDashboard
+  - Notifier
+- event_type: connector.backfill.completed
+  domain: onboarding
+  description: Connector backfill run completed for a window (counts + watermark).
+  typical_producers:
+  - OnboardingAgent
+  typical_consumers:
+  - OnboardingAgent
+  - ProviderDashboard
+- event_type: onboarding.mapping.decision_recorded
+  domain: onboarding
+  description: Provider mapping or normalisation decision recorded with evidence.
+  typical_producers:
+  - OnboardingAgent
+  typical_consumers:
+  - OnboardingAgent
+  - ProviderDashboard
+  - AuditLogger
+- event_type: onboarding.gate.passed
+  domain: onboarding
+  description: Cleanroom gate run passed (report persisted).
+  typical_producers:
+  - OnboardingAgent
+  typical_consumers:
+  - ProviderDashboard
+  - Notifier
+- event_type: onboarding.gate.failed
+  domain: onboarding
+  description: Cleanroom gate run failed (report persisted).
+  typical_producers:
+  - OnboardingAgent
+  typical_consumers:
+  - ProviderDashboard
+  - Notifier
+- event_type: onboarding.completed
+  domain: onboarding
+  description: Tenant/site activation completed; config versions pinned.
+  typical_producers:
+  - OnboardingAgent
+  typical_consumers:
+  - ProviderDashboard
+  - Notifier
 schedules:
 - schedule_id: daily.flash.finance
   cron: 0 7 * * *

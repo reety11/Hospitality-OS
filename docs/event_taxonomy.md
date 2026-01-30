@@ -174,3 +174,16 @@ The following scheduled jobs are added:
 - `alert.reminder.sent` — unread reminder DM sent
 - `task.status.undone` — user used Undo to reopen a recently completed task
  or revert a recently dismissed alert.
+
+---
+
+## Additions (2026-01-30) — Onboarding operational events
+
+- `telegram.group.bound` (onboarding): A Telegram group was bound to a site and group_type for onboarding workflows.
+- `connector.auth.succeeded` (onboarding): Connector credentials validated and stored (secret ref persisted).
+- `connector.auth.failed` (onboarding): Connector auth failed (includes failure_reason).
+- `connector.backfill.completed` (onboarding): Connector backfill run completed for a window (counts + watermark).
+- `onboarding.mapping.decision_recorded` (onboarding): Provider mapping/normalisation decision recorded with evidence.
+- `onboarding.gate.passed` (onboarding): Cleanroom gate run passed (report persisted).
+- `onboarding.gate.failed` (onboarding): Cleanroom gate run failed (report persisted).
+- `onboarding.completed` (onboarding): Tenant/site activation completed; config versions pinned.

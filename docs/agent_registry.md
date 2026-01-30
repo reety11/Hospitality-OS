@@ -225,3 +225,12 @@ When there is any conflict, the decisions log is canonical.
 - **Autonomy:** retrieve + summarise with evidence; no external actions; no hallucinated answers by default.
 - **Notes:** strict RBAC and site scoping before retrieval; cost caps for embeddings/answers; feedback loop for continuous improvement.
 
+
+---
+
+## Additions (2026-01-30) — Onboarding agent Telegram-first channel override
+
+- The **onboarding** agent is an explicit registry entry (provider-led; D-054).
+- **Channel override:** onboarding operator workflows are **Telegram DM + dashboard** only in v0.1 pilots; WhatsApp is optional/disabled.
+- Group chat usage is limited to **site binding confirmations** and permission checks.
+- Approvals and audit records remain anchored in the dashboard.

@@ -160,3 +160,25 @@ A Telegram user must be explicitly bound to a Hospo-OS user record (employee) be
 - `/invite_staff` (client_admin, provider_onboarding_admin): generate invite link with role + site scope.
 - `/revoke_invite` (client_admin, provider_onboarding_admin): revoke unclaimed invite.
 - `/deactivate_user` (client_admin, provider_onboarding_admin): deactivate a bound user (stop DMs/reminders; prevent assignments).
+
+---
+
+## Additions (2026-01-30) — Onboarding operator role (provider_onboarding_admin)
+
+The onboarding operator is a **provider-side** role with tenant-wide scope for onboarding flows.
+
+### Onboarding permissions (default)
+
+| Capability | Provider Onboarding Admin | Owner / Client Admin | GM |
+|---|---|---|---|
+| Create tenant/site + draft configs | Yes | View | No |
+| Bind Telegram groups to sites | Yes | Optional (if delegated) | No |
+| Create/revoke/deactivate staff invites | Yes | Yes (BAU staff mgmt) | No |
+| Run connector auth/health/backfill | Yes | View status | No |
+| Run cleanroom gate | Yes | View report | No |
+| Activate (config pin + go-live) | Yes (approval-gated if configured) | Approve when required | No |
+| View onboarding artifacts/reports | Yes | Yes | Optional (site only) |
+
+Notes:
+- Provider onboarding admins must not triage Action Hub tasks post-go-live unless explicitly granted client role.
+- Client roles retain BAU staff management via `/invite_staff` and `/deactivate_staff` once live.

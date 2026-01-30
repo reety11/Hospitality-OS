@@ -402,3 +402,26 @@ Canonical v0.2 artifacts:
   - **Review** (drafts + candidates + reassignment requests)
   - **Alerts** (agent-generated signals; Open → Create task)
 - **Message templating**: TASK/REVIEW/ALERT prefixes to reduce cognitive load
+
+---
+
+## Update (2026-01-30) — Onboarding Agent v0.1.2 (Telegram-first provider workflow)
+
+**Why it exists:** provider-led onboarding is the critical path to go-live; the onboarding agent standardises setup, validation, and cleanroom gating.
+
+**Operator UX (Telegram-first):**
+- Provider onboarding operator runs the flow in **Telegram DM** with dashboard visibility.
+- Group chats are used only for site binding confirmation and permission checks.
+- Approvals and audit trails are anchored in the dashboard.
+
+**Key capabilities (v0.1.2):**
+- Tenant/site creation, config drafts, and schema validation.
+- Connector auth + health checks with daily status tracking.
+- Backfill windows with raw storage and canonical normalisation.
+- Mapping clarifications with provider-first decisions and escalation to client when needed.
+- Cleanroom gate (pass/fail) with report artifacts, then activation and config pinning.
+
+**Artifacts:**
+- PRD: `prds/prd_onboarding.json` -> `prds/prd_onboarding_v0.1.2.json`
+- Build plan: `build_plans/build_plan_onboarding.json`
+- Ralph: `ralph/prd_onboarding_v0.1.2.json`

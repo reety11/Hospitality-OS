@@ -979,3 +979,21 @@ This log captures the product, platform, and operational decisions that govern H
 - **Decision:** In Telegram DM, Action Hub exposes only two primary operator surfaces: **To‑Do** (tasks assigned to the user) and **Inbox** (decision/review items). Inbox contains two tabs: **Review** (drafts/candidates/reassign requests) and **Alerts** (agent-generated signals). Commands (/todo, /inbox) are optional aliases; free-text DM is ignored unless within a prompted flow.
 - **Rationale:** Reduce friction and cognitive load for hospitality teams while preserving full backend functionality.
 - **Implications:** /triage and /drafts become aliases to Inbox→Review filtered views; no separate “triage” surface in Telegram.
+
+---
+
+## D-078: Onboarding agent uses Telegram-first operator channel
+- **Date:** 2026-01-30
+- **Status:** accepted
+- **Decision:** Onboarding operator workflows (invites, bindings, gate outcomes, activation) are delivered via **Telegram DM** and the dashboard. WhatsApp is not used for onboarding in v0.1 pilots; group chat usage is limited to site binding confirmation where required.
+- **Rationale:** Keep a single operator channel and avoid cross-channel drift during onboarding.
+- **Implications:** Notifications policy and agent registry must reflect a Telegram-first override for onboarding.
+
+---
+
+## D-079: Agent registry supports per-agent channel overrides (onboarding set to Telegram-first)
+- **Date:** 2026-01-30
+- **Status:** accepted
+- **Decision:** The agent registry may declare per-agent channel overrides. For `onboarding`, primary operator channels are **telegram** + **web_dashboard**, with approvals anchored in the dashboard.
+- **Rationale:** Some agents require stricter channel contracts than global defaults.
+- **Implications:** RBAC and notification routing must reference the onboarding operator role and Telegram-first delivery.

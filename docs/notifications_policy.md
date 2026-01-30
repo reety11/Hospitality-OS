@@ -322,3 +322,24 @@ For v0.1 pilots (D-050), the canonical notification policy is:
 - `docs/notifications_policy_telegram_first_v0.1.md`
 
 This file contains legacy WhatsApp-first language and should not be used as the implementation contract for v0.1.
+
+---
+
+## Additions (2026-01-30) — Onboarding notifications (Telegram-first)
+
+Onboarding notifications are **Telegram-first** and targeted to the provider onboarding operator.
+
+Defaults:
+- **Primary channel:** Telegram DM to `provider_onboarding_admin`; dashboard remains the system of record.
+- **Group usage:** limited to site binding confirmation and permission checks (no onboarding broadcasts).
+- **WhatsApp:** optional/disabled for v0.1 onboarding flows.
+
+### Onboarding event notifications (default)
+- **Invite created/claimed/revoked:** DM provider onboarding admin; claim also DM the user with confirmation.
+- **Group bound:** DM provider onboarding admin with group_type + site; optional short confirmation in the bound group.
+- **Connector auth success/failure:** DM provider onboarding admin; failures are P1 and may bypass quiet hours if configured.
+- **Backfill completed:** DM provider onboarding admin with window + counts; digestable if multiple runs.
+- **Gate passed/failed:** DM provider onboarding admin with report link; failures may notify Owner/Client Admin if configured.
+- **Activation completed:** DM provider onboarding admin and Owner/Client Admin with pinned config versions.
+
+Quiet hours apply by default per `tenant_config.notification_policy`, except when severities are configured to bypass (e.g., gate failure).

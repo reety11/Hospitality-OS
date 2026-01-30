@@ -172,3 +172,13 @@ This update captures platform hardening required for v0.1 pilots.
 - D-076 → Cadence↔Action Hub integration contract → dashboard deep link updates
 
 | REQ-004A | Telegram-first (v0.1 pilots): DM Home Panel + To‑Do + Inbox (Review/Alerts); group chats for capture only. | decisions_log:D-050 + D-077 | Platform + Action Hub | AH-021 + PRD Action Hub v0.2.3 | Golden scenario GS-AH-13B | Supersedes WhatsApp-first assumption for v0.1. |
+
+---
+
+## Traceability updates (2026-01-30) — Onboarding Agent v0.1.2 (Telegram-first operator channel)
+
+| Req ID | Requirement | Applies to | PRD stories (ONB) | Tests / proof | Notes |
+|---|---|---|---|---|---|
+| (NEW) REQ-ONB-005 | Onboarding operator workflows run via Telegram DM + dashboard; group chats only for site binding confirmation; WhatsApp optional/disabled for v0.1. | Onboarding + Platform | ONB-005, ONB-006, ONB-010 | test_onboarding_telegram_start.py, test_onboarding_telegram_group_binding.py | Decision D-078. |
+| (NEW) REQ-ONB-006 | Onboarding emits operational events for group binding, connector auth/backfill, mapping decisions, gate outcomes, and completion. | Onboarding | ONB-006, ONB-007, ONB-008, ONB-009, ONB-010, ONB-011 | test_onboarding_cleanroom_gate.py, test_onboarding_backfill.py, test_onboarding_xero_mapping.py, test_onboarding_activation.py | Event taxonomy update. |
+| (NEW) REQ-ONB-007 | Provider onboarding admin role can create tenants/sites, bind groups, invite/deactivate staff, run gates, and activate; RBAC enforced for all actions. | Onboarding + Platform | ONB-004, ONB-005, ONB-006, ONB-011, ONB-012 | test_onboarding_staff_management.py, test_onboarding_telegram_group_binding.py, test_onboarding_activation.py | RBAC matrix update. |
