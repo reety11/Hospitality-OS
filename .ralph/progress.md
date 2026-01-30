@@ -1562,3 +1562,33 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: run log files update after each command, so include them in a final log commit.
   - Useful context: validate.sh runs ruff + full pytest and should stay in AGENTS.md checks.
 ---
+## [2026-01-30 14:35:53] - ONB-010: Cleanroom gate runner (deterministic) + gate report artefacts
+Thread: 
+Run: 20260130-141203-11084 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260130-141203-11084-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260130-141203-11084-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 1c5b1a3 feat(onboarding): add cleanroom gate runner
+- Post-commit status: .ralph/errors.log, .ralph/runs/run-20260128-161714-61065-iter-1.log, ralph/prd_onboarding_v0.1.2_loop.json, .ralph/.tmp/*, .ralph/runs/run-20260128-161714-61065-iter-1.md, .ralph/runs/run-20260128-164332-67249-iter-1.log, .ralph/runs/run-20260128-164332-67249-iter-1.md
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/app.py
+  - hospo_os/onboarding/cleanroom_gate.py
+  - hospo_os/onboarding/state_machine.py
+  - hospo_os/onboarding/telegram_onboarding.py
+  - hospo_os/tests/test_onboarding_cleanroom_gate.py
+  - .ralph/activity.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260130-141203-11084-iter-1.log
+- What was implemented
+  - Added deterministic cleanroom gate runner with connector health, Telegram permission, config validation, and shift-report smoke checks.
+  - Persisted gate runs with report artifacts, emitted gate passed/failed events, and added report HTML/JSON endpoints.
+  - Added cleanroom gate tests for pass/fail scenarios and sanitized connector status details.
+- **Learnings for future iterations:**
+  - Patterns discovered: reuse shift report event flow to validate action hub routing end-to-end.
+  - Gotchas encountered: run logs are tracked, so include the current run log in the final log commit.
+  - Useful context: validate.sh runs ruff + full pytest; keep it in AGENTS checks.
+---
