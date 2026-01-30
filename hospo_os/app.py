@@ -37,6 +37,10 @@ from hospo_os.cadence_engine.telegram_inbound import (
 )
 from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
 from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+from hospo_os.onboarding.metrics import (
+    OnboardingMetricsSources,
+    build_onboarding_metrics_service,
+)
 from hospo_os.onboarding.state_machine import (
     ActivationBlockedError,
     OnboardingService,
@@ -121,6 +125,8 @@ def create_app(
         )
     )
     resolved_onboarding_service = onboarding_service
+    resolved_gate_runner = gate_runner
+    connector_status_store = None
     if resolved_onboarding_service is None:
         connector_status_store = InMemoryConnectorStatusStore()
         resolved_gate_runner = gate_runner or CleanroomGateRunner(
@@ -130,7 +136,22 @@ def create_app(
         resolved_onboarding_service = build_default_onboarding_service(
             gate_runner=resolved_gate_runner
         )
+    if connector_status_store is None and resolved_gate_runner is not None:
+        connector_status_store = getattr(resolved_gate_runner, "_connector_status_store", None)
     app.state.onboarding_service = resolved_onboarding_service
+    onboarding_telegram = getattr(handler, "_onboarding_service", None)
+    onboarding_mapping = getattr(onboarding_telegram, "_xero_mapping", None)
+    clarification_store = getattr(onboarding_mapping, "_clarifications", None)
+    app.state.onboarding_metrics_service = build_onboarding_metrics_service(
+        sources=OnboardingMetricsSources(
+            run_store=getattr(resolved_onboarding_service, "_run_store", None),
+            gate_store=getattr(resolved_onboarding_service, "_gate_store", None),
+            connector_status_store=connector_status_store,
+            audit_log=getattr(resolved_onboarding_service, "_audit_log", None),
+            event_store=getattr(resolved_onboarding_service, "_event_store", None),
+            clarification_store=clarification_store,
+        )
+    )
 
     @app.get("/healthz")
     def healthz() -> dict:
@@ -242,6 +263,11 @@ def create_app(
     @app.get("/cadence/metrics")
     def cadence_metrics(tenant_id: str, site_id: str | None = None) -> dict:
         metrics_service = app.state.cadence_metrics_service
+        return metrics_service.collect(tenant_id=tenant_id, site_id=site_id)
+
+    @app.get("/onboarding/metrics")
+    def onboarding_metrics(tenant_id: str, site_id: str | None = None) -> dict:
+        metrics_service = app.state.onboarding_metrics_service
         return metrics_service.collect(tenant_id=tenant_id, site_id=site_id)
 
     @app.get("/cadence/forecast", response_class=HTMLResponse)

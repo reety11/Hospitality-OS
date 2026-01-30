@@ -267,6 +267,9 @@ class OnboardingRunStore:
     def find_by_idempotency_key(self, tenant_id: str, idempotency_key: str) -> OnboardingRun | None:
         raise NotImplementedError
 
+    def list_all(self) -> list[OnboardingRun]:
+        raise NotImplementedError
+
 
 class InMemoryOnboardingRunStore(OnboardingRunStore):
     def __init__(self) -> None:
@@ -289,6 +292,9 @@ class InMemoryOnboardingRunStore(OnboardingRunStore):
         if not run_id:
             return None
         return self._runs.get((tenant_id, run_id))
+
+    def list_all(self) -> list[OnboardingRun]:
+        return list(self._runs.values())
 
 
 class OnboardingGateRunStore:

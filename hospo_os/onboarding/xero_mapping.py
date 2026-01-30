@@ -12,7 +12,7 @@ from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError
 from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
 from hospo_os.event_log import EventLogEntry, EventLogStore
-from hospo_os.llm.gemini import LlmClient, LlmClientError
+from hospo_os.llm.gemini import LlmClient, LlmClientError, LlmResponse
 from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
 
 CLARIFICATION_STATUS_OPEN = "open"
@@ -100,6 +100,9 @@ class ClarificationStore:
     def list_open(self, tenant_id: str) -> list[ClarificationRequest]:
         raise NotImplementedError
 
+    def list_all(self) -> list[ClarificationRequest]:
+        raise NotImplementedError
+
 
 class InMemoryClarificationStore(ClarificationStore):
     def __init__(self) -> None:
@@ -128,6 +131,9 @@ class InMemoryClarificationStore(ClarificationStore):
             for request in self._records.values()
             if request.tenant_id == tenant_id and request.status in open_states
         ]
+
+    def list_all(self) -> list[ClarificationRequest]:
+        return list(self._records.values())
 
 
 @dataclass(frozen=True)
@@ -274,7 +280,12 @@ class XeroMappingService:
         resolved_now = now_utc or datetime.now(timezone.utc)
         contacts = extract_xero_contacts(records)
         clusters = build_duplicate_clusters(contacts)
-        clusters = self._attach_explanations(clusters)
+        clusters = self._attach_explanations(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            clusters=clusters,
+            now=resolved_now,
+        )
         config = _safe_config(self._config_provider, tenant_id, site_id)
         clarifications_cfg = config.get("clarifications", {}) if isinstance(config, Mapping) else {}
         max_open = _coerce_int(clarifications_cfg.get("max_open_clarifications"), default=30)
@@ -573,7 +584,14 @@ class XeroMappingService:
         )
         return client_binding
 
-    def _attach_explanations(self, clusters: Sequence[DuplicateCluster]) -> list[DuplicateCluster]:
+    def _attach_explanations(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str | None,
+        clusters: Sequence[DuplicateCluster],
+        now: datetime,
+    ) -> list[DuplicateCluster]:
         if not self._llm_client:
             return list(clusters)
         enriched: list[DuplicateCluster] = []
@@ -586,6 +604,12 @@ class XeroMappingService:
                     _build_llm_prompt(cluster),
                     max_output_tokens=MAX_LLM_TOKENS,
                 )
+                self._log_llm_usage(
+                    tenant_id=tenant_id,
+                    site_id=site_id,
+                    response=response,
+                    now=now,
+                )
                 explanation = response.output_text.strip()
             except LlmClientError:
                 explanation = None
@@ -594,6 +618,33 @@ class XeroMappingService:
             else:
                 enriched.append(cluster)
         return enriched
+
+    def _log_llm_usage(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str | None,
+        response: LlmResponse,
+        now: datetime,
+    ) -> None:
+        usage = response.usage
+        self._audit_log.log(
+            AuditLogEntry(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                actor_id=None,
+                action="onboarding_llm_usage",
+                status="success",
+                message=None,
+                created_at=now,
+                payload={
+                    "model": response.model,
+                    "prompt_tokens": usage.prompt_tokens,
+                    "completion_tokens": usage.completion_tokens,
+                    "total_tokens": usage.total_tokens,
+                },
+            )
+        )
 
     def _emit_decision_event(self, decision: MappingDecision, now: datetime) -> None:
         if not self._event_store:

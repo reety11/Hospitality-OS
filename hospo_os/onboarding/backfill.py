@@ -406,6 +406,7 @@ class BackfillRunner:
                 raw_gcs_uri=raw_obj.gs_uri,
                 canonical_counts=canonical_counts,
                 record_count=payload.record_count,
+                raw_bytes=raw_obj.size_bytes,
                 now=now,
             )
             self._log_audit(
@@ -421,6 +422,7 @@ class BackfillRunner:
                     "record_count": payload.record_count,
                     "canonical_counts": canonical_counts,
                     "raw_gcs_uri": raw_obj.gs_uri,
+                    "raw_payload_bytes": raw_obj.size_bytes,
                 },
             )
             return BackfillRunResult(
@@ -525,6 +527,7 @@ class BackfillRunner:
         raw_gcs_uri: str,
         canonical_counts: Mapping[str, int],
         record_count: int,
+        raw_bytes: int,
         now: datetime,
     ) -> None:
         if not self._event_store:
@@ -541,6 +544,7 @@ class BackfillRunner:
             "record_count": record_count,
             "canonical_counts": dict(canonical_counts),
             "raw_gcs_uri": raw_gcs_uri,
+            "raw_payload_bytes": raw_bytes,
         }
         event = EventLogEntry(
             event_id=_new_uuid(),

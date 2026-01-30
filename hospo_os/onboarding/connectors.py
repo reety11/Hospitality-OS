@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
-from typing import Any, Iterable, Mapping
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Iterable, Mapping, Sequence
 from uuid import uuid4
 
+from hospo_os.action_hub.alerts import ALERT_STATUS_NEW, Alert, AlertStore
+from hospo_os.audit_log import AuditLogEntry, AuditLogStore
+from hospo_os.auth.identity import IdentityStore
 from hospo_os.event_log import EventLogEntry, EventLogStore
 from hospo_os.onboarding.state_machine import build_connector_auth_idempotency_key
 from hospo_os.storage.secrets import SecretManager, SecretNotFoundError
+from hospo_os.telegram.client import TelegramClient
 
 CONNECTOR_OPENTABLE = "opentable"
 CONNECTOR_TOAST = "toast"
@@ -242,6 +246,11 @@ def run_daily_connector_health_checks(
     status_store: ConnectorStatusStore,
     read_client: ConnectorReadClient,
     tenant_ids: Iterable[str] | None = None,
+    audit_log: AuditLogStore | None = None,
+    alert_store: AlertStore | None = None,
+    identity_store: IdentityStore | None = None,
+    required_connectors_by_tenant: Mapping[str, Sequence[str]] | None = None,
+    telegram_client: TelegramClient | None = None,
     now_utc: datetime | None = None,
 ) -> list[ConnectorStatus]:
     now = now_utc or datetime.now(timezone.utc)
@@ -251,6 +260,7 @@ def run_daily_connector_health_checks(
         tenant_set = set(tenant_ids)
         records = [record for record in status_store.list_all() if record.tenant_id in tenant_set]
     updated: list[ConnectorStatus] = []
+    touched_tenants: set[str] = set()
     for record in records:
         refreshed = _run_health_check(
             tenant_id=record.tenant_id,
@@ -263,7 +273,185 @@ def run_daily_connector_health_checks(
             now=now,
         )
         updated.append(refreshed)
+        touched_tenants.add(refreshed.tenant_id)
+        _log_connector_health_check(audit_log=audit_log, status=refreshed, now=now)
+    for tenant_id in touched_tenants:
+        _maybe_alert_consecutive_failures(
+            audit_log=audit_log,
+            alert_store=alert_store,
+            identity_store=identity_store,
+            telegram_client=telegram_client,
+            status_store=status_store,
+            tenant_id=tenant_id,
+            required_connectors_by_tenant=required_connectors_by_tenant,
+            now=now,
+        )
     return updated
+
+
+def _log_connector_health_check(
+    *,
+    audit_log: AuditLogStore | None,
+    status: ConnectorStatus,
+    now: datetime,
+) -> None:
+    if audit_log is None:
+        return
+    audit_log.log(
+        AuditLogEntry(
+            tenant_id=status.tenant_id,
+            site_id=None,
+            actor_id=None,
+            action="onboarding_connector_health_check",
+            status="success" if status.status == CONNECTOR_STATUS_HEALTHY else "failed",
+            message=status.failure_reason,
+            created_at=now,
+            payload={
+                "connector_name": status.connector_name,
+                "external_account_id": status.external_account_id,
+                "status": status.status,
+                "failure_reason": status.failure_reason,
+                "last_success_at": status.last_success_at.isoformat()
+                if status.last_success_at
+                else None,
+                "last_checked_at": status.last_checked_at.isoformat(),
+            },
+        )
+    )
+
+
+def _maybe_alert_consecutive_failures(
+    *,
+    audit_log: AuditLogStore | None,
+    alert_store: AlertStore | None,
+    identity_store: IdentityStore | None,
+    telegram_client: TelegramClient | None,
+    status_store: ConnectorStatusStore,
+    tenant_id: str,
+    required_connectors_by_tenant: Mapping[str, Sequence[str]] | None,
+    now: datetime,
+) -> None:
+    if audit_log is None or alert_store is None or identity_store is None:
+        return
+    required = list((required_connectors_by_tenant or {}).get(tenant_id, ()))
+    if not required:
+        required = sorted(
+            {record.connector_name for record in status_store.list_for_tenant(tenant_id)}
+        )
+    if not required:
+        return
+    today = now.date()
+    yesterday = today - timedelta(days=1)
+    entries = [
+        entry
+        for entry in audit_log.list_all()
+        if entry.tenant_id == tenant_id and entry.action == "onboarding_connector_health_check"
+    ]
+    by_connector: dict[str, list[AuditLogEntry]] = {}
+    for entry in entries:
+        connector = (
+            entry.payload.get("connector_name") if isinstance(entry.payload, Mapping) else None
+        )
+        if isinstance(connector, str):
+            by_connector.setdefault(connector, []).append(entry)
+
+    provider = identity_store.find_first_by_role(
+        tenant_id=tenant_id,
+        role="provider_onboarding_admin",
+    )
+
+    for connector_name in required:
+        if _alert_already_sent(entries, connector_name, today):
+            continue
+        connector_entries = by_connector.get(connector_name, [])
+        if not _failed_on_day(connector_entries, yesterday):
+            continue
+        if not _failed_on_day(connector_entries, today):
+            continue
+        alert_id = f"onboarding_connector_health:{tenant_id}:{connector_name}:{today.isoformat()}"
+        alert = Alert(
+            tenant_id=tenant_id,
+            alert_id=alert_id,
+            site_id=None,
+            alert_type="onboarding.connector_health",
+            source_agent="onboarding",
+            severity="P1",
+            title=f"Required connector unhealthy: {connector_name}",
+            preview_lines=(
+                "Required connector failed health checks two days in a row.",
+                f"Connector: {connector_name}",
+            ),
+            data_updated_as_of=now,
+            evidence_refs=(),
+            status=ALERT_STATUS_NEW,
+            assigned_to_user_id=provider.telegram_user_id if provider else None,
+            created_at=now,
+            metadata={
+                "connector_name": connector_name,
+                "required_connectors": required,
+                "failure_days": [yesterday.isoformat(), today.isoformat()],
+            },
+        )
+        alert_store.create(alert)
+        _log_connector_health_alert(
+            audit_log=audit_log,
+            tenant_id=tenant_id,
+            connector_name=connector_name,
+            provider_id=provider.telegram_user_id if provider else None,
+            now=now,
+        )
+        if telegram_client and provider:
+            telegram_client.send_message(
+                chat_id=provider.telegram_user_id,
+                text=(
+                    f"🚨 P1 onboarding blocker: {connector_name} failed health checks on "
+                    f"{yesterday.isoformat()} and {today.isoformat()}. "
+                    "Please re-authenticate or investigate."
+                ),
+            )
+
+
+def _alert_already_sent(entries: Sequence[AuditLogEntry], connector_name: str, day: date) -> bool:
+    for entry in entries:
+        if entry.action != "onboarding_connector_health_alert":
+            continue
+        if entry.created_at.date() != day:
+            continue
+        payload = entry.payload if isinstance(entry.payload, Mapping) else {}
+        if payload.get("connector_name") == connector_name:
+            return True
+    return False
+
+
+def _failed_on_day(entries: Sequence[AuditLogEntry], day: date) -> bool:
+    day_entries = [entry for entry in entries if entry.created_at.date() == day]
+    if not day_entries:
+        return False
+    if any(entry.status == "success" for entry in day_entries):
+        return False
+    return any(entry.status == "failed" for entry in day_entries)
+
+
+def _log_connector_health_alert(
+    *,
+    audit_log: AuditLogStore,
+    tenant_id: str,
+    connector_name: str,
+    provider_id: str | None,
+    now: datetime,
+) -> None:
+    audit_log.log(
+        AuditLogEntry(
+            tenant_id=tenant_id,
+            site_id=None,
+            actor_id=provider_id,
+            action="onboarding_connector_health_alert",
+            status="success",
+            message="Required connector unhealthy two consecutive days",
+            created_at=now,
+            payload={"connector_name": connector_name},
+        )
+    )
 
 
 def _run_health_check(
