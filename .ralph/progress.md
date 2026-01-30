@@ -5,6 +5,46 @@ Started: Tue Jan 27 22:54:46 GMT 2026
 - (add reusable patterns here)
 
 ---
+## [2026-01-30 15:20:33] - ONB-012: BAU staff management: invite + deactivate flows (RBAC gated)
+Thread:
+Run: 20260130-150151-25253 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260130-150151-25253-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260130-150151-25253-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 071c9eb feat(onboarding): add staff invite/deactivate flows
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260130-150151-25253-1.md
+  - .ralph/.tmp/story-20260130-150151-25253-1.json
+  - .ralph/.tmp/story-20260130-150151-25253-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260130-143913-18586-iter-1.log
+  - .ralph/runs/run-20260130-143913-18586-iter-1.md
+  - .ralph/runs/run-20260130-150151-25253-iter-1.log
+  - hospo_os/action_hub/reminders.py
+  - hospo_os/action_hub/telegram_alerts.py
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/cadence_engine/telegram_inbound.py
+  - hospo_os/onboarding/telegram_onboarding.py
+  - hospo_os/tests/test_action_hub_reminders.py
+  - hospo_os/tests/test_onboarding_staff_management.py
+  - ralph/prd_onboarding_v0.1.2_loop.json
+- What was implemented
+  - Added /invite_staff and /deactivate_staff flows with RBAC gating, audit logging, and onboarding events.
+  - Generated time-limited Telegram deep links for staff invites using onboarding config defaults.
+  - Prevented DMs and reminder delivery to deactivated users; guarded alert task assignments.
+  - Added tests for staff invite/deactivate flows and inactive-assignee digest suppression.
+- **Learnings for future iterations:**
+  - Patterns discovered: leverage IdentityStore active bindings to gate assignments and reminders.
+  - Gotchas encountered: ruff enforces 100-char line limits in audit payloads.
+  - Useful context: onboarding config supplies invite TTL/single-use defaults.
+---
 ## [2026-01-27 23:03:06] - AH-001: Action Hub scaffold + healthcheck + validation harness (v0.2)
 Thread: 
 Run: 20260127-225919-42730 (iteration 1)
