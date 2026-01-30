@@ -1712,3 +1712,46 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: ruff format enforcement requires formatting new files.
   - Useful context: run logs update on each command; stage them after final validation.
 ---
+
+## [2026-01-30 16:05:51] - ONB-014: Docs & registry updates (append-only) for onboarding agent
+Thread: 
+Run: 20260130-155718-43308 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260130-155718-43308-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260130-155718-43308-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 7137d1e docs(onboarding): update onboarding docs
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260130-152303-32321-iter-1.log
+  - .ralph/runs/run-20260130-152303-32321-iter-1.md
+  - .ralph/runs/run-20260130-155718-43308-iter-1.log
+  - .ralph/.tmp/prompt-20260130-155718-43308-1.md
+  - .ralph/.tmp/story-20260130-155718-43308-1.json
+  - .ralph/.tmp/story-20260130-155718-43308-1.md
+  - docs/agent_registry.md
+  - docs/agent_registry.yaml
+  - docs/decisions_log.md
+  - docs/decisions_log.yaml
+  - docs/event_taxonomy.md
+  - docs/event_taxonomy.yaml
+  - docs/master_feature_ledger.md
+  - docs/notifications_policy.md
+  - docs/rbac_matrix.md
+  - docs/requirements_traceability.md
+  - ralph/prd_onboarding_v0.1.2_loop.json
+- What was implemented
+  - Added decisions D-078/D-079 to codify onboarding Telegram-first channel override and registry support.
+  - Appended onboarding operational events and channel overrides in registry, taxonomy, and traceability ledgers.
+  - Updated RBAC and notifications policy for provider onboarding admin workflows.
+- **Learnings for future iterations:**
+  - Patterns discovered: keep onboarding documentation append-only across registry, taxonomy, and traceability files.
+  - Gotchas encountered: Ralph run logs and .tmp files update during execution; include them before final commit.
+  - Useful context: onboarding events span connector auth/backfill, group binding, gate outcomes, and activation.
+---
