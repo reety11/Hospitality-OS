@@ -6,6 +6,7 @@ from typing import Any, Mapping, Sequence
 from uuid import uuid4
 
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore, InMemoryAuditLogStore
+from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
 
 RUN_STATUS_IN_PROGRESS = "in_progress"
 RUN_STATUS_COMPLETED = "completed"
@@ -390,6 +391,8 @@ class OnboardingService:
         site_store: SiteStore,
         config_store: OnboardingConfigDraftStore,
         audit_log: AuditLogStore,
+        event_store: EventLogStore | None = None,
+        gate_runner: Any | None = None,
     ) -> None:
         self._run_store = run_store
         self._gate_store = gate_store
@@ -397,6 +400,8 @@ class OnboardingService:
         self._site_store = site_store
         self._config_store = config_store
         self._audit_log = audit_log
+        self._event_store = event_store
+        self._gate_runner = gate_runner
 
     def create_run(
         self,
@@ -693,6 +698,50 @@ class OnboardingService:
             )
         return ConfigDraftResult(draft=draft)
 
+    def get_gate_run(self, *, tenant_id: str, gate_run_id: str) -> OnboardingGateRun | None:
+        return self._gate_store.get(tenant_id, gate_run_id)
+
+    def run_cleanroom_gate(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str,
+        onboarding_run_id: str | None,
+        gate_run_id: str | None,
+        actor_id: str | None,
+        idempotency_key: str | None = None,
+        now: datetime | None = None,
+    ) -> OnboardingGateRunResult:
+        if not self._gate_runner:
+            raise ValueError("Cleanroom gate runner unavailable")
+        resolved_now = now or datetime.now(timezone.utc)
+        if idempotency_key:
+            existing = self._gate_store.find_by_idempotency_key(tenant_id, idempotency_key)
+            if existing:
+                return OnboardingGateRunResult(gate_run=existing, created=False)
+        if gate_run_id:
+            existing_by_id = self._gate_store.get(tenant_id, gate_run_id)
+            if existing_by_id:
+                return OnboardingGateRunResult(gate_run=existing_by_id, created=False)
+        resolved_gate_id = gate_run_id or str(uuid4())
+        outcome = self._gate_runner.run(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            gate_run_id=resolved_gate_id,
+            now=resolved_now,
+        )
+        status = outcome.status if isinstance(outcome.status, str) else "failed"
+        return self.run_gate(
+            tenant_id=tenant_id,
+            onboarding_run_id=onboarding_run_id,
+            gate_run_id=resolved_gate_id,
+            status=status,
+            report=outcome.report,
+            actor_id=actor_id,
+            idempotency_key=idempotency_key,
+            now=resolved_now,
+        )
+
     def run_gate(
         self,
         *,
@@ -757,6 +806,7 @@ class OnboardingService:
                 actor_id=actor_id,
                 now=resolved_now,
             )
+        self._emit_gate_event(gate_run, resolved_now)
         return OnboardingGateRunResult(gate_run=gate_run, created=True)
 
     def activate(
@@ -833,6 +883,33 @@ class OnboardingService:
             raise ValueError("Onboarding run not found")
         return run
 
+    def _emit_gate_event(self, gate_run: OnboardingGateRun, now: datetime) -> None:
+        if not self._event_store:
+            return
+        status_value = gate_run.status.lower()
+        event_type = (
+            "onboarding.gate.passed" if status_value == "passed" else "onboarding.gate.failed"
+        )
+        event = EventLogEntry(
+            event_id=str(uuid4()),
+            event_type=event_type,
+            occurred_at=now,
+            received_at=now,
+            tenant_id=gate_run.tenant_id,
+            site_id=None,
+            source_system="onboarding",
+            source_record_id=gate_run.gate_run_id,
+            correlation_id=gate_run.gate_run_id,
+            idempotency_key=f"{gate_run.tenant_id}:{gate_run.gate_run_id}",
+            payload={
+                "gate_run_id": gate_run.gate_run_id,
+                "onboarding_run_id": gate_run.onboarding_run_id,
+                "status": gate_run.status,
+                "report": gate_run.report,
+            },
+        )
+        self._event_store.record(event)
+
     def _log_audit(
         self,
         *,
@@ -858,7 +935,11 @@ class OnboardingService:
         self._audit_log.log(entry)
 
 
-def build_default_onboarding_service() -> OnboardingService:
+def build_default_onboarding_service(
+    *,
+    event_store: EventLogStore | None = None,
+    gate_runner: Any | None = None,
+) -> OnboardingService:
     return OnboardingService(
         run_store=InMemoryOnboardingRunStore(),
         gate_store=InMemoryOnboardingGateRunStore(),
@@ -866,4 +947,6 @@ def build_default_onboarding_service() -> OnboardingService:
         site_store=InMemorySiteStore(),
         config_store=InMemoryOnboardingConfigDraftStore(),
         audit_log=InMemoryAuditLogStore(),
+        event_store=event_store or InMemoryEventLogStore(),
+        gate_runner=gate_runner,
     )

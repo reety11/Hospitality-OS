@@ -229,6 +229,13 @@ def _validate_group_permissions(
     return checks, errors
 
 
+def validate_group_permissions(
+    telegram_client: TelegramClient,
+    chat_id: str,
+) -> tuple[dict[str, bool], dict[str, str]]:
+    return _validate_group_permissions(telegram_client, chat_id)
+
+
 class TelegramOnboardingService:
     def __init__(
         self,

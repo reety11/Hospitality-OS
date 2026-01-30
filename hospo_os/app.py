@@ -35,6 +35,8 @@ from hospo_os.cadence_engine.telegram_inbound import (
     CadenceTelegramWebhookPayloadError,
     build_default_cadence_telegram_handler,
 )
+from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
+from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
 from hospo_os.onboarding.state_machine import OnboardingService, build_default_onboarding_service
 
 
@@ -71,6 +73,7 @@ def create_app(
     forecast_service: ForecastService | None = None,
     cadence_prompt_log_store: CadencePromptLogStore | None = None,
     onboarding_service: OnboardingService | None = None,
+    gate_runner: CleanroomGateRunner | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Hospo-OS", version="0.1.0")
     handler = telegram_handler or build_default_telegram_handler()
@@ -113,7 +116,17 @@ def create_app(
             audit_log=getattr(cadence_handler, "_audit_log", None),
         )
     )
-    app.state.onboarding_service = onboarding_service or build_default_onboarding_service()
+    resolved_onboarding_service = onboarding_service
+    if resolved_onboarding_service is None:
+        connector_status_store = InMemoryConnectorStatusStore()
+        resolved_gate_runner = gate_runner or CleanroomGateRunner(
+            connector_status_store=connector_status_store,
+            telegram_client=getattr(handler, "_telegram_client", None),
+        )
+        resolved_onboarding_service = build_default_onboarding_service(
+            gate_runner=resolved_gate_runner
+        )
+    app.state.onboarding_service = resolved_onboarding_service
 
     @app.get("/healthz")
     def healthz() -> dict:
@@ -431,23 +444,59 @@ def create_app(
         service = app.state.onboarding_service
         payload = await request.json()
         tenant_id = _require_str(payload, "tenant_id")
+        site_id = _optional_str(payload.get("site_id"))
         onboarding_run_id = _optional_str(payload.get("onboarding_run_id"))
         gate_run_id = _optional_str(payload.get("gate_run_id"))
         actor_id = _optional_str(payload.get("actor_id"))
-        status = _require_str(payload, "status")
+        status = _optional_str(payload.get("status"))
         report = payload.get("report")
-        if report is not None and not isinstance(report, dict):
-            raise HTTPException(status_code=400, detail="Invalid report")
-        result = service.run_gate(
-            tenant_id=tenant_id,
-            onboarding_run_id=onboarding_run_id,
-            gate_run_id=gate_run_id,
-            status=status,
-            report=report,
-            actor_id=actor_id,
-            idempotency_key=_optional_str(payload.get("idempotency_key")),
-        )
+        idempotency_key = _optional_str(payload.get("idempotency_key"))
+        if status:
+            if report is not None and not isinstance(report, dict):
+                raise HTTPException(status_code=400, detail="Invalid report")
+            result = service.run_gate(
+                tenant_id=tenant_id,
+                onboarding_run_id=onboarding_run_id,
+                gate_run_id=gate_run_id,
+                status=status,
+                report=report,
+                actor_id=actor_id,
+                idempotency_key=idempotency_key,
+            )
+        else:
+            if report is not None:
+                raise HTTPException(status_code=400, detail="Report requires status")
+            if not site_id:
+                raise HTTPException(status_code=400, detail="Missing site_id for gate run")
+            try:
+                result = service.run_cleanroom_gate(
+                    tenant_id=tenant_id,
+                    site_id=site_id,
+                    onboarding_run_id=onboarding_run_id,
+                    gate_run_id=gate_run_id,
+                    actor_id=actor_id,
+                    idempotency_key=idempotency_key,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         return result.as_dict()
+
+    @app.get("/onboarding/gate/report", response_class=HTMLResponse)
+    def onboarding_gate_report(tenant_id: str, gate_run_id: str) -> HTMLResponse:
+        service = app.state.onboarding_service
+        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
+        if not gate_run:
+            raise HTTPException(status_code=404, detail="Gate run not found")
+        html = render_gate_report_html(gate_run.report)
+        return HTMLResponse(html)
+
+    @app.get("/onboarding/gate/report.json")
+    def onboarding_gate_report_json(tenant_id: str, gate_run_id: str) -> dict:
+        service = app.state.onboarding_service
+        gate_run = service.get_gate_run(tenant_id=tenant_id, gate_run_id=gate_run_id)
+        if not gate_run:
+            raise HTTPException(status_code=404, detail="Gate run not found")
+        return gate_run.as_dict()
 
     @app.post("/onboarding/activate")
     async def onboarding_activate(request: Request) -> dict:
