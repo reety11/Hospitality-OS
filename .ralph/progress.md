@@ -1818,3 +1818,37 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: dev-browser generates profiles/tmp files; clean before commit.
   - Useful context: run logs keep changing during execution; stage after progress log.
 ---
+## [2026-01-31 12:30:39] - OM-001: Org Memory scaffold + healthcheck + linting
+Thread: 
+Run: 20260131-121936-63437 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-121936-63437-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-121936-63437-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: f6ddd24 feat(org-memory): add org memory scaffold
+- Post-commit status: .ralph/runs/run-20260131-121936-63437-iter-1.log
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260131-121936-63437-1.md
+  - .ralph/.tmp/story-20260131-121936-63437-1.json
+  - .ralph/.tmp/story-20260131-121936-63437-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260131-113444-55688-iter-1.log
+  - .ralph/runs/run-20260131-113444-55688-iter-1.md
+  - .ralph/runs/run-20260131-121936-63437-iter-1.log
+  - hospo_os/org_memory/README.md
+  - hospo_os/org_memory/__init__.py
+  - ralph/prd_onboarding_v0.1.2_loop.json
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented
+  - Added org_memory package scaffold with mission/non-goals README.
+  - Verified existing /healthz route returns {"ok": true}.
+  - Confirmed org_memory agent registration already present in docs/agent_registry.yaml.
+- **Learnings for future iterations:**
+  - Patterns discovered: keep Org Memory documentation aligned with evidence-only intent.
+  - Gotchas encountered: run logs update on every command, so commit after progress updates.
+  - Useful context: healthz already exists in hospo_os/app.py for baseline checks.
+---

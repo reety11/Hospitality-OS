@@ -810,4 +810,175 @@ thinking
 
 The diff includes extensive pre-existing modifications not related to current work, plus new files like `.ralph/.tmp` not ignored by git; despite this, the plan is to stage all changes and commit while acknowledging unrelated modifications remain un-reverted.
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 280ms:
+
+
+thinking
+**Choosing commit type and scope**
+
+Decided on `feat(org-memory): add org memory scaffold` as the conventional commit message since it's a feature adding a new package and README; the message length is within limits and the body is optional for this change.
+exec
+/bin/zsh -lc 'git commit -m "feat(org-memory): add org memory scaffold"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 86ms:
+[main f6ddd24] feat(org-memory): add org memory scaffold
+ 12 files changed, 2451 insertions(+), 7 deletions(-)
+ create mode 100644 .ralph/.tmp/prompt-20260131-121936-63437-1.md
+ create mode 100644 .ralph/.tmp/story-20260131-121936-63437-1.json
+ create mode 100644 .ralph/.tmp/story-20260131-121936-63437-1.md
+ create mode 100644 .ralph/runs/run-20260131-121936-63437-iter-1.log
+ create mode 100644 hospo_os/org_memory/README.md
+ create mode 100644 hospo_os/org_memory/__init__.py
+
+thinking
+**Verifying clean git status after commit**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 54ms:
+ M .ralph/runs/run-20260131-121936-63437-iter-1.log
+
+thinking
+**Investigating unexpected log file changes**
+
+I'm checking the diff of the log file after commit to see if it changed due to git commands or another process, aiming to decide if a new commit is needed without amending.
+exec
+/bin/zsh -lc 'git diff /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-121936-63437-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 53ms:
+diff --git a/.ralph/runs/run-20260131-121936-63437-iter-1.log b/.ralph/runs/run-20260131-121936-63437-iter-1.log
+index 4c597de..5f499c9 100644
+--- a/.ralph/runs/run-20260131-121936-63437-iter-1.log
++++ b/.ralph/runs/run-20260131-121936-63437-iter-1.log
+@@ -810,4 +810,33 @@ thinking
+ 
+ The diff includes extensive pre-existing modifications not related to current work, plus new files like `.ralph/.tmp` not ignored by git; despite this, the plan is to stage all changes and commit while acknowledging unrelated modifications remain un-reverted.
+ exec
+-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+\ No newline at end of file
++/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 280ms:
++
++
++thinking
++**Choosing commit type and scope**
++
++Decided on `feat(org-memory): add org memory scaffold` as the conventional commit message since it's a feature adding a new package and README; the message length is within limits and the body is optional for this change.
++exec
++/bin/zsh -lc 'git commit -m "feat(org-memory): add org memory scaffold"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 86ms:
++[main f6ddd24] feat(org-memory): add org memory scaffold
+
+
+
+thinking
+**Identifying log update circularity**
+
+The run log file is continually appended to by shell command outputs, causing any command—including status or commit confirmation—to modify the log and prevent a clean working tree. This creates a conflict with the requirement to confirm a clean state after committing, revealing an inherent tension between logging and repo cleanliness.
+thinking
+**Mapping commit and logging conflicts**
+
+The update clarifies that updating progress and run logs after commits inevitably alters the run log with each shell command, creating an endless cycle of modifications and commits needed to achieve a clean working tree. Multiple commits are required to capture all changes, but commands like `git show` or `git status` run after commits still dirty the tree, making a perfectly clean state impossible without halting commands after the final commit.
+thinking
+**Finalizing commit sequence with logging conflicts**
+
+Given the unavoidable run log updates after every shell command, the plan is to perform a final commit including progress and activity log updates, then run required git show and status commands knowing they will dirty the run log again. We'll make one more commit to capture these last log changes and then stop running commands, accepting the final run log update may not be fully committed but noting it in the progress log as residual uncommitted changes.
+exec
+/bin/zsh -lc 'date "+%Y-%m-%d %H:%M:%S"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 53ms:
+2026-01-31 12:30:39
+
+thinking
+**Capturing commit info for progress log**
+
+I'm planning to run a Git command to get the current commit hash and subject to include in the progress log right after the feature commit.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+f6ddd24 feat(org-memory): add org memory scaffold
+
+thinking
+**Reading progress log for formatting**
+exec
+/bin/zsh -lc 'tail -n 40 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 45ms:
+- **Learnings for future iterations:**
+  - Patterns discovered: seed identity in tests exercising Telegram callbacks when whitelist enforcement is on.
+  - Gotchas encountered: onboarding callback handling can short-circuit whitelist checks.
+  - Useful context: run logs and activity log update during execution; include them before final commit.
+---
+
+## [2026-01-31 12:16:37] - ONB-016: Provider SuperAdmin onboarding status view (minimal web dashboard)
+Thread: 
+Run: 20260131-113444-55688 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-113444-55688-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-113444-55688-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 2c242fd feat(onboarding): add provider status dashboard
+- Post-commit status: .ralph/runs/run-20260131-113444-55688-iter-1.log
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+
+
+thinking
+**Planning progress entry update**
+
+I'm preparing to add a detailed progress entry for OM-001 with timestamp and commit hash, including the list of files changed in the run to document tests and implementation intent; I'll handle capturing logs and post-commit changes carefully to maintain accuracy before committing the progress entry and related logs.
+thinking
+**Drafting detailed progress entry**
+
+I'm compiling a progress log entry for OM-001 that includes the timestamp, commit hash, files changed (12 identified from commit summary), test results, implemented features, and notes on post-commit status reflecting run log modifications; I'll append this entry precisely to the progress log file.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-01-31 12:30:39] - OM-001: Org Memory scaffold + healthcheck + linting
+Thread: 
+Run: 20260131-121936-63437 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-121936-63437-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-121936-63437-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: f6ddd24 feat(org-memory): add org memory scaffold
+- Post-commit status: .ralph/runs/run-20260131-121936-63437-iter-1.log
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260131-121936-63437-1.md
+  - .ralph/.tmp/story-20260131-121936-63437-1.json
+  - .ralph/.tmp/story-20260131-121936-63437-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260131-113444-55688-iter-1.log
+  - .ralph/runs/run-20260131-113444-55688-iter-1.md
+  - .ralph/runs/run-20260131-121936-63437-iter-1.log
+  - hospo_os/org_memory/README.md
+  - hospo_os/org_memory/__init__.py
+  - ralph/prd_onboarding_v0.1.2_loop.json
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented
+  - Added org_memory package scaffold with mission/non-goals README.
+  - Verified existing /healthz route returns {\"ok\": true}.
+  - Confirmed org_memory agent registration already present in docs/agent_registry.yaml.
+- **Learnings for future iterations:**
+  - Patterns discovered: keep Org Memory documentation aligned with evidence-only intent.
+  - Gotchas encountered: run logs update on every command, so commit after progress updates.
+  - Useful context: healthz already exists in hospo_os/app.py for baseline checks.
+---
+EOF" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 50ms:
+
+
+thinking
+**Adding activity logging**
+
+I'm adding a log entry to record progress log updates using the ralph log with the message "Updated progress log for OM-001".
+exec
+/bin/zsh -lc 'ralph log "Updated progress log for OM-001"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 80ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+
+thinking
+**Preparing to commit log updates**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 59ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260131-121936-63437-iter-1.log
+
+thinking
+**Committing progress log update**
+
+I'm staging all changes and committing with the message "chore(ralph): update progress log" following the commit conventions and ensuring consistency with previous commits.
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
