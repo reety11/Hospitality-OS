@@ -1951,3 +1951,41 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: ruff E501 triggers in long conditions; wrap with parentheses.
   - Useful context: org_memory raw docs use HOSPO_GCS_RAW_BUCKET by default.
 ---
+## [2026-01-31 14:09:56] - OM-005: Deterministic text extraction + chunking pipeline
+Thread: 
+Run: 20260131-133225-74934 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-133225-74934-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-133225-74934-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 8b880e3 feat(org-memory): add doc chunking pipeline
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest -k org_memory_chunking -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260131-133225-74934-1.md
+  - .ralph/.tmp/story-20260131-133225-74934-1.json
+  - .ralph/.tmp/story-20260131-133225-74934-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260131-130803-71776-iter-1.log
+  - .ralph/runs/run-20260131-130803-71776-iter-1.md
+  - .ralph/runs/run-20260131-133225-74934-iter-1.log
+  - hospo_os/org_memory/chunking.py
+  - hospo_os/org_memory/documents.py
+  - hospo_os/tests/test_org_memory_chunking.py
+  - pyproject.toml
+  - ralph/prd_org_memory_v0.1.1_loop.json
+  - requirements.txt
+- What was implemented
+  - Added deterministic extraction for PDF/DOCX/markdown plus chunking with stable IDs and ingestion failure events.
+  - Added in-memory chunk store and tests for chunking behavior and failure handling.
+  - Updated dependencies for document parsing.
+- **Learnings for future iterations:**
+  - Patterns discovered: keep chunk IDs hash-based for deterministic re-runs.
+  - Gotchas encountered: ruff E501 triggers on long f-strings; wrap in parentheses.
+  - Useful context: extraction errors should flip document status and emit failure events.
+---
