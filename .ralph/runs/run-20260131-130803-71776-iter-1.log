@@ -2504,4 +2504,112 @@ index 940619a313af17787f9509ff20f67b6e7480eb0e..562b942270b744ea450e8c05899860f4
 thinking
 **Finalizing commit and stopping tool commands**
 exec
-/bin/zsh -lc 'git add .ralph/runs/run-20260131-130803-71776-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/runs/run-20260131-130803-71776-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 44ms:
+
+file update:
+diff --git a/hospo_os/org_memory/documents.py b/hospo_os/org_memory/documents.py
+index 940619a313af17787f9509ff20f67b6e7480eb0e..562b942270b744ea450e8c05899860f4a06c287e
+--- a/hospo_os/org_memory/documents.py
++++ b/hospo_os/org_memory/documents.py
+@@ -84,7 +84,11 @@
+ 
+     def find_active_by_sha256(self, tenant_id: str, sha256: str) -> OrgMemoryDocumentRecord | None:
+         for record in self._records.values():
+-            if record.tenant_id == tenant_id and record.sha256 == sha256 and record.deleted_at is None:
++            if (
++                record.tenant_id == tenant_id
++                and record.sha256 == sha256
++                and record.deleted_at is None
++            ):
+                 return record
+         return None
+ 
+
+
+thinking
+**Committing changes**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): finalize run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 71ms:
+[main bce1a5f] chore(ralph): finalize run log
+ 1 file changed, 283 insertions(+)
+file update:
+diff --git a/hospo_os/org_memory/documents.py b/hospo_os/org_memory/documents.py
+index 940619a313af17787f9509ff20f67b6e7480eb0e..562b942270b744ea450e8c05899860f4a06c287e
+--- a/hospo_os/org_memory/documents.py
++++ b/hospo_os/org_memory/documents.py
+@@ -84,7 +84,11 @@
+ 
+     def find_active_by_sha256(self, tenant_id: str, sha256: str) -> OrgMemoryDocumentRecord | None:
+         for record in self._records.values():
+-            if record.tenant_id == tenant_id and record.sha256 == sha256 and record.deleted_at is None:
++            if (
++                record.tenant_id == tenant_id
++                and record.sha256 == sha256
++                and record.deleted_at is None
++            ):
+                 return record
+         return None
+ 
+
+
+
+thinking
+**Summarizing final state and next steps**
+
+No more tool calls will run, so I'll note the last clean status check was before final log sync commit and references commit hashes. The final response will summarize changes, tests with results, multiple commits, file references, and review outcomes.
+thinking
+**Preparing final detailed summary**
+
+I'll craft a plain-text final response with bullet points covering the new org memory document helpers and tests, verification steps with passed test commands, review of security/performance/regression, multiple commit references, and note that git status wasn't rerun after final log sync to avoid log changes. The response will end with the completion signal `<promise>COMPLETE</promise>`.
+codex
+Added Org Memory raw doc storage with deterministic GCS paths, sha256/version tracking, and private ACL enforcement plus role-checked signed URL generation in `hospo_os/org_memory/documents.py`. Added org_memory_gcs tests for path contract, dedupe/versioning, and access control in `hospo_os/tests/test_org_memory_gcs.py`.
+
+- Verification:
+  - `pytest -k org_memory_gcs` -> PASS
+  - `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py` -> PASS
+  - `./scripts/validate.sh` -> PASS
+- Security/perf/regression review: private ACLs enforced, signed URLs gated by roles/service account, no new heavy loops or regressions.
+
+Commits:
+- `8f41cba feat(org-memory): add gcs doc storage contract`
+- `6b3b0e6 chore(ralph): update run logs`
+- `e67ef16 chore(ralph): sync run log`
+- `bce1a5f chore(ralph): finalize run log`
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/hospo_os/org_memory/documents.py b/hospo_os/org_memory/documents.py
+index 940619a313af17787f9509ff20f67b6e7480eb0e..562b942270b744ea450e8c05899860f4a06c287e
+--- a/hospo_os/org_memory/documents.py
++++ b/hospo_os/org_memory/documents.py
+@@ -84,7 +84,11 @@
+ 
+     def find_active_by_sha256(self, tenant_id: str, sha256: str) -> OrgMemoryDocumentRecord | None:
+         for record in self._records.values():
+-            if record.tenant_id == tenant_id and record.sha256 == sha256 and record.deleted_at is None:
++            if (
++                record.tenant_id == tenant_id
++                and record.sha256 == sha256
++                and record.deleted_at is None
++            ):
+                 return record
+         return None
+ 
+
+tokens used
+120,866
+Added Org Memory raw doc storage with deterministic GCS paths, sha256/version tracking, and private ACL enforcement plus role-checked signed URL generation in `hospo_os/org_memory/documents.py`. Added org_memory_gcs tests for path contract, dedupe/versioning, and access control in `hospo_os/tests/test_org_memory_gcs.py`.
+
+- Verification:
+  - `pytest -k org_memory_gcs` -> PASS
+  - `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py` -> PASS
+  - `./scripts/validate.sh` -> PASS
+- Security/perf/regression review: private ACLs enforced, signed URLs gated by roles/service account, no new heavy loops or regressions.
+
+Commits:
+- `8f41cba feat(org-memory): add gcs doc storage contract`
+- `6b3b0e6 chore(ralph): update run logs`
+- `e67ef16 chore(ralph): sync run log`
+- `bce1a5f chore(ralph): finalize run log`
+
+<promise>COMPLETE</promise>

@@ -51,6 +51,9 @@ class OrgMemoryDocumentStore:
     def add(self, record: OrgMemoryDocumentRecord) -> OrgMemoryDocumentRecord:
         raise NotImplementedError
 
+    def update(self, record: OrgMemoryDocumentRecord) -> OrgMemoryDocumentRecord:
+        raise NotImplementedError
+
     def list_for_tenant(self, tenant_id: str) -> list[OrgMemoryDocumentRecord]:
         raise NotImplementedError
 
@@ -69,6 +72,13 @@ class InMemoryOrgMemoryDocumentStore(OrgMemoryDocumentStore):
         key = (record.tenant_id, record.doc_id, record.version)
         if key in self._records:
             raise ValueError("Document version already exists")
+        self._records[key] = record
+        return record
+
+    def update(self, record: OrgMemoryDocumentRecord) -> OrgMemoryDocumentRecord:
+        key = (record.tenant_id, record.doc_id, record.version)
+        if key not in self._records:
+            raise KeyError("Document version does not exist")
         self._records[key] = record
         return record
 
