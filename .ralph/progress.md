@@ -1755,3 +1755,31 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Ralph run logs and .tmp files update during execution; include them before final commit.
   - Useful context: onboarding events span connector auth/backfill, group binding, gate outcomes, and activation.
 ---
+## [2026-01-31 11:27] - ONB-015: Admin staff invites: /invite_staff, /revoke_invite, /deactivate_user (whitelist enforcement)
+Thread: 
+Run: 20260131-111441-51885 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-111441-51885-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-111441-51885-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: be1176c fix(onboarding): enforce callback whitelist checks
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260131-111441-51885-iter-1.log
+  - hospo_os/onboarding/telegram_onboarding.py
+  - hospo_os/tests/test_action_hub_telegram_confirmation.py
+  - hospo_os/tests/test_cadence_engine_telegram_inbound.py
+  - hospo_os/tests/test_onboarding_telegram_start.py
+- What was implemented
+  - Enforced onboarding callback whitelist checks for group confirmations.
+  - Added coverage for unbound callback handling and seeded identities for whitelist-gated flows.
+- **Learnings for future iterations:**
+  - Patterns discovered: seed identity in tests exercising Telegram callbacks when whitelist enforcement is on.
+  - Gotchas encountered: onboarding callback handling can short-circuit whitelist checks.
+  - Useful context: run logs and activity log update during execution; include them before final commit.
+---
