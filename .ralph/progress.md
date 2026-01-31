@@ -1884,3 +1884,36 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Schema pointer validation happens at tenant/site schema load, so invalid agent versions fail early.
   - Run logs update on each command; stage them with progress updates.
 ---
+## [2026-01-31 13:03:23] - OM-003: BigQuery tables + migrations for org_memory core model
+Thread: 
+Run: 20260131-124354-68209 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-124354-68209-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-124354-68209-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 6e246cc chore(ralph): update run log
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest -k org_memory_tables -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260131-124354-68209-1.md
+  - .ralph/.tmp/story-20260131-124354-68209-1.json
+  - .ralph/.tmp/story-20260131-124354-68209-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260131-123255-65437-iter-1.log
+  - .ralph/runs/run-20260131-123255-65437-iter-1.md
+  - .ralph/runs/run-20260131-124354-68209-iter-1.log
+  - hospo_os/org_memory/bq.py
+  - hospo_os/tests/test_org_memory_tables.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented
+  - Added org_memory BigQuery table definitions with PRD-aligned partitions and keys.
+  - Added contract tests validating table registry, partitioning, and merge keys.
+- **Learnings for future iterations:**
+  - Patterns discovered: align org_memory table keys to PRD key_fields for contract tests.
+  - Gotchas encountered: run logs update on each command; stage them with progress updates.
+  - Useful context: PRD specifies partitioning but no clustering for org_memory tables.
+---
