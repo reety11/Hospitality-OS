@@ -5987,4 +5987,787 @@ index 3c268318e1eb685209dff0fdcd21783fc6a8db87..60bbd659a5b4ec2e032a743a15a2968c
 thinking
 **Preparing to commit logging changes**
 exec
-/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260131-111441-51885-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260131-111441-51885-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 66ms:
+
+file update:
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index e38ae37dc71990363d23de9a63bf905a29d94915..db99f802fa1077b73bc9bc32a97e19c402799fb4
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -478,6 +478,10 @@
+             )
+         if not telegram_user_id:
+             return {"status": "ignored", "reason": "missing_user"}
++        try:
++            self._identity_store.require_binding(tenant_id, telegram_user_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
+         site_id, group_type = parsed
+         confirmed_at = datetime.now(timezone.utc)
+         confirmed = self._group_invites.confirm(
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 30fcd69d10743dc47bb5f59b7ac40a3bd57f113f..6241a619c9c589dcc538c6f7ef80f5d7c009a5bd
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -19,6 +19,25 @@
+ from hospo_os.telegram.client import InMemoryTelegramClient
+ 
+ 
++def _seed_identity(
++    identity: IdentityStore,
++    *,
++    tenant_id: str,
++    telegram_user_id: str,
++    hospo_user_id: str,
++    roles: tuple[str, ...],
++    site_ids: tuple[str, ...],
++) -> None:
++    identity.issue_invite(
++        token="invite-token",
++        tenant_id=tenant_id,
++        roles=roles,
++        site_ids=site_ids,
++        created_by="system",
++    )
++    identity.claim_invite("invite-token", telegram_user_id, hospo_user_id)
++
++
+ def _telegram_update(
+     update_id: int,
+     message_id: int,
+@@ -125,6 +144,14 @@
+         edit_sessions=edit_sessions,
+         policy_provider=_policy_provider,
+     )
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
+     bindings.bind(
+         tenant_id="tenant-1",
+         provider="telegram",
+diff --git a/hospo_os/tests/test_cadence_engine_telegram_inbound.py b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+index dc8b8e3826631846ba39e0e631fe3209c6cda6c5..c1087be2b1b034cda66412bbb27843436e8a8528
+--- a/hospo_os/tests/test_cadence_engine_telegram_inbound.py
++++ b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+@@ -334,7 +334,15 @@
+ 
+ 
+ def test_callback_query_private_chat_records_message() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
++    client, _gcs, store, identity, _bindings, _audit_log, _telegram = _build_client()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
+     update = _telegram_callback_update(901, "cb-2", chat_type="private", chat_id=42)
+ 
+     response = client.post(
+diff --git a/hospo_os/tests/test_onboarding_telegram_start.py b/hospo_os/tests/test_onboarding_telegram_start.py
+index 3c268318e1eb685209dff0fdcd21783fc6a8db87..60bbd659a5b4ec2e032a743a15a2968cc33d0e92
+--- a/hospo_os/tests/test_onboarding_telegram_start.py
++++ b/hospo_os/tests/test_onboarding_telegram_start.py
+@@ -8,6 +8,7 @@
+ from hospo_os.auth.identity import IdentityStore, InviteError
+ from hospo_os.event_log import InMemoryEventLogStore
+ from hospo_os.onboarding.telegram_onboarding import (
++    GroupInviteStatus,
+     InMemoryGroupInviteStore,
+     TelegramOnboardingService,
+     build_group_confirm_callback,
+@@ -123,3 +124,45 @@
+     assert confirm["status"] == "confirmed"
+     confirmed_invites = invite_store.list_for_user("tenant-1", "42")
+     assert any(invite.confirmed_at is not None for invite in confirmed_invites)
++
++
++def test_callback_ignored_for_unbound_user() -> None:
++    identity = IdentityStore()
++    telegram = InMemoryTelegramClient()
++    audit_log = InMemoryAuditLogStore()
++    event_log = InMemoryEventLogStore()
++    invite_store = InMemoryGroupInviteStore()
++    invite_store.record(
++        GroupInviteStatus(
++            tenant_id="tenant-1",
++            site_id="site-1",
++            telegram_user_id="ghost",
++            group_type="site_managers",
++            chat_id="-1001",
++            invite_link="https://t.me/joinchat/ghost",
++            sent_at=datetime.now(timezone.utc),
++        )
++    )
++    service = TelegramOnboardingService(
++        identity_store=identity,
++        audit_log=audit_log,
++        event_store=event_log,
++        telegram_client=telegram,
++        config_provider=_config_provider,
++        group_invite_store=invite_store,
++    )
++
++    callback_data = build_group_confirm_callback("site-1", "site_managers")
++    result = service.handle_callback(
++        tenant_id="tenant-1",
++        telegram_user_id="ghost",
++        callback_data=callback_data,
++        chat_id="ghost",
++    )
++
++    assert result is not None
++    assert result["status"] == "ignored"
++    assert result["reason"] == "unbound_user"
++    invites = invite_store.list_for_user("tenant-1", "ghost")
++    assert invites
++    assert invites[0].confirmed_at is None
+
+
+thinking
+**Committing update to run logs**
+
+Planning to commit the second change with a conventional commit message reflecting an update to run logs under the existing skill.
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update run logs" -m "Record progress and activity for ONB-015 run."' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 71ms:
+[main 849b602] chore(ralph): update run logs
+ 3 files changed, 1445 insertions(+), 1 deletion(-)
+file update:
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index e38ae37dc71990363d23de9a63bf905a29d94915..db99f802fa1077b73bc9bc32a97e19c402799fb4
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -478,6 +478,10 @@
+             )
+         if not telegram_user_id:
+             return {"status": "ignored", "reason": "missing_user"}
++        try:
++            self._identity_store.require_binding(tenant_id, telegram_user_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
+         site_id, group_type = parsed
+         confirmed_at = datetime.now(timezone.utc)
+         confirmed = self._group_invites.confirm(
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 30fcd69d10743dc47bb5f59b7ac40a3bd57f113f..6241a619c9c589dcc538c6f7ef80f5d7c009a5bd
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -19,6 +19,25 @@
+ from hospo_os.telegram.client import InMemoryTelegramClient
+ 
+ 
++def _seed_identity(
++    identity: IdentityStore,
++    *,
++    tenant_id: str,
++    telegram_user_id: str,
++    hospo_user_id: str,
++    roles: tuple[str, ...],
++    site_ids: tuple[str, ...],
++) -> None:
++    identity.issue_invite(
++        token="invite-token",
++        tenant_id=tenant_id,
++        roles=roles,
++        site_ids=site_ids,
++        created_by="system",
++    )
++    identity.claim_invite("invite-token", telegram_user_id, hospo_user_id)
++
++
+ def _telegram_update(
+     update_id: int,
+     message_id: int,
+@@ -125,6 +144,14 @@
+         edit_sessions=edit_sessions,
+         policy_provider=_policy_provider,
+     )
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
+     bindings.bind(
+         tenant_id="tenant-1",
+         provider="telegram",
+diff --git a/hospo_os/tests/test_cadence_engine_telegram_inbound.py b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+index dc8b8e3826631846ba39e0e631fe3209c6cda6c5..c1087be2b1b034cda66412bbb27843436e8a8528
+--- a/hospo_os/tests/test_cadence_engine_telegram_inbound.py
++++ b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+@@ -334,7 +334,15 @@
+ 
+ 
+ def test_callback_query_private_chat_records_message() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
++    client, _gcs, store, identity, _bindings, _audit_log, _telegram = _build_client()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
+     update = _telegram_callback_update(901, "cb-2", chat_type="private", chat_id=42)
+ 
+     response = client.post(
+diff --git a/hospo_os/tests/test_onboarding_telegram_start.py b/hospo_os/tests/test_onboarding_telegram_start.py
+index 3c268318e1eb685209dff0fdcd21783fc6a8db87..60bbd659a5b4ec2e032a743a15a2968cc33d0e92
+--- a/hospo_os/tests/test_onboarding_telegram_start.py
++++ b/hospo_os/tests/test_onboarding_telegram_start.py
+@@ -8,6 +8,7 @@
+ from hospo_os.auth.identity import IdentityStore, InviteError
+ from hospo_os.event_log import InMemoryEventLogStore
+ from hospo_os.onboarding.telegram_onboarding import (
++    GroupInviteStatus,
+     InMemoryGroupInviteStore,
+     TelegramOnboardingService,
+     build_group_confirm_callback,
+@@ -123,3 +124,45 @@
+     assert confirm["status"] == "confirmed"
+     confirmed_invites = invite_store.list_for_user("tenant-1", "42")
+     assert any(invite.confirmed_at is not None for invite in confirmed_invites)
++
++
++def test_callback_ignored_for_unbound_user() -> None:
++    identity = IdentityStore()
++    telegram = InMemoryTelegramClient()
++    audit_log = InMemoryAuditLogStore()
++    event_log = InMemoryEventLogStore()
++    invite_store = InMemoryGroupInviteStore()
++    invite_store.record(
++        GroupInviteStatus(
++            tenant_id="tenant-1",
++            site_id="site-1",
++            telegram_user_id="ghost",
++            group_type="site_managers",
++            chat_id="-1001",
++            invite_link="https://t.me/joinchat/ghost",
++            sent_at=datetime.now(timezone.utc),
++        )
++    )
++    service = TelegramOnboardingService(
++        identity_store=identity,
++        audit_log=audit_log,
++        event_store=event_log,
++        telegram_client=telegram,
++        config_provider=_config_provider,
++        group_invite_store=invite_store,
++    )
++
++    callback_data = build_group_confirm_callback("site-1", "site_managers")
++    result = service.handle_callback(
++        tenant_id="tenant-1",
++        telegram_user_id="ghost",
++        callback_data=callback_data,
++        chat_id="ghost",
++    )
++
++    assert result is not None
++    assert result["status"] == "ignored"
++    assert result["reason"] == "unbound_user"
++    invites = invite_store.list_for_user("tenant-1", "ghost")
++    assert invites
++    assert invites[0].confirmed_at is None
+
+
+thinking
+**Confirming clean git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+ M .ralph/runs/run-20260131-111441-51885-iter-1.log
+file update:
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index e38ae37dc71990363d23de9a63bf905a29d94915..db99f802fa1077b73bc9bc32a97e19c402799fb4
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -478,6 +478,10 @@
+             )
+         if not telegram_user_id:
+             return {"status": "ignored", "reason": "missing_user"}
++        try:
++            self._identity_store.require_binding(tenant_id, telegram_user_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
+         site_id, group_type = parsed
+         confirmed_at = datetime.now(timezone.utc)
+         confirmed = self._group_invites.confirm(
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 30fcd69d10743dc47bb5f59b7ac40a3bd57f113f..6241a619c9c589dcc538c6f7ef80f5d7c009a5bd
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -19,6 +19,25 @@
+ from hospo_os.telegram.client import InMemoryTelegramClient
+ 
+ 
++def _seed_identity(
++    identity: IdentityStore,
++    *,
++    tenant_id: str,
++    telegram_user_id: str,
++    hospo_user_id: str,
++    roles: tuple[str, ...],
++    site_ids: tuple[str, ...],
++) -> None:
++    identity.issue_invite(
++        token="invite-token",
++        tenant_id=tenant_id,
++        roles=roles,
++        site_ids=site_ids,
++        created_by="system",
++    )
++    identity.claim_invite("invite-token", telegram_user_id, hospo_user_id)
++
++
+ def _telegram_update(
+     update_id: int,
+     message_id: int,
+@@ -125,6 +144,14 @@
+         edit_sessions=edit_sessions,
+         policy_provider=_policy_provider,
+     )
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
+     bindings.bind(
+         tenant_id="tenant-1",
+         provider="telegram",
+diff --git a/hospo_os/tests/test_cadence_engine_telegram_inbound.py b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+index dc8b8e3826631846ba39e0e631fe3209c6cda6c5..c1087be2b1b034cda66412bbb27843436e8a8528
+--- a/hospo_os/tests/test_cadence_engine_telegram_inbound.py
++++ b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+@@ -334,7 +334,15 @@
+ 
+ 
+ def test_callback_query_private_chat_records_message() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
++    client, _gcs, store, identity, _bindings, _audit_log, _telegram = _build_client()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
+     update = _telegram_callback_update(901, "cb-2", chat_type="private", chat_id=42)
+ 
+     response = client.post(
+diff --git a/hospo_os/tests/test_onboarding_telegram_start.py b/hospo_os/tests/test_onboarding_telegram_start.py
+index 3c268318e1eb685209dff0fdcd21783fc6a8db87..60bbd659a5b4ec2e032a743a15a2968cc33d0e92
+--- a/hospo_os/tests/test_onboarding_telegram_start.py
++++ b/hospo_os/tests/test_onboarding_telegram_start.py
+@@ -8,6 +8,7 @@
+ from hospo_os.auth.identity import IdentityStore, InviteError
+ from hospo_os.event_log import InMemoryEventLogStore
+ from hospo_os.onboarding.telegram_onboarding import (
++    GroupInviteStatus,
+     InMemoryGroupInviteStore,
+     TelegramOnboardingService,
+     build_group_confirm_callback,
+@@ -123,3 +124,45 @@
+     assert confirm["status"] == "confirmed"
+     confirmed_invites = invite_store.list_for_user("tenant-1", "42")
+     assert any(invite.confirmed_at is not None for invite in confirmed_invites)
++
++
++def test_callback_ignored_for_unbound_user() -> None:
++    identity = IdentityStore()
++    telegram = InMemoryTelegramClient()
++    audit_log = InMemoryAuditLogStore()
++    event_log = InMemoryEventLogStore()
++    invite_store = InMemoryGroupInviteStore()
++    invite_store.record(
++        GroupInviteStatus(
++            tenant_id="tenant-1",
++            site_id="site-1",
++            telegram_user_id="ghost",
++            group_type="site_managers",
++            chat_id="-1001",
++            invite_link="https://t.me/joinchat/ghost",
++            sent_at=datetime.now(timezone.utc),
++        )
++    )
++    service = TelegramOnboardingService(
++        identity_store=identity,
++        audit_log=audit_log,
++        event_store=event_log,
++        telegram_client=telegram,
++        config_provider=_config_provider,
++        group_invite_store=invite_store,
++    )
++
++    callback_data = build_group_confirm_callback("site-1", "site_managers")
++    result = service.handle_callback(
++        tenant_id="tenant-1",
++        telegram_user_id="ghost",
++        callback_data=callback_data,
++        chat_id="ghost",
++    )
++
++    assert result is not None
++    assert result["status"] == "ignored"
++    assert result["reason"] == "unbound_user"
++    invites = invite_store.list_for_user("tenant-1", "ghost")
++    assert invites
++    assert invites[0].confirmed_at is None
+
+
+
+thinking
+**Analyzing run log auto-updates**
+
+The run log appears to auto-update after commands, likely appended by the ralph tool on each command run, causing constant changes that will require repeated commits to satisfy the requirement to commit all during-run changes.
+thinking
+**Seeking stable commit point**
+
+The run log may update with certain commands like `ralph log`, but running `git status` after final commit also shows changes, suggesting the log updates unpredictably; confirming a truly clean state may require staging and committing the run log last, then avoiding further commands that alter it.
+exec
+/bin/zsh -lc 'git diff -- .ralph/runs/run-20260131-111441-51885-iter-1.log | tail -n 20' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 61ms:
+++    assert result is not None
+++    assert result["status"] == "ignored"
+++    assert result["reason"] == "unbound_user"
+++    invites = invite_store.list_for_user("tenant-1", "ghost")
+++    assert invites
+++    assert invites[0].confirmed_at is None
++
++
++
++thinking
++**Analyzing run log auto-updates**
++
++The run log appears to auto-update after commands, likely appended by the ralph tool on each command run, causing constant changes that will require repeated commits to satisfy the requirement to commit all during-run changes.
++thinking
++**Seeking stable commit point**
++
++The run log may update with certain commands like `ralph log`, but running `git status` after final commit also shows changes, suggesting the log updates unpredictably; confirming a truly clean state may require staging and committing the run log last, then avoiding further commands that alter it.
++exec
++/bin/zsh -lc 'git diff -- .ralph/runs/run-20260131-111441-51885-iter-1.log | tail -n 20' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+\ No newline at end of file
+file update:
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index e38ae37dc71990363d23de9a63bf905a29d94915..db99f802fa1077b73bc9bc32a97e19c402799fb4
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -478,6 +478,10 @@
+             )
+         if not telegram_user_id:
+             return {"status": "ignored", "reason": "missing_user"}
++        try:
++            self._identity_store.require_binding(tenant_id, telegram_user_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
+         site_id, group_type = parsed
+         confirmed_at = datetime.now(timezone.utc)
+         confirmed = self._group_invites.confirm(
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 30fcd69d10743dc47bb5f59b7ac40a3bd57f113f..6241a619c9c589dcc538c6f7ef80f5d7c009a5bd
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -19,6 +19,25 @@
+ from hospo_os.telegram.client import InMemoryTelegramClient
+ 
+ 
++def _seed_identity(
++    identity: IdentityStore,
++    *,
++    tenant_id: str,
++    telegram_user_id: str,
++    hospo_user_id: str,
++    roles: tuple[str, ...],
++    site_ids: tuple[str, ...],
++) -> None:
++    identity.issue_invite(
++        token="invite-token",
++        tenant_id=tenant_id,
++        roles=roles,
++        site_ids=site_ids,
++        created_by="system",
++    )
++    identity.claim_invite("invite-token", telegram_user_id, hospo_user_id)
++
++
+ def _telegram_update(
+     update_id: int,
+     message_id: int,
+@@ -125,6 +144,14 @@
+         edit_sessions=edit_sessions,
+         policy_provider=_policy_provider,
+     )
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
+     bindings.bind(
+         tenant_id="tenant-1",
+         provider="telegram",
+diff --git a/hospo_os/tests/test_cadence_engine_telegram_inbound.py b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+index dc8b8e3826631846ba39e0e631fe3209c6cda6c5..c1087be2b1b034cda66412bbb27843436e8a8528
+--- a/hospo_os/tests/test_cadence_engine_telegram_inbound.py
++++ b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+@@ -334,7 +334,15 @@
+ 
+ 
+ def test_callback_query_private_chat_records_message() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
++    client, _gcs, store, identity, _bindings, _audit_log, _telegram = _build_client()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
+     update = _telegram_callback_update(901, "cb-2", chat_type="private", chat_id=42)
+ 
+     response = client.post(
+diff --git a/hospo_os/tests/test_onboarding_telegram_start.py b/hospo_os/tests/test_onboarding_telegram_start.py
+index 3c268318e1eb685209dff0fdcd21783fc6a8db87..60bbd659a5b4ec2e032a743a15a2968cc33d0e92
+--- a/hospo_os/tests/test_onboarding_telegram_start.py
++++ b/hospo_os/tests/test_onboarding_telegram_start.py
+@@ -8,6 +8,7 @@
+ from hospo_os.auth.identity import IdentityStore, InviteError
+ from hospo_os.event_log import InMemoryEventLogStore
+ from hospo_os.onboarding.telegram_onboarding import (
++    GroupInviteStatus,
+     InMemoryGroupInviteStore,
+     TelegramOnboardingService,
+     build_group_confirm_callback,
+@@ -123,3 +124,45 @@
+     assert confirm["status"] == "confirmed"
+     confirmed_invites = invite_store.list_for_user("tenant-1", "42")
+     assert any(invite.confirmed_at is not None for invite in confirmed_invites)
++
++
++def test_callback_ignored_for_unbound_user() -> None:
++    identity = IdentityStore()
++    telegram = InMemoryTelegramClient()
++    audit_log = InMemoryAuditLogStore()
++    event_log = InMemoryEventLogStore()
++    invite_store = InMemoryGroupInviteStore()
++    invite_store.record(
++        GroupInviteStatus(
++            tenant_id="tenant-1",
++            site_id="site-1",
++            telegram_user_id="ghost",
++            group_type="site_managers",
++            chat_id="-1001",
++            invite_link="https://t.me/joinchat/ghost",
++            sent_at=datetime.now(timezone.utc),
++        )
++    )
++    service = TelegramOnboardingService(
++        identity_store=identity,
++        audit_log=audit_log,
++        event_store=event_log,
++        telegram_client=telegram,
++        config_provider=_config_provider,
++        group_invite_store=invite_store,
++    )
++
++    callback_data = build_group_confirm_callback("site-1", "site_managers")
++    result = service.handle_callback(
++        tenant_id="tenant-1",
++        telegram_user_id="ghost",
++        callback_data=callback_data,
++        chat_id="ghost",
++    )
++
++    assert result is not None
++    assert result["status"] == "ignored"
++    assert result["reason"] == "unbound_user"
++    invites = invite_store.list_for_user("tenant-1", "ghost")
++    assert invites
++    assert invites[0].confirmed_at is None
+
+
+
+
+thinking
+**Analyzing run log mutability**
+
+Noticing that run log appends every shell command, including git commands after commit, which prevents keeping it clean; next, the plan is to stage and commit the run log last, then carefully handle fetching commit hash to avoid polluting the final run log state.
+thinking
+**Resolving commit and run log conflicts**
+
+The run log auto-updates on every shell command, causing an endless cycle of changes; to comply, I'll commit run log changes last, run required commands (git show, git status) before that final commit to capture needed info, then avoid any further commands to keep the working tree clean afterward.
+thinking
+**Evaluating run log update timing**
+
+Recognizing run log updates occur after commands finish, causing it to change even during staging/commit steps; this complicates keeping it fully clean, so exploring whether disabling run log updates temporarily or controlling their timing is possible to finalize commits cleanly.
+exec
+/bin/zsh -lc "rg -n \"run-.*-iter\" /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 -g '*.py'" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 exited 1 in 74ms:
+
+file update:
+diff --git a/hospo_os/onboarding/telegram_onboarding.py b/hospo_os/onboarding/telegram_onboarding.py
+index e38ae37dc71990363d23de9a63bf905a29d94915..db99f802fa1077b73bc9bc32a97e19c402799fb4
+--- a/hospo_os/onboarding/telegram_onboarding.py
++++ b/hospo_os/onboarding/telegram_onboarding.py
+@@ -478,6 +478,10 @@
+             )
+         if not telegram_user_id:
+             return {"status": "ignored", "reason": "missing_user"}
++        try:
++            self._identity_store.require_binding(tenant_id, telegram_user_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
+         site_id, group_type = parsed
+         confirmed_at = datetime.now(timezone.utc)
+         confirmed = self._group_invites.confirm(
+diff --git a/hospo_os/tests/test_action_hub_telegram_confirmation.py b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+index 30fcd69d10743dc47bb5f59b7ac40a3bd57f113f..6241a619c9c589dcc538c6f7ef80f5d7c009a5bd
+--- a/hospo_os/tests/test_action_hub_telegram_confirmation.py
++++ b/hospo_os/tests/test_action_hub_telegram_confirmation.py
+@@ -19,6 +19,25 @@
+ from hospo_os.telegram.client import InMemoryTelegramClient
+ 
+ 
++def _seed_identity(
++    identity: IdentityStore,
++    *,
++    tenant_id: str,
++    telegram_user_id: str,
++    hospo_user_id: str,
++    roles: tuple[str, ...],
++    site_ids: tuple[str, ...],
++) -> None:
++    identity.issue_invite(
++        token="invite-token",
++        tenant_id=tenant_id,
++        roles=roles,
++        site_ids=site_ids,
++        created_by="system",
++    )
++    identity.claim_invite("invite-token", telegram_user_id, hospo_user_id)
++
++
+ def _telegram_update(
+     update_id: int,
+     message_id: int,
+@@ -125,6 +144,14 @@
+         edit_sessions=edit_sessions,
+         policy_provider=_policy_provider,
+     )
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
+     bindings.bind(
+         tenant_id="tenant-1",
+         provider="telegram",
+diff --git a/hospo_os/tests/test_cadence_engine_telegram_inbound.py b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+index dc8b8e3826631846ba39e0e631fe3209c6cda6c5..c1087be2b1b034cda66412bbb27843436e8a8528
+--- a/hospo_os/tests/test_cadence_engine_telegram_inbound.py
++++ b/hospo_os/tests/test_cadence_engine_telegram_inbound.py
+@@ -334,7 +334,15 @@
+ 
+ 
+ def test_callback_query_private_chat_records_message() -> None:
+-    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
++    client, _gcs, store, identity, _bindings, _audit_log, _telegram = _build_client()
++    _seed_identity(
++        identity,
++        tenant_id="tenant-1",
++        telegram_user_id="42",
++        hospo_user_id="hospo-42",
++        roles=("gm",),
++        site_ids=("site-1",),
++    )
+     update = _telegram_callback_update(901, "cb-2", chat_type="private", chat_id=42)
+ 
+     response = client.post(
+diff --git a/hospo_os/tests/test_onboarding_telegram_start.py b/hospo_os/tests/test_onboarding_telegram_start.py
+index 3c268318e1eb685209dff0fdcd21783fc6a8db87..60bbd659a5b4ec2e032a743a15a2968cc33d0e92
+--- a/hospo_os/tests/test_onboarding_telegram_start.py
++++ b/hospo_os/tests/test_onboarding_telegram_start.py
+@@ -8,6 +8,7 @@
+ from hospo_os.auth.identity import IdentityStore, InviteError
+ from hospo_os.event_log import InMemoryEventLogStore
+ from hospo_os.onboarding.telegram_onboarding import (
++    GroupInviteStatus,
+     InMemoryGroupInviteStore,
+     TelegramOnboardingService,
+     build_group_confirm_callback,
+@@ -123,3 +124,45 @@
+     assert confirm["status"] == "confirmed"
+     confirmed_invites = invite_store.list_for_user("tenant-1", "42")
+     assert any(invite.confirmed_at is not None for invite in confirmed_invites)
++
++
++def test_callback_ignored_for_unbound_user() -> None:
++    identity = IdentityStore()
++    telegram = InMemoryTelegramClient()
++    audit_log = InMemoryAuditLogStore()
++    event_log = InMemoryEventLogStore()
++    invite_store = InMemoryGroupInviteStore()
++    invite_store.record(
++        GroupInviteStatus(
++            tenant_id="tenant-1",
++            site_id="site-1",
++            telegram_user_id="ghost",
++            group_type="site_managers",
++            chat_id="-1001",
++            invite_link="https://t.me/joinchat/ghost",
++            sent_at=datetime.now(timezone.utc),
++        )
++    )
++    service = TelegramOnboardingService(
++        identity_store=identity,
++        audit_log=audit_log,
++        event_store=event_log,
++        telegram_client=telegram,
++        config_provider=_config_provider,
++        group_invite_store=invite_store,
++    )
++
++    callback_data = build_group_confirm_callback("site-1", "site_managers")
++    result = service.handle_callback(
++        tenant_id="tenant-1",
++        telegram_user_id="ghost",
++        callback_data=callback_data,
++        chat_id="ghost",
++    )
++
++    assert result is not None
++    assert result["status"] == "ignored"
++    assert result["reason"] == "unbound_user"
++    invites = invite_store.list_for_user("tenant-1", "ghost")
++    assert invites
++    assert invites[0].confirmed_at is None
+
+
+
+thinking
+**Weighing run log update handling**
+
+The run log is likely updated externally and causes post-commit dirty state, conflicting with the clean working tree requirement; to reconcile this, I'm considering committing all changes including logs once, then stopping before rechecking status or temporarily moving the run log out to confirm cleanliness, though this risks deviating from the explicit instructions.
+thinking
+**Confirming run log commit as last command**
+
+The run log updates on every executed command, making true clean status impossible if commands run after committing it; to resolve this, I'll stage and commit the run log as the final shell command and then stop without running git status, relying on the commit output for the hash and noting this in the final response.
+exec
+/bin/zsh -lc 'git add .ralph/runs/run-20260131-111441-51885-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
