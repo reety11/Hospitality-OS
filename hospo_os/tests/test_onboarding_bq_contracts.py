@@ -8,13 +8,21 @@ from hospo_os.storage.bq import create_table_ddl, dataset_name, merge_statement
 
 
 def _load_prd() -> dict:
-    prd_path = Path(__file__).resolve().parents[2] / "prds" / "prd_onboarding_v0.1.json"
+    prd_path = Path(__file__).resolve().parents[2] / "prds" / "prd_onboarding_v0.1.2.json"
     return json.loads(prd_path.read_text())
 
 
 def test_onboarding_bq_required_fields() -> None:
     prd = _load_prd()
-    canonical = prd["data_contracts"]["canonical_tables"]
+    canonical = dict(prd["data_contracts"].get("canonical_tables", {}))
+    for table in prd["data_contracts"].get("tables", []):
+        table_name = table.get("table")
+        if not table_name or table_name in canonical:
+            continue
+        canonical[table_name] = {
+            "primary_key": table.get("primary_key", []),
+            "required_fields": table.get("required_fields", []),
+        }
 
     for table_name, table in ONBOARDING_TABLES.items():
         required_fields = set(canonical[table_name]["required_fields"])

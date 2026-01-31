@@ -16,6 +16,25 @@ ONBOARDING_TABLES: dict[str, BqTable] = {
         ),
         primary_key=("tenant_id", "onboarding_run_id"),
     ),
+    "onboarding_invites": BqTable(
+        name="onboarding_invites",
+        fields=(
+            BqField("tenant_id", "STRING"),
+            BqField("invite_token", "STRING"),
+            BqField("status", "STRING"),
+            BqField("created_at", "TIMESTAMP"),
+            BqField("expires_at", "TIMESTAMP"),
+            BqField("site_ids", "JSON"),
+            BqField("roles", "JSON"),
+            BqField("created_by_user_id", "STRING"),
+            BqField("display_name_hint", "STRING"),
+            BqField("claimed_by_telegram_user_id", "STRING"),
+            BqField("claimed_at", "TIMESTAMP"),
+            BqField("revoked_at", "TIMESTAMP"),
+            BqField("revoked_by_user_id", "STRING"),
+        ),
+        primary_key=("tenant_id", "invite_token"),
+    ),
     "onboarding_connector_status": BqTable(
         name="onboarding_connector_status",
         fields=(

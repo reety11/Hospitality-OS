@@ -310,6 +310,21 @@ def test_identity_invite_and_binding() -> None:
         store.require_binding("tenant-1", "tg-1")
 
 
+def test_identity_invite_upsert_is_idempotent() -> None:
+    store = IdentityStore()
+    first = store.issue_invite("token-1", "tenant-1", ["gm"], ["site-1"], "admin")
+    second = store.issue_invite("token-1", "tenant-1", ["gm"], ["site-1"], "admin")
+    assert first == second
+
+
+def test_identity_claim_invite_is_idempotent() -> None:
+    store = IdentityStore()
+    store.issue_invite("token-1", "tenant-1", ["gm"], ["site-1"], "admin")
+    first = store.claim_invite("token-1", "tg-1", "hospo-1")
+    second = store.claim_invite("token-1", "tg-1", "hospo-1")
+    assert first == second
+
+
 def test_identity_rejects_reuse() -> None:
     store = IdentityStore()
     store.issue_invite("token-1", "tenant-1", ["gm"], ["site-1"], "admin")

@@ -3590,4 +3590,282 @@ index fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a..f428b28defbbd7e1003370ba2d135ccb
    cron: 0 7 * * *
 
 exec
-/bin/zsh -lc 'git add .ralph/runs/run-20260130-155718-43308-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/runs/run-20260130-155718-43308-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 74ms:
+
+file update:
+diff --git a/docs/event_taxonomy.yaml b/docs/event_taxonomy.yaml
+index fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a..f428b28defbbd7e1003370ba2d135ccb66233d20
+--- a/docs/event_taxonomy.yaml
++++ b/docs/event_taxonomy.yaml
+@@ -480,6 +480,73 @@
+   - Notifier
+   typical_consumers:
+   - AuditLogger
++- event_type: telegram.group.bound
++  domain: onboarding
++  description: A Telegram group was bound to a site and group type for onboarding workflows.
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - CadenceEngine
++  - ActionHub
++- event_type: connector.auth.succeeded
++  domain: onboarding
++  description: Connector credentials validated and stored (secret ref persisted).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - ProviderDashboard
++- event_type: connector.auth.failed
++  domain: onboarding
++  description: Connector auth failed (includes failure_reason).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - ProviderDashboard
++  - Notifier
++- event_type: connector.backfill.completed
++  domain: onboarding
++  description: Connector backfill run completed for a window (counts + watermark).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - ProviderDashboard
++- event_type: onboarding.mapping.decision_recorded
++  domain: onboarding
++  description: Provider mapping or normalisation decision recorded with evidence.
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - ProviderDashboard
++  - AuditLogger
++- event_type: onboarding.gate.passed
++  domain: onboarding
++  description: Cleanroom gate run passed (report persisted).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - ProviderDashboard
++  - Notifier
++- event_type: onboarding.gate.failed
++  domain: onboarding
++  description: Cleanroom gate run failed (report persisted).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - ProviderDashboard
++  - Notifier
++- event_type: onboarding.completed
++  domain: onboarding
++  description: Tenant/site activation completed; config versions pinned.
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - ProviderDashboard
++  - Notifier
+ schedules:
+ - schedule_id: daily.flash.finance
+   cron: 0 7 * * *
+
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): finalize run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 80ms:
+[main 0d8419b] chore(ralph): finalize run log
+ 1 file changed, 250 insertions(+)
+file update:
+diff --git a/docs/event_taxonomy.yaml b/docs/event_taxonomy.yaml
+index fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a..f428b28defbbd7e1003370ba2d135ccb66233d20
+--- a/docs/event_taxonomy.yaml
++++ b/docs/event_taxonomy.yaml
+@@ -480,6 +480,73 @@
+   - Notifier
+   typical_consumers:
+   - AuditLogger
++- event_type: telegram.group.bound
++  domain: onboarding
++  description: A Telegram group was bound to a site and group type for onboarding workflows.
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - CadenceEngine
++  - ActionHub
++- event_type: connector.auth.succeeded
++  domain: onboarding
++  description: Connector credentials validated and stored (secret ref persisted).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - ProviderDashboard
++- event_type: connector.auth.failed
++  domain: onboarding
++  description: Connector auth failed (includes failure_reason).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - ProviderDashboard
++  - Notifier
++- event_type: connector.backfill.completed
++  domain: onboarding
++  description: Connector backfill run completed for a window (counts + watermark).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - ProviderDashboard
++- event_type: onboarding.mapping.decision_recorded
++  domain: onboarding
++  description: Provider mapping or normalisation decision recorded with evidence.
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - ProviderDashboard
++  - AuditLogger
++- event_type: onboarding.gate.passed
++  domain: onboarding
++  description: Cleanroom gate run passed (report persisted).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - ProviderDashboard
++  - Notifier
++- event_type: onboarding.gate.failed
++  domain: onboarding
++  description: Cleanroom gate run failed (report persisted).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - ProviderDashboard
++  - Notifier
++- event_type: onboarding.completed
++  domain: onboarding
++  description: Tenant/site activation completed; config versions pinned.
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - ProviderDashboard
++  - Notifier
+ schedules:
+ - schedule_id: daily.flash.finance
+   cron: 0 7 * * *
+
+codex
+Updated onboarding documentation and registries with Telegram-first operator channel decisions, onboarding event taxonomy entries, traceability/ledger updates, and RBAC/notification policy additions for the provider onboarding role, all appended per ONB-014. Changes are in `docs/decisions_log.md`, `docs/decisions_log.yaml`, `docs/agent_registry.md`, `docs/agent_registry.yaml`, `docs/event_taxonomy.md`, `docs/event_taxonomy.yaml`, `docs/master_feature_ledger.md`, `docs/requirements_traceability.md`, `docs/rbac_matrix.md`, `docs/notifications_policy.md`, plus Ralph run/progress logs.
+
+Tests:
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+Security/Performance/Regression review: docs-only changes; no code paths altered, so no new security, performance, or regression risks observed.
+
+Commits:
+- 7137d1e docs(onboarding): update onboarding docs
+- 0da5836 chore(ralph): record progress log
+- 9213a08 chore(ralph): update run log
+- 0d8419b chore(ralph): finalize run log
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/docs/event_taxonomy.yaml b/docs/event_taxonomy.yaml
+index fdfa9e0f8de8a26b5ab265fe47432455dfc7cd5a..f428b28defbbd7e1003370ba2d135ccb66233d20
+--- a/docs/event_taxonomy.yaml
++++ b/docs/event_taxonomy.yaml
+@@ -480,6 +480,73 @@
+   - Notifier
+   typical_consumers:
+   - AuditLogger
++- event_type: telegram.group.bound
++  domain: onboarding
++  description: A Telegram group was bound to a site and group type for onboarding workflows.
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - CadenceEngine
++  - ActionHub
++- event_type: connector.auth.succeeded
++  domain: onboarding
++  description: Connector credentials validated and stored (secret ref persisted).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - ProviderDashboard
++- event_type: connector.auth.failed
++  domain: onboarding
++  description: Connector auth failed (includes failure_reason).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - ProviderDashboard
++  - Notifier
++- event_type: connector.backfill.completed
++  domain: onboarding
++  description: Connector backfill run completed for a window (counts + watermark).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - ProviderDashboard
++- event_type: onboarding.mapping.decision_recorded
++  domain: onboarding
++  description: Provider mapping or normalisation decision recorded with evidence.
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - OnboardingAgent
++  - ProviderDashboard
++  - AuditLogger
++- event_type: onboarding.gate.passed
++  domain: onboarding
++  description: Cleanroom gate run passed (report persisted).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - ProviderDashboard
++  - Notifier
++- event_type: onboarding.gate.failed
++  domain: onboarding
++  description: Cleanroom gate run failed (report persisted).
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - ProviderDashboard
++  - Notifier
++- event_type: onboarding.completed
++  domain: onboarding
++  description: Tenant/site activation completed; config versions pinned.
++  typical_producers:
++  - OnboardingAgent
++  typical_consumers:
++  - ProviderDashboard
++  - Notifier
+ schedules:
+ - schedule_id: daily.flash.finance
+   cron: 0 7 * * *
+
+tokens used
+162,626
+Updated onboarding documentation and registries with Telegram-first operator channel decisions, onboarding event taxonomy entries, traceability/ledger updates, and RBAC/notification policy additions for the provider onboarding role, all appended per ONB-014. Changes are in `docs/decisions_log.md`, `docs/decisions_log.yaml`, `docs/agent_registry.md`, `docs/agent_registry.yaml`, `docs/event_taxonomy.md`, `docs/event_taxonomy.yaml`, `docs/master_feature_ledger.md`, `docs/requirements_traceability.md`, `docs/rbac_matrix.md`, `docs/notifications_policy.md`, plus Ralph run/progress logs.
+
+Tests:
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+Security/Performance/Regression review: docs-only changes; no code paths altered, so no new security, performance, or regression risks observed.
+
+Commits:
+- 7137d1e docs(onboarding): update onboarding docs
+- 0da5836 chore(ralph): record progress log
+- 9213a08 chore(ralph): update run log
+- 0d8419b chore(ralph): finalize run log
+
+<promise>COMPLETE</promise>

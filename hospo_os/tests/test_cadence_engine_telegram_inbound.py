@@ -334,7 +334,15 @@ def test_callback_query_unbound_group_ignored() -> None:
 
 
 def test_callback_query_private_chat_records_message() -> None:
-    client, _gcs, store, _identity, _bindings, _audit_log, _telegram = _build_client()
+    client, _gcs, store, identity, _bindings, _audit_log, _telegram = _build_client()
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-42",
+        roles=("gm",),
+        site_ids=("site-1",),
+    )
     update = _telegram_callback_update(901, "cb-2", chat_type="private", chat_id=42)
 
     response = client.post(

@@ -19,6 +19,25 @@ from hospo_os.storage.gcs import InMemoryGcsClient
 from hospo_os.telegram.client import InMemoryTelegramClient
 
 
+def _seed_identity(
+    identity: IdentityStore,
+    *,
+    tenant_id: str,
+    telegram_user_id: str,
+    hospo_user_id: str,
+    roles: tuple[str, ...],
+    site_ids: tuple[str, ...],
+) -> None:
+    identity.issue_invite(
+        token="invite-token",
+        tenant_id=tenant_id,
+        roles=roles,
+        site_ids=site_ids,
+        created_by="system",
+    )
+    identity.claim_invite("invite-token", telegram_user_id, hospo_user_id)
+
+
 def _telegram_update(
     update_id: int,
     message_id: int,
@@ -124,6 +143,14 @@ def _build_handler() -> (
         telegram_client=telegram_client,
         edit_sessions=edit_sessions,
         policy_provider=_policy_provider,
+    )
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-42",
+        roles=("gm",),
+        site_ids=("site-1",),
     )
     bindings.bind(
         tenant_id="tenant-1",

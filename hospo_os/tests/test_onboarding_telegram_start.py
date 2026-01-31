@@ -8,6 +8,7 @@ from hospo_os.audit_log import InMemoryAuditLogStore
 from hospo_os.auth.identity import IdentityStore, InviteError
 from hospo_os.event_log import InMemoryEventLogStore
 from hospo_os.onboarding.telegram_onboarding import (
+    GroupInviteStatus,
     InMemoryGroupInviteStore,
     TelegramOnboardingService,
     build_group_confirm_callback,
@@ -123,3 +124,45 @@ def test_start_flow_sends_group_invites_and_confirms() -> None:
     assert confirm["status"] == "confirmed"
     confirmed_invites = invite_store.list_for_user("tenant-1", "42")
     assert any(invite.confirmed_at is not None for invite in confirmed_invites)
+
+
+def test_callback_ignored_for_unbound_user() -> None:
+    identity = IdentityStore()
+    telegram = InMemoryTelegramClient()
+    audit_log = InMemoryAuditLogStore()
+    event_log = InMemoryEventLogStore()
+    invite_store = InMemoryGroupInviteStore()
+    invite_store.record(
+        GroupInviteStatus(
+            tenant_id="tenant-1",
+            site_id="site-1",
+            telegram_user_id="ghost",
+            group_type="site_managers",
+            chat_id="-1001",
+            invite_link="https://t.me/joinchat/ghost",
+            sent_at=datetime.now(timezone.utc),
+        )
+    )
+    service = TelegramOnboardingService(
+        identity_store=identity,
+        audit_log=audit_log,
+        event_store=event_log,
+        telegram_client=telegram,
+        config_provider=_config_provider,
+        group_invite_store=invite_store,
+    )
+
+    callback_data = build_group_confirm_callback("site-1", "site_managers")
+    result = service.handle_callback(
+        tenant_id="tenant-1",
+        telegram_user_id="ghost",
+        callback_data=callback_data,
+        chat_id="ghost",
+    )
+
+    assert result is not None
+    assert result["status"] == "ignored"
+    assert result["reason"] == "unbound_user"
+    invites = invite_store.list_for_user("tenant-1", "ghost")
+    assert invites
+    assert invites[0].confirmed_at is None

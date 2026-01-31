@@ -398,6 +398,52 @@ class CadenceTelegramWebhookHandler:
         self._weekly_review_flow = weekly_review_flow
         self._onboarding_service = onboarding_service
 
+    def _is_user_whitelisted(self, tenant_id: str, telegram_user_id: str | None) -> bool:
+        if not telegram_user_id:
+            return False
+        binding = self._identity_store.lookup_binding(tenant_id, telegram_user_id)
+        return bool(binding and binding.active)
+
+    def _resolve_whitelist_enforced(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str | None,
+        telegram_user_id: str | None,
+    ) -> bool:
+        resolved_site_id = site_id
+        if not resolved_site_id and telegram_user_id:
+            binding = self._identity_store.lookup_binding(tenant_id, telegram_user_id)
+            if binding and binding.site_ids:
+                resolved_site_id = binding.site_ids[0]
+        if not resolved_site_id:
+            return True
+        try:
+            config = get_effective_onboarding_config(tenant_id, resolved_site_id)
+        except Exception:  # noqa: BLE001
+            return True
+        telegram = config.get("telegram") if isinstance(config, Mapping) else None
+        if isinstance(telegram, Mapping):
+            return bool(telegram.get("whitelist_enforced", True))
+        return True
+
+    def _should_block_unwhitelisted(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str | None,
+        telegram_user_id: str | None,
+    ) -> bool:
+        if not telegram_user_id:
+            return False
+        if not self._resolve_whitelist_enforced(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            telegram_user_id=telegram_user_id,
+        ):
+            return False
+        return not self._is_user_whitelisted(tenant_id, telegram_user_id)
+
     def handle_update(
         self,
         *,
@@ -451,6 +497,11 @@ class CadenceTelegramWebhookHandler:
             from_user = message.get("from") or message.get("sender_chat")
             from_id = _extract_id(from_user) if isinstance(from_user, Mapping) else None
             text = _extract_text(message)
+            whitelist_blocked = self._should_block_unwhitelisted(
+                tenant_id=tenant_id,
+                site_id=resolved_site_id,
+                telegram_user_id=from_id,
+            )
 
             if text and chat_type == "private" and from_id and self._onboarding_service is not None:
                 onboarding_result = self._onboarding_service.handle_start(
@@ -461,18 +512,19 @@ class CadenceTelegramWebhookHandler:
                 )
                 if onboarding_result is not None:
                     block_actions = True
-                staff_command_result = self._onboarding_service.handle_staff_command(
-                    tenant_id=tenant_id,
-                    telegram_user_id=from_id,
-                    chat_id=chat_id or from_id,
-                    text=text,
-                )
-                if staff_command_result is not None:
-                    command_result = staff_command_result
-                    block_actions = True
+                if not whitelist_blocked:
+                    staff_command_result = self._onboarding_service.handle_staff_command(
+                        tenant_id=tenant_id,
+                        telegram_user_id=from_id,
+                        chat_id=chat_id or from_id,
+                        text=text,
+                    )
+                    if staff_command_result is not None:
+                        command_result = staff_command_result
+                        block_actions = True
 
             bind_site_group_result = None
-            if text and self._onboarding_service is not None:
+            if text and self._onboarding_service is not None and not whitelist_blocked:
                 bind_site_group_result = self._onboarding_service.handle_bind_site_group_command(
                     tenant_id=tenant_id,
                     chat_id=chat_id,
@@ -485,7 +537,7 @@ class CadenceTelegramWebhookHandler:
                     command_result = bind_site_group_result
                     resolved_site_id = bind_site_group_result.get("site_id") or resolved_site_id
 
-            if text and bind_site_group_result is None:
+            if text and bind_site_group_result is None and not whitelist_blocked:
                 command_result = self._handle_bind_command(
                     tenant_id=tenant_id,
                     chat_id=chat_id,
@@ -496,6 +548,9 @@ class CadenceTelegramWebhookHandler:
                 )
                 if command_result and command_result.get("status") == "bound":
                     resolved_site_id = command_result.get("site_id")
+
+            if whitelist_blocked:
+                block_actions = True
 
             resolved_site_id = self._resolve_site_id(
                 tenant_id=tenant_id,
@@ -698,6 +753,18 @@ class CadenceTelegramWebhookHandler:
                     "callback": {"status": "ignored", "reason": "unbound_chat"},
                 }
             resolved_site_id = binding.site_id
+
+        if self._should_block_unwhitelisted(
+            tenant_id=tenant_id,
+            site_id=resolved_site_id,
+            telegram_user_id=actor_id,
+        ):
+            return {
+                "ok": True,
+                "update_id": update_id,
+                "raw_gcs_uri": raw_gcs_uri,
+                "callback": {"status": "ignored", "reason": "unbound_user"},
+            }
 
         recorded = False
         if isinstance(data, str):

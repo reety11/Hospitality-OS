@@ -25,10 +25,20 @@ class InviteToken:
     created_at: datetime
     expires_at: datetime | None = None
     revoked: bool = False
+    revoked_at: datetime | None = None
+    revoked_by_user_id: str | None = None
     claimed_by: str | None = None
     claimed_at: datetime | None = None
     single_use: bool = True
     hospo_user_id: str | None = None
+
+    @property
+    def status(self) -> str:
+        if self.revoked:
+            return "REVOKED"
+        if self.claimed_by:
+            return "CLAIMED"
+        return "OPEN"
 
 
 @dataclass(frozen=True)
@@ -60,12 +70,32 @@ class IdentityStore:
         ttl_minutes: int | None = None,
         single_use: bool = True,
     ) -> InviteToken:
-        if token in self._invites:
-            raise InviteError("Invite token already exists")
+        existing = self._invites.get(token)
         issued_at = created_at or datetime.now(timezone.utc)
         resolved_expires = expires_at
         if resolved_expires is None and ttl_minutes is not None:
             resolved_expires = issued_at + timedelta(minutes=ttl_minutes)
+        if existing:
+            expected_roles = tuple(roles)
+            expected_sites = tuple(site_ids)
+            if existing.tenant_id != tenant_id:
+                raise InviteError("Invite token already exists")
+            if existing.roles != expected_roles or existing.site_ids != expected_sites:
+                raise InviteError("Invite token already exists")
+            if existing.created_by != created_by or existing.single_use != single_use:
+                raise InviteError("Invite token already exists")
+            if hospo_user_id is not None and existing.hospo_user_id != hospo_user_id:
+                raise InviteError("Invite token already exists")
+            if created_at is not None and existing.created_at != created_at:
+                raise InviteError("Invite token already exists")
+            if expires_at is not None and existing.expires_at != expires_at:
+                raise InviteError("Invite token already exists")
+            if ttl_minutes is not None:
+                expected_created_at = created_at or existing.created_at
+                expected_expires = expected_created_at + timedelta(minutes=ttl_minutes)
+                if existing.expires_at != expected_expires:
+                    raise InviteError("Invite token already exists")
+            return existing
         invite = InviteToken(
             token=token,
             tenant_id=tenant_id,
@@ -80,13 +110,25 @@ class IdentityStore:
         self._invites[token] = invite
         return invite
 
-    def revoke_invite(self, token: str) -> InviteToken:
+    def revoke_invite(
+        self,
+        token: str,
+        *,
+        revoked_by_user_id: str | None = None,
+        revoked_at: datetime | None = None,
+    ) -> InviteToken:
         invite = self._invites.get(token)
         if not invite:
             raise InviteError("Invite token not found")
         if invite.revoked:
             return invite
-        updated = replace(invite, revoked=True)
+        resolved_revoked_at = revoked_at or datetime.now(timezone.utc)
+        updated = replace(
+            invite,
+            revoked=True,
+            revoked_at=resolved_revoked_at,
+            revoked_by_user_id=revoked_by_user_id,
+        )
         self._invites[token] = updated
         return updated
 
