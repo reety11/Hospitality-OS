@@ -1917,3 +1917,37 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: run logs update on each command; stage them with progress updates.
   - Useful context: PRD specifies partitioning but no clustering for org_memory tables.
 ---
+## [2026-01-31 13:24:58 +0000] - OM-004: GCS raw storage contract for uploaded docs (immutable + versioned)
+Thread: 
+Run: 20260131-130803-71776 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-130803-71776-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-130803-71776-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 8f41cba feat(org-memory): add gcs doc storage contract
+- Post-commit status: clean
+- Verification:
+  - Command: pytest -k org_memory_gcs -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260131-130803-71776-1.md
+  - .ralph/.tmp/story-20260131-130803-71776-1.json
+  - .ralph/.tmp/story-20260131-130803-71776-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260131-124354-68209-iter-1.log
+  - .ralph/runs/run-20260131-124354-68209-iter-1.md
+  - .ralph/runs/run-20260131-130803-71776-iter-1.log
+  - hospo_os/org_memory/documents.py
+  - hospo_os/tests/test_org_memory_gcs.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented
+  - Added org memory document storage helpers with sha256, versioning, and private ACL enforcement.
+  - Implemented signed URL gating based on service account or allowed roles.
+  - Added org_memory_gcs tests covering path contract, dedupe/versioning, and access control.
+- **Learnings for future iterations:**
+  - Patterns discovered: keep GCS object paths versioned and deterministic for immutable storage.
+  - Gotchas encountered: ruff E501 triggers in long conditions; wrap with parentheses.
+  - Useful context: org_memory raw docs use HOSPO_GCS_RAW_BUCKET by default.
+---
