@@ -1852,3 +1852,35 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: run logs update on every command, so commit after progress updates.
   - Useful context: healthz already exists in hospo_os/app.py for baseline checks.
 ---
+## [2026-01-31 12:40:42] - OM-002: Schema pointers: Org Memory config latest + site overrides latest + tenant/site config pointers
+Thread: 
+Run: 20260131-123255-65437 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-123255-65437-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-123255-65437-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 716e7e9 feat(config): add org memory config loader
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: python3 -m pytest -k org_memory_config -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260131-123255-65437-1.md
+  - .ralph/.tmp/story-20260131-123255-65437-1.json
+  - .ralph/.tmp/story-20260131-123255-65437-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260131-121936-63437-iter-1.log
+  - .ralph/runs/run-20260131-121936-63437-iter-1.md
+  - .ralph/runs/run-20260131-123255-65437-iter-1.log
+  - hospo_os/org_memory/config.py
+  - hospo_os/tests/test_org_memory_config.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented
+  - Added org_memory config loader using schema pointers and deep-merge overrides.
+  - Added contract tests for schema validation and site override merging.
+- **Learnings for future iterations:**
+  - Schema pointer validation happens at tenant/site schema load, so invalid agent versions fail early.
+  - Run logs update on each command; stage them with progress updates.
+---

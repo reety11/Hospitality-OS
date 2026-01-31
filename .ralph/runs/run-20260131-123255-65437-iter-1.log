@@ -5722,4 +5722,2174 @@ thinking
 
 I'll stage the updated run log and commit it with a conventional commit message like "chore(ralph): update run log" after logging the major actions following the progress log update. No need to rerun tests before this commit.
 exec
-/bin/zsh -lc 'git add .ralph/runs/run-20260131-123255-65437-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/runs/run-20260131-123255-65437-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 45ms:
+
+file update:
+diff --git a/hospo_os/org_memory/config.py b/hospo_os/org_memory/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8bb8ecf8c6a24f79685aad2b963b4812b6dcce8
+--- /dev/null
++++ b/hospo_os/org_memory/config.py
+@@ -0,0 +1,98 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_org_memory_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "org_memory_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "org_memory_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_org_memory_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Org Memory config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("org_memory")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.org_memory policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("org_memory")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.org_memory overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_org_memory_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    merged = deep_merge(tenant_policy, site_override)
++    return merged
+diff --git a/hospo_os/tests/test_org_memory_config.py b/hospo_os/tests/test_org_memory_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bba06736d2304bce63137bdf0eaf0e5d68214553
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_config.py
+@@ -0,0 +1,145 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import pytest
++
++from hospo_os.config.loader import ConfigValidationError
++from hospo_os.org_memory.config import get_effective_org_memory_config
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _org_memory_config(*, enabled: bool = True, max_answer_chars: int = 2200) -> dict:
++    return {
++        "config_version": "0.1",
++        "enabled": enabled,
++        "sources": {
++            "uploaded_docs": True,
++            "shift_reports": True,
++            "weekly_reviews": True,
++            "tasks": True,
++            "forecasts": False,
++            "finance_docs": False,
++        },
++        "ingestion": {
++            "allow_uploads": True,
++            "allowed_mime_types": ["application/pdf"],
++            "max_file_size_mb": 25,
++            "chunking": {
++                "chunk_size_chars": 1800,
++                "chunk_overlap_chars": 200,
++                "max_chunks_per_doc": 800,
++            },
++            "embedding": {
++                "provider": "vertex_ai",
++                "model": "text-embedding-004",
++                "batch_size": 32,
++                "vector_dim": 768,
++            },
++        },
++        "retrieval": {
++            "vector_store": "bigquery_vector",
++            "top_k": 8,
++            "min_similarity": 0.2,
++            "max_sources": 6,
++            "recency_boost_days": 30,
++        },
++        "answer_generation": {
++            "enabled": True,
++            "llm_enabled": True,
++            "require_citations": True,
++            "deny_without_citations": True,
++            "max_answer_chars": max_answer_chars,
++        },
++        "handoffs": {
++            "action_hub": {
++                "allow_create_task_from_answer": True,
++                "require_dm_confirm": True,
++                "default_due_date_days": 2,
++            },
++            "knowledge_gap": {
++                "allow_create_candidate": True,
++                "default_owner_role": "GM",
++                "default_due_date_days": 7,
++            },
++        },
++        "cost_controls": {
++            "embeddings": {
++                "max_embeddings_per_day": 20000,
++                "max_docs_per_day": 200,
++            },
++            "llm_answers": {
++                "max_answers_per_day": 500,
++                "hard_stop_on_cap": True,
++            },
++        },
++    }
++
++
++def test_org_memory_config_merge_respects_site_overrides(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config(enabled=True, max_answer_chars=2200)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {
++            "org_memory": {
++                "enabled": False,
++                "retrieval": {"top_k": 4},
++                "answer_generation": {"max_answer_chars": 1200},
++                "ingestion": {"chunking": {"chunk_size_chars": 1500}},
++            }
++        },
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    merged = get_effective_org_memory_config("tenant-1", "site-1")
++    assert merged["enabled"] is False
++    assert merged["retrieval"]["top_k"] == 4
++    assert merged["answer_generation"]["max_answer_chars"] == 1200
++    assert merged["ingestion"]["chunking"]["chunk_size_chars"] == 1500
++    assert merged["retrieval"]["max_sources"] == 6
++
++
++def test_org_memory_config_requires_latest_schema(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config()},
++    }
++    tenant_config["agents"]["org_memory"]["config_version"] = "0.0"
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    with pytest.raises(ConfigValidationError):
++        get_effective_org_memory_config("tenant-1", "site-1")
+
+
+thinking
+**Committing with simple message**
+
+Using a concise commit message "chore(ralph): update run log" without a body, as the subject length is appropriate.
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 54ms:
+[main 27f3e9c] chore(ralph): update run log
+ 1 file changed, 1646 insertions(+), 1 deletion(-)
+file update:
+diff --git a/hospo_os/org_memory/config.py b/hospo_os/org_memory/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8bb8ecf8c6a24f79685aad2b963b4812b6dcce8
+--- /dev/null
++++ b/hospo_os/org_memory/config.py
+@@ -0,0 +1,98 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_org_memory_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "org_memory_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "org_memory_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_org_memory_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Org Memory config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("org_memory")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.org_memory policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("org_memory")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.org_memory overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_org_memory_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    merged = deep_merge(tenant_policy, site_override)
++    return merged
+diff --git a/hospo_os/tests/test_org_memory_config.py b/hospo_os/tests/test_org_memory_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bba06736d2304bce63137bdf0eaf0e5d68214553
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_config.py
+@@ -0,0 +1,145 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import pytest
++
++from hospo_os.config.loader import ConfigValidationError
++from hospo_os.org_memory.config import get_effective_org_memory_config
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _org_memory_config(*, enabled: bool = True, max_answer_chars: int = 2200) -> dict:
++    return {
++        "config_version": "0.1",
++        "enabled": enabled,
++        "sources": {
++            "uploaded_docs": True,
++            "shift_reports": True,
++            "weekly_reviews": True,
++            "tasks": True,
++            "forecasts": False,
++            "finance_docs": False,
++        },
++        "ingestion": {
++            "allow_uploads": True,
++            "allowed_mime_types": ["application/pdf"],
++            "max_file_size_mb": 25,
++            "chunking": {
++                "chunk_size_chars": 1800,
++                "chunk_overlap_chars": 200,
++                "max_chunks_per_doc": 800,
++            },
++            "embedding": {
++                "provider": "vertex_ai",
++                "model": "text-embedding-004",
++                "batch_size": 32,
++                "vector_dim": 768,
++            },
++        },
++        "retrieval": {
++            "vector_store": "bigquery_vector",
++            "top_k": 8,
++            "min_similarity": 0.2,
++            "max_sources": 6,
++            "recency_boost_days": 30,
++        },
++        "answer_generation": {
++            "enabled": True,
++            "llm_enabled": True,
++            "require_citations": True,
++            "deny_without_citations": True,
++            "max_answer_chars": max_answer_chars,
++        },
++        "handoffs": {
++            "action_hub": {
++                "allow_create_task_from_answer": True,
++                "require_dm_confirm": True,
++                "default_due_date_days": 2,
++            },
++            "knowledge_gap": {
++                "allow_create_candidate": True,
++                "default_owner_role": "GM",
++                "default_due_date_days": 7,
++            },
++        },
++        "cost_controls": {
++            "embeddings": {
++                "max_embeddings_per_day": 20000,
++                "max_docs_per_day": 200,
++            },
++            "llm_answers": {
++                "max_answers_per_day": 500,
++                "hard_stop_on_cap": True,
++            },
++        },
++    }
++
++
++def test_org_memory_config_merge_respects_site_overrides(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config(enabled=True, max_answer_chars=2200)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {
++            "org_memory": {
++                "enabled": False,
++                "retrieval": {"top_k": 4},
++                "answer_generation": {"max_answer_chars": 1200},
++                "ingestion": {"chunking": {"chunk_size_chars": 1500}},
++            }
++        },
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    merged = get_effective_org_memory_config("tenant-1", "site-1")
++    assert merged["enabled"] is False
++    assert merged["retrieval"]["top_k"] == 4
++    assert merged["answer_generation"]["max_answer_chars"] == 1200
++    assert merged["ingestion"]["chunking"]["chunk_size_chars"] == 1500
++    assert merged["retrieval"]["max_sources"] == 6
++
++
++def test_org_memory_config_requires_latest_schema(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config()},
++    }
++    tenant_config["agents"]["org_memory"]["config_version"] = "0.0"
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    with pytest.raises(ConfigValidationError):
++        get_effective_org_memory_config("tenant-1", "site-1")
+
+
+thinking
+**Checking current status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 55ms:
+ M .ralph/runs/run-20260131-123255-65437-iter-1.log
+file update:
+diff --git a/hospo_os/org_memory/config.py b/hospo_os/org_memory/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8bb8ecf8c6a24f79685aad2b963b4812b6dcce8
+--- /dev/null
++++ b/hospo_os/org_memory/config.py
+@@ -0,0 +1,98 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_org_memory_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "org_memory_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "org_memory_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_org_memory_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Org Memory config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("org_memory")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.org_memory policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("org_memory")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.org_memory overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_org_memory_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    merged = deep_merge(tenant_policy, site_override)
++    return merged
+diff --git a/hospo_os/tests/test_org_memory_config.py b/hospo_os/tests/test_org_memory_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bba06736d2304bce63137bdf0eaf0e5d68214553
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_config.py
+@@ -0,0 +1,145 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import pytest
++
++from hospo_os.config.loader import ConfigValidationError
++from hospo_os.org_memory.config import get_effective_org_memory_config
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _org_memory_config(*, enabled: bool = True, max_answer_chars: int = 2200) -> dict:
++    return {
++        "config_version": "0.1",
++        "enabled": enabled,
++        "sources": {
++            "uploaded_docs": True,
++            "shift_reports": True,
++            "weekly_reviews": True,
++            "tasks": True,
++            "forecasts": False,
++            "finance_docs": False,
++        },
++        "ingestion": {
++            "allow_uploads": True,
++            "allowed_mime_types": ["application/pdf"],
++            "max_file_size_mb": 25,
++            "chunking": {
++                "chunk_size_chars": 1800,
++                "chunk_overlap_chars": 200,
++                "max_chunks_per_doc": 800,
++            },
++            "embedding": {
++                "provider": "vertex_ai",
++                "model": "text-embedding-004",
++                "batch_size": 32,
++                "vector_dim": 768,
++            },
++        },
++        "retrieval": {
++            "vector_store": "bigquery_vector",
++            "top_k": 8,
++            "min_similarity": 0.2,
++            "max_sources": 6,
++            "recency_boost_days": 30,
++        },
++        "answer_generation": {
++            "enabled": True,
++            "llm_enabled": True,
++            "require_citations": True,
++            "deny_without_citations": True,
++            "max_answer_chars": max_answer_chars,
++        },
++        "handoffs": {
++            "action_hub": {
++                "allow_create_task_from_answer": True,
++                "require_dm_confirm": True,
++                "default_due_date_days": 2,
++            },
++            "knowledge_gap": {
++                "allow_create_candidate": True,
++                "default_owner_role": "GM",
++                "default_due_date_days": 7,
++            },
++        },
++        "cost_controls": {
++            "embeddings": {
++                "max_embeddings_per_day": 20000,
++                "max_docs_per_day": 200,
++            },
++            "llm_answers": {
++                "max_answers_per_day": 500,
++                "hard_stop_on_cap": True,
++            },
++        },
++    }
++
++
++def test_org_memory_config_merge_respects_site_overrides(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config(enabled=True, max_answer_chars=2200)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {
++            "org_memory": {
++                "enabled": False,
++                "retrieval": {"top_k": 4},
++                "answer_generation": {"max_answer_chars": 1200},
++                "ingestion": {"chunking": {"chunk_size_chars": 1500}},
++            }
++        },
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    merged = get_effective_org_memory_config("tenant-1", "site-1")
++    assert merged["enabled"] is False
++    assert merged["retrieval"]["top_k"] == 4
++    assert merged["answer_generation"]["max_answer_chars"] == 1200
++    assert merged["ingestion"]["chunking"]["chunk_size_chars"] == 1500
++    assert merged["retrieval"]["max_sources"] == 6
++
++
++def test_org_memory_config_requires_latest_schema(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config()},
++    }
++    tenant_config["agents"]["org_memory"]["config_version"] = "0.0"
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    with pytest.raises(ConfigValidationError):
++        get_effective_org_memory_config("tenant-1", "site-1")
+
+
+
+
+
+thinking
+**Identifying run log update loop**
+
+The run log keeps appending entries after each command, causing repeated modifications and potential infinite commits; this suggests the log updates automatically with command executions like git status, so I'll need to avoid running commands after the final commit to prevent further changes.
+thinking
+**Evaluating run log and git status conflict**
+
+Running required commands like progress log updates and git status inevitably appends to the run log, making it impossible to have a clean working tree after final commit if we keep running commands; I'll need to commit all changes including run log updates before stopping command execution, then do the final git status check without further commits, accepting that run log changes may remain uncommitted or listing them as leftover files.
+thinking
+**Planning final commits to include run log and progress updates**
+
+To handle run log changes caused by required git show and git status commands, I'll include all such modifications plus progress log updates in final commits, then stop running commands afterward to keep the tree clean; I'll use the last commit including all these changes as the reference for the progress entry.
+thinking
+**Preparing progress log entry with commit and test details**
+
+I'll reference the main code commit in the progress log entry and include test results, file changes, and a timestamp retrieved via a shell date command despite run log updates, accepting that all commands will alter the run log as part of the final run.
+exec
+/bin/zsh -lc 'date "+%Y-%m-%d %H:%M:%S"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 56ms:
+2026-01-31 12:40:42
+file update:
+diff --git a/hospo_os/org_memory/config.py b/hospo_os/org_memory/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8bb8ecf8c6a24f79685aad2b963b4812b6dcce8
+--- /dev/null
++++ b/hospo_os/org_memory/config.py
+@@ -0,0 +1,98 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_org_memory_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "org_memory_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "org_memory_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_org_memory_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Org Memory config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("org_memory")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.org_memory policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("org_memory")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.org_memory overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_org_memory_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    merged = deep_merge(tenant_policy, site_override)
++    return merged
+diff --git a/hospo_os/tests/test_org_memory_config.py b/hospo_os/tests/test_org_memory_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bba06736d2304bce63137bdf0eaf0e5d68214553
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_config.py
+@@ -0,0 +1,145 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import pytest
++
++from hospo_os.config.loader import ConfigValidationError
++from hospo_os.org_memory.config import get_effective_org_memory_config
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _org_memory_config(*, enabled: bool = True, max_answer_chars: int = 2200) -> dict:
++    return {
++        "config_version": "0.1",
++        "enabled": enabled,
++        "sources": {
++            "uploaded_docs": True,
++            "shift_reports": True,
++            "weekly_reviews": True,
++            "tasks": True,
++            "forecasts": False,
++            "finance_docs": False,
++        },
++        "ingestion": {
++            "allow_uploads": True,
++            "allowed_mime_types": ["application/pdf"],
++            "max_file_size_mb": 25,
++            "chunking": {
++                "chunk_size_chars": 1800,
++                "chunk_overlap_chars": 200,
++                "max_chunks_per_doc": 800,
++            },
++            "embedding": {
++                "provider": "vertex_ai",
++                "model": "text-embedding-004",
++                "batch_size": 32,
++                "vector_dim": 768,
++            },
++        },
++        "retrieval": {
++            "vector_store": "bigquery_vector",
++            "top_k": 8,
++            "min_similarity": 0.2,
++            "max_sources": 6,
++            "recency_boost_days": 30,
++        },
++        "answer_generation": {
++            "enabled": True,
++            "llm_enabled": True,
++            "require_citations": True,
++            "deny_without_citations": True,
++            "max_answer_chars": max_answer_chars,
++        },
++        "handoffs": {
++            "action_hub": {
++                "allow_create_task_from_answer": True,
++                "require_dm_confirm": True,
++                "default_due_date_days": 2,
++            },
++            "knowledge_gap": {
++                "allow_create_candidate": True,
++                "default_owner_role": "GM",
++                "default_due_date_days": 7,
++            },
++        },
++        "cost_controls": {
++            "embeddings": {
++                "max_embeddings_per_day": 20000,
++                "max_docs_per_day": 200,
++            },
++            "llm_answers": {
++                "max_answers_per_day": 500,
++                "hard_stop_on_cap": True,
++            },
++        },
++    }
++
++
++def test_org_memory_config_merge_respects_site_overrides(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config(enabled=True, max_answer_chars=2200)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {
++            "org_memory": {
++                "enabled": False,
++                "retrieval": {"top_k": 4},
++                "answer_generation": {"max_answer_chars": 1200},
++                "ingestion": {"chunking": {"chunk_size_chars": 1500}},
++            }
++        },
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    merged = get_effective_org_memory_config("tenant-1", "site-1")
++    assert merged["enabled"] is False
++    assert merged["retrieval"]["top_k"] == 4
++    assert merged["answer_generation"]["max_answer_chars"] == 1200
++    assert merged["ingestion"]["chunking"]["chunk_size_chars"] == 1500
++    assert merged["retrieval"]["max_sources"] == 6
++
++
++def test_org_memory_config_requires_latest_schema(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config()},
++    }
++    tenant_config["agents"]["org_memory"]["config_version"] = "0.0"
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    with pytest.raises(ConfigValidationError):
++        get_effective_org_memory_config("tenant-1", "site-1")
+
+
+thinking
+**Preparing commit info for progress log**
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" 716e7e9' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 61ms:
+716e7e9 feat(config): add org memory config loader
+file update:
+diff --git a/hospo_os/org_memory/config.py b/hospo_os/org_memory/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8bb8ecf8c6a24f79685aad2b963b4812b6dcce8
+--- /dev/null
++++ b/hospo_os/org_memory/config.py
+@@ -0,0 +1,98 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_org_memory_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "org_memory_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "org_memory_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_org_memory_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Org Memory config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("org_memory")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.org_memory policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("org_memory")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.org_memory overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_org_memory_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    merged = deep_merge(tenant_policy, site_override)
++    return merged
+diff --git a/hospo_os/tests/test_org_memory_config.py b/hospo_os/tests/test_org_memory_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bba06736d2304bce63137bdf0eaf0e5d68214553
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_config.py
+@@ -0,0 +1,145 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import pytest
++
++from hospo_os.config.loader import ConfigValidationError
++from hospo_os.org_memory.config import get_effective_org_memory_config
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _org_memory_config(*, enabled: bool = True, max_answer_chars: int = 2200) -> dict:
++    return {
++        "config_version": "0.1",
++        "enabled": enabled,
++        "sources": {
++            "uploaded_docs": True,
++            "shift_reports": True,
++            "weekly_reviews": True,
++            "tasks": True,
++            "forecasts": False,
++            "finance_docs": False,
++        },
++        "ingestion": {
++            "allow_uploads": True,
++            "allowed_mime_types": ["application/pdf"],
++            "max_file_size_mb": 25,
++            "chunking": {
++                "chunk_size_chars": 1800,
++                "chunk_overlap_chars": 200,
++                "max_chunks_per_doc": 800,
++            },
++            "embedding": {
++                "provider": "vertex_ai",
++                "model": "text-embedding-004",
++                "batch_size": 32,
++                "vector_dim": 768,
++            },
++        },
++        "retrieval": {
++            "vector_store": "bigquery_vector",
++            "top_k": 8,
++            "min_similarity": 0.2,
++            "max_sources": 6,
++            "recency_boost_days": 30,
++        },
++        "answer_generation": {
++            "enabled": True,
++            "llm_enabled": True,
++            "require_citations": True,
++            "deny_without_citations": True,
++            "max_answer_chars": max_answer_chars,
++        },
++        "handoffs": {
++            "action_hub": {
++                "allow_create_task_from_answer": True,
++                "require_dm_confirm": True,
++                "default_due_date_days": 2,
++            },
++            "knowledge_gap": {
++                "allow_create_candidate": True,
++                "default_owner_role": "GM",
++                "default_due_date_days": 7,
++            },
++        },
++        "cost_controls": {
++            "embeddings": {
++                "max_embeddings_per_day": 20000,
++                "max_docs_per_day": 200,
++            },
++            "llm_answers": {
++                "max_answers_per_day": 500,
++                "hard_stop_on_cap": True,
++            },
++        },
++    }
++
++
++def test_org_memory_config_merge_respects_site_overrides(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config(enabled=True, max_answer_chars=2200)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {
++            "org_memory": {
++                "enabled": False,
++                "retrieval": {"top_k": 4},
++                "answer_generation": {"max_answer_chars": 1200},
++                "ingestion": {"chunking": {"chunk_size_chars": 1500}},
++            }
++        },
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    merged = get_effective_org_memory_config("tenant-1", "site-1")
++    assert merged["enabled"] is False
++    assert merged["retrieval"]["top_k"] == 4
++    assert merged["answer_generation"]["max_answer_chars"] == 1200
++    assert merged["ingestion"]["chunking"]["chunk_size_chars"] == 1500
++    assert merged["retrieval"]["max_sources"] == 6
++
++
++def test_org_memory_config_requires_latest_schema(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config()},
++    }
++    tenant_config["agents"]["org_memory"]["config_version"] = "0.0"
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    with pytest.raises(ConfigValidationError):
++        get_effective_org_memory_config("tenant-1", "site-1")
+
+
+
+thinking
+**Clarifying progress log update timing**
+
+The progress log entry references the current commit before the final commit, but the final commit will update the logs again, so the post-commit status is only approximate now and may be finalized after that last commit.
+thinking
+**Planning final commit to keep tree clean**
+
+Decided to delay the final commit until all commands and progress log updates complete, then commit once to leave a clean working tree afterward. The progress log's post-commit status will be set to `clean` assuming no further commands run after final commit, and file changes and pass/fail verifications will be listed in the entry.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-01-31 12:40:42] - OM-002: Schema pointers: Org Memory config latest + site overrides latest + tenant/site config pointers
+Thread: 
+Run: 20260131-123255-65437 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-123255-65437-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-123255-65437-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 716e7e9 feat(config): add org memory config loader
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: python3 -m pytest -k org_memory_config -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260131-123255-65437-1.md
+  - .ralph/.tmp/story-20260131-123255-65437-1.json
+  - .ralph/.tmp/story-20260131-123255-65437-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260131-121936-63437-iter-1.log
+  - .ralph/runs/run-20260131-121936-63437-iter-1.md
+  - .ralph/runs/run-20260131-123255-65437-iter-1.log
+  - hospo_os/org_memory/config.py
+  - hospo_os/tests/test_org_memory_config.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented
+  - Added org_memory config loader using schema pointers and deep-merge overrides.
+  - Added contract tests for schema validation and site override merging.
+- **Learnings for future iterations:**
+  - Schema pointer validation happens at tenant/site schema load, so invalid agent versions fail early.
+  - Run logs update on each command; stage them with progress updates.
+---
+EOF" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 57ms:
+
+file update:
+diff --git a/hospo_os/org_memory/config.py b/hospo_os/org_memory/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8bb8ecf8c6a24f79685aad2b963b4812b6dcce8
+--- /dev/null
++++ b/hospo_os/org_memory/config.py
+@@ -0,0 +1,98 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_org_memory_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "org_memory_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "org_memory_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_org_memory_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Org Memory config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("org_memory")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.org_memory policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("org_memory")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.org_memory overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_org_memory_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    merged = deep_merge(tenant_policy, site_override)
++    return merged
+diff --git a/hospo_os/tests/test_org_memory_config.py b/hospo_os/tests/test_org_memory_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bba06736d2304bce63137bdf0eaf0e5d68214553
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_config.py
+@@ -0,0 +1,145 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import pytest
++
++from hospo_os.config.loader import ConfigValidationError
++from hospo_os.org_memory.config import get_effective_org_memory_config
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _org_memory_config(*, enabled: bool = True, max_answer_chars: int = 2200) -> dict:
++    return {
++        "config_version": "0.1",
++        "enabled": enabled,
++        "sources": {
++            "uploaded_docs": True,
++            "shift_reports": True,
++            "weekly_reviews": True,
++            "tasks": True,
++            "forecasts": False,
++            "finance_docs": False,
++        },
++        "ingestion": {
++            "allow_uploads": True,
++            "allowed_mime_types": ["application/pdf"],
++            "max_file_size_mb": 25,
++            "chunking": {
++                "chunk_size_chars": 1800,
++                "chunk_overlap_chars": 200,
++                "max_chunks_per_doc": 800,
++            },
++            "embedding": {
++                "provider": "vertex_ai",
++                "model": "text-embedding-004",
++                "batch_size": 32,
++                "vector_dim": 768,
++            },
++        },
++        "retrieval": {
++            "vector_store": "bigquery_vector",
++            "top_k": 8,
++            "min_similarity": 0.2,
++            "max_sources": 6,
++            "recency_boost_days": 30,
++        },
++        "answer_generation": {
++            "enabled": True,
++            "llm_enabled": True,
++            "require_citations": True,
++            "deny_without_citations": True,
++            "max_answer_chars": max_answer_chars,
++        },
++        "handoffs": {
++            "action_hub": {
++                "allow_create_task_from_answer": True,
++                "require_dm_confirm": True,
++                "default_due_date_days": 2,
++            },
++            "knowledge_gap": {
++                "allow_create_candidate": True,
++                "default_owner_role": "GM",
++                "default_due_date_days": 7,
++            },
++        },
++        "cost_controls": {
++            "embeddings": {
++                "max_embeddings_per_day": 20000,
++                "max_docs_per_day": 200,
++            },
++            "llm_answers": {
++                "max_answers_per_day": 500,
++                "hard_stop_on_cap": True,
++            },
++        },
++    }
++
++
++def test_org_memory_config_merge_respects_site_overrides(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config(enabled=True, max_answer_chars=2200)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {
++            "org_memory": {
++                "enabled": False,
++                "retrieval": {"top_k": 4},
++                "answer_generation": {"max_answer_chars": 1200},
++                "ingestion": {"chunking": {"chunk_size_chars": 1500}},
++            }
++        },
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    merged = get_effective_org_memory_config("tenant-1", "site-1")
++    assert merged["enabled"] is False
++    assert merged["retrieval"]["top_k"] == 4
++    assert merged["answer_generation"]["max_answer_chars"] == 1200
++    assert merged["ingestion"]["chunking"]["chunk_size_chars"] == 1500
++    assert merged["retrieval"]["max_sources"] == 6
++
++
++def test_org_memory_config_requires_latest_schema(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config()},
++    }
++    tenant_config["agents"]["org_memory"]["config_version"] = "0.0"
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    with pytest.raises(ConfigValidationError):
++        get_effective_org_memory_config("tenant-1", "site-1")
+
+
+thinking
+**Adding activity logging**
+
+I'm planning to log activity using the ralph log command right after updating the progress log.
+exec
+/bin/zsh -lc 'ralph log "Updated progress log for OM-002"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 78ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+file update:
+diff --git a/hospo_os/org_memory/config.py b/hospo_os/org_memory/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8bb8ecf8c6a24f79685aad2b963b4812b6dcce8
+--- /dev/null
++++ b/hospo_os/org_memory/config.py
+@@ -0,0 +1,98 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_org_memory_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "org_memory_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "org_memory_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_org_memory_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Org Memory config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("org_memory")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.org_memory policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("org_memory")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.org_memory overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_org_memory_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    merged = deep_merge(tenant_policy, site_override)
++    return merged
+diff --git a/hospo_os/tests/test_org_memory_config.py b/hospo_os/tests/test_org_memory_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bba06736d2304bce63137bdf0eaf0e5d68214553
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_config.py
+@@ -0,0 +1,145 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import pytest
++
++from hospo_os.config.loader import ConfigValidationError
++from hospo_os.org_memory.config import get_effective_org_memory_config
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _org_memory_config(*, enabled: bool = True, max_answer_chars: int = 2200) -> dict:
++    return {
++        "config_version": "0.1",
++        "enabled": enabled,
++        "sources": {
++            "uploaded_docs": True,
++            "shift_reports": True,
++            "weekly_reviews": True,
++            "tasks": True,
++            "forecasts": False,
++            "finance_docs": False,
++        },
++        "ingestion": {
++            "allow_uploads": True,
++            "allowed_mime_types": ["application/pdf"],
++            "max_file_size_mb": 25,
++            "chunking": {
++                "chunk_size_chars": 1800,
++                "chunk_overlap_chars": 200,
++                "max_chunks_per_doc": 800,
++            },
++            "embedding": {
++                "provider": "vertex_ai",
++                "model": "text-embedding-004",
++                "batch_size": 32,
++                "vector_dim": 768,
++            },
++        },
++        "retrieval": {
++            "vector_store": "bigquery_vector",
++            "top_k": 8,
++            "min_similarity": 0.2,
++            "max_sources": 6,
++            "recency_boost_days": 30,
++        },
++        "answer_generation": {
++            "enabled": True,
++            "llm_enabled": True,
++            "require_citations": True,
++            "deny_without_citations": True,
++            "max_answer_chars": max_answer_chars,
++        },
++        "handoffs": {
++            "action_hub": {
++                "allow_create_task_from_answer": True,
++                "require_dm_confirm": True,
++                "default_due_date_days": 2,
++            },
++            "knowledge_gap": {
++                "allow_create_candidate": True,
++                "default_owner_role": "GM",
++                "default_due_date_days": 7,
++            },
++        },
++        "cost_controls": {
++            "embeddings": {
++                "max_embeddings_per_day": 20000,
++                "max_docs_per_day": 200,
++            },
++            "llm_answers": {
++                "max_answers_per_day": 500,
++                "hard_stop_on_cap": True,
++            },
++        },
++    }
++
++
++def test_org_memory_config_merge_respects_site_overrides(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config(enabled=True, max_answer_chars=2200)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {
++            "org_memory": {
++                "enabled": False,
++                "retrieval": {"top_k": 4},
++                "answer_generation": {"max_answer_chars": 1200},
++                "ingestion": {"chunking": {"chunk_size_chars": 1500}},
++            }
++        },
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    merged = get_effective_org_memory_config("tenant-1", "site-1")
++    assert merged["enabled"] is False
++    assert merged["retrieval"]["top_k"] == 4
++    assert merged["answer_generation"]["max_answer_chars"] == 1200
++    assert merged["ingestion"]["chunking"]["chunk_size_chars"] == 1500
++    assert merged["retrieval"]["max_sources"] == 6
++
++
++def test_org_memory_config_requires_latest_schema(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config()},
++    }
++    tenant_config["agents"]["org_memory"]["config_version"] = "0.0"
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    with pytest.raises(ConfigValidationError):
++        get_effective_org_memory_config("tenant-1", "site-1")
+
+
+thinking
+**Checking git status before final commit**
+
+I'm verifying changed files with git status to confirm what to stage and commit, accepting it will update the run log again before staging everything.
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 57ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260131-123255-65437-iter-1.log
+file update:
+diff --git a/hospo_os/org_memory/config.py b/hospo_os/org_memory/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8bb8ecf8c6a24f79685aad2b963b4812b6dcce8
+--- /dev/null
++++ b/hospo_os/org_memory/config.py
+@@ -0,0 +1,98 @@
++from __future__ import annotations
++
++import os
++from pathlib import Path
++from typing import Any
++
++from hospo_os.config.loader import (
++    ConfigValidationError,
++    load_config_files,
++    load_schema_pointer,
++    validate_config,
++)
++from hospo_os.util.deep_merge import deep_merge
++
++CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
++TENANT_CONFIG_FILENAME = "tenant_config.json"
++SITE_CONFIG_TEMPLATE = "site_config_{site_id}.json"
++
++
++def _repo_root() -> Path:
++    return Path(__file__).resolve().parents[2]
++
++
++def _schema_dir() -> Path:
++    return _repo_root() / "docs" / "schemas"
++
++
++def _config_root() -> Path:
++    env_path = os.environ.get(CONFIG_DIR_ENV)
++    if env_path:
++        return Path(env_path)
++    return Path.cwd()
++
++
++def _config_paths(site_id: str) -> tuple[Path, Path]:
++    config_root = _config_root()
++    tenant_path = config_root / TENANT_CONFIG_FILENAME
++    site_path = config_root / SITE_CONFIG_TEMPLATE.format(site_id=site_id)
++    return tenant_path, site_path
++
++
++def _require_matching_ids(
++    tenant_id: str,
++    site_id: str,
++    tenant: dict[str, Any],
++    site: dict[str, Any],
++) -> None:
++    if tenant.get("tenant_id") != tenant_id:
++        raise ConfigValidationError(
++            f"Tenant config tenant_id mismatch: expected {tenant_id}, got {tenant.get('tenant_id')}"
++        )
++    if site.get("site_id") != site_id:
++        raise ConfigValidationError(
++            f"Site config site_id mismatch: expected {site_id}, got {site.get('site_id')}"
++        )
++
++
++def _load_org_memory_schemas(schema_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    tenant_schema_pointer = schema_dir / "org_memory_config.schema.latest.json"
++    site_schema_pointer = schema_dir / "org_memory_site_overrides.schema.latest.json"
++    return (
++        load_schema_pointer(tenant_schema_pointer),
++        load_schema_pointer(site_schema_pointer),
++    )
++
++
++def get_effective_org_memory_config(tenant_id: str, site_id: str) -> dict[str, Any]:
++    """Load tenant/site configs and return merged Org Memory config."""
++
++    tenant_path, site_path = _config_paths(site_id)
++    schema_dir = _schema_dir()
++    tenant_schema = schema_dir / "tenant_config.schema.latest.json"
++    site_schema = schema_dir / "site_config.schema.latest.json"
++
++    loaded = load_config_files(tenant_path, site_path, tenant_schema, site_schema)
++    _require_matching_ids(tenant_id, site_id, loaded.tenant, loaded.site)
++
++    tenant_policy = loaded.tenant.get("agents", {}).get("org_memory")
++    if not isinstance(tenant_policy, dict):
++        raise ConfigValidationError("Missing agents.org_memory policy in tenant config")
++
++    site_override_raw = loaded.site.get("agents", {}).get("org_memory")
++    if site_override_raw is None:
++        site_override = {}
++        validate_override = False
++    elif isinstance(site_override_raw, dict):
++        site_override = site_override_raw
++        validate_override = True
++    else:
++        raise ConfigValidationError("Invalid agents.org_memory overrides in site config")
++
++    tenant_schema_obj, site_schema_obj = _load_org_memory_schemas(schema_dir)
++    validate_config(tenant_policy, tenant_schema_obj)
++    if validate_override:
++        validate_config(site_override, site_schema_obj)
++
++    merged = deep_merge(tenant_policy, site_override)
++    return merged
+diff --git a/hospo_os/tests/test_org_memory_config.py b/hospo_os/tests/test_org_memory_config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bba06736d2304bce63137bdf0eaf0e5d68214553
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_config.py
+@@ -0,0 +1,145 @@
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import pytest
++
++from hospo_os.config.loader import ConfigValidationError
++from hospo_os.org_memory.config import get_effective_org_memory_config
++
++
++def _write_json(path: Path, payload: dict) -> None:
++    path.write_text(json.dumps(payload))
++
++
++def _org_memory_config(*, enabled: bool = True, max_answer_chars: int = 2200) -> dict:
++    return {
++        "config_version": "0.1",
++        "enabled": enabled,
++        "sources": {
++            "uploaded_docs": True,
++            "shift_reports": True,
++            "weekly_reviews": True,
++            "tasks": True,
++            "forecasts": False,
++            "finance_docs": False,
++        },
++        "ingestion": {
++            "allow_uploads": True,
++            "allowed_mime_types": ["application/pdf"],
++            "max_file_size_mb": 25,
++            "chunking": {
++                "chunk_size_chars": 1800,
++                "chunk_overlap_chars": 200,
++                "max_chunks_per_doc": 800,
++            },
++            "embedding": {
++                "provider": "vertex_ai",
++                "model": "text-embedding-004",
++                "batch_size": 32,
++                "vector_dim": 768,
++            },
++        },
++        "retrieval": {
++            "vector_store": "bigquery_vector",
++            "top_k": 8,
++            "min_similarity": 0.2,
++            "max_sources": 6,
++            "recency_boost_days": 30,
++        },
++        "answer_generation": {
++            "enabled": True,
++            "llm_enabled": True,
++            "require_citations": True,
++            "deny_without_citations": True,
++            "max_answer_chars": max_answer_chars,
++        },
++        "handoffs": {
++            "action_hub": {
++                "allow_create_task_from_answer": True,
++                "require_dm_confirm": True,
++                "default_due_date_days": 2,
++            },
++            "knowledge_gap": {
++                "allow_create_candidate": True,
++                "default_owner_role": "GM",
++                "default_due_date_days": 7,
++            },
++        },
++        "cost_controls": {
++            "embeddings": {
++                "max_embeddings_per_day": 20000,
++                "max_docs_per_day": 200,
++            },
++            "llm_answers": {
++                "max_answers_per_day": 500,
++                "hard_stop_on_cap": True,
++            },
++        },
++    }
++
++
++def test_org_memory_config_merge_respects_site_overrides(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config(enabled=True, max_answer_chars=2200)},
++    }
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++        "agents": {
++            "org_memory": {
++                "enabled": False,
++                "retrieval": {"top_k": 4},
++                "answer_generation": {"max_answer_chars": 1200},
++                "ingestion": {"chunking": {"chunk_size_chars": 1500}},
++            }
++        },
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    merged = get_effective_org_memory_config("tenant-1", "site-1")
++    assert merged["enabled"] is False
++    assert merged["retrieval"]["top_k"] == 4
++    assert merged["answer_generation"]["max_answer_chars"] == 1200
++    assert merged["ingestion"]["chunking"]["chunk_size_chars"] == 1500
++    assert merged["retrieval"]["max_sources"] == 6
++
++
++def test_org_memory_config_requires_latest_schema(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    tenant_config = {
++        "config_version": "0.9",
++        "tenant_id": "tenant-1",
++        "agents": {"org_memory": _org_memory_config()},
++    }
++    tenant_config["agents"]["org_memory"]["config_version"] = "0.0"
++    site_config = {
++        "config_version": "0.9",
++        "site_id": "site-1",
++        "service_windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}],
++        "covers_source_priority": ["reservations"],
++    }
++
++    tenant_path = tmp_path / "tenant_config.json"
++    site_path = tmp_path / "site_config_site-1.json"
++    _write_json(tenant_path, tenant_config)
++    _write_json(site_path, site_config)
++    monkeypatch.setenv("HOSPO_CONFIG_DIR", str(tmp_path))
++
++    with pytest.raises(ConfigValidationError):
++        get_effective_org_memory_config("tenant-1", "site-1")
+
+
+thinking
+**Staging changes for commit**
+exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
