@@ -1783,3 +1783,38 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: onboarding callback handling can short-circuit whitelist checks.
   - Useful context: run logs and activity log update during execution; include them before final commit.
 ---
+
+## [2026-01-31 12:16:37] - ONB-016: Provider SuperAdmin onboarding status view (minimal web dashboard)
+Thread: 
+Run: 20260131-113444-55688 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-113444-55688-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-113444-55688-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 2c242fd feat(onboarding): add provider status dashboard
+- Post-commit status: .ralph/runs/run-20260131-113444-55688-iter-1.log
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260131-111441-51885-iter-1.log
+  - .ralph/runs/run-20260131-111441-51885-iter-1.md
+  - .ralph/runs/run-20260131-113444-55688-iter-1.log
+  - .ralph/runs/run-20260131-113444-55688-iter-1.md
+  - hospo_os/app.py
+  - hospo_os/auth/rbac.py
+  - hospo_os/onboarding/state_machine.py
+  - hospo_os/onboarding/status_dashboard.py
+  - ralph/prd_onboarding_v0.1.2_loop.json
+- What was implemented
+  - Added provider-only onboarding status dashboard with tenant list, gate status, and connector health.
+  - Added tenant detail and connector troubleshooting views with audit/health context.
+  - Extended onboarding stores/RBAC for tenant listing and provider-only access.
+- **Learnings for future iterations:**
+  - Patterns discovered: use identity store bindings to gate provider-only web views.
+  - Gotchas encountered: dev-browser generates profiles/tmp files; clean before commit.
+  - Useful context: run logs keep changing during execution; stage after progress log.
+---
