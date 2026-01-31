@@ -15,6 +15,7 @@ from hospo_os.action_hub.telegram_inbound import (
     build_default_telegram_handler,
 )
 from hospo_os.auth.identity import IdentityStore
+from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
 from hospo_os.cadence_engine.booking_pace import InMemoryBookingSnapshotStore
 from hospo_os.cadence_engine.config import get_effective_cadence_config
 from hospo_os.cadence_engine.forecast_ui import render_forecast_page
@@ -45,6 +46,15 @@ from hospo_os.onboarding.state_machine import (
     ActivationBlockedError,
     OnboardingService,
     build_default_onboarding_service,
+)
+from hospo_os.onboarding.status_dashboard import (
+    CONNECTOR_ORDER,
+    build_connector_detail_snapshot,
+    build_tenant_detail_snapshot,
+    build_tenant_status_snapshot,
+    render_connector_detail_page,
+    render_onboarding_status_page,
+    render_tenant_detail_page,
 )
 
 
@@ -139,6 +149,7 @@ def create_app(
     if connector_status_store is None and resolved_gate_runner is not None:
         connector_status_store = getattr(resolved_gate_runner, "_connector_status_store", None)
     app.state.onboarding_service = resolved_onboarding_service
+    app.state.onboarding_connector_status_store = connector_status_store
     onboarding_telegram = getattr(handler, "_onboarding_service", None)
     onboarding_mapping = getattr(onboarding_telegram, "_xero_mapping", None)
     clarification_store = getattr(onboarding_mapping, "_clarifications", None)
@@ -527,6 +538,121 @@ def create_app(
         if not gate_run:
             raise HTTPException(status_code=404, detail="Gate run not found")
         return gate_run.as_dict()
+
+    def _require_provider_access(actor_id: str | None, tenant_id: str) -> None:
+        if not actor_id:
+            raise HTTPException(status_code=401, detail="Missing actor_id")
+        identity_store = getattr(app.state.telegram_handler, "_identity_store", None)
+        if identity_store is None:
+            raise HTTPException(status_code=503, detail="Identity store unavailable")
+        binding = identity_store.lookup_binding(tenant_id, actor_id)
+        if not binding:
+            raise HTTPException(status_code=403, detail="Forbidden")
+        user = UserContext(
+            tenant_id=binding.tenant_id,
+            user_id=binding.hospo_user_id,
+            roles=binding.roles,
+            site_ids=binding.site_ids,
+            active=binding.active,
+        )
+        try:
+            assert_role_allowed("onboarding_status_view", user)
+        except RBACError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    def _filter_provider_tenants(actor_id: str | None) -> list[str]:
+        if not actor_id:
+            raise HTTPException(status_code=401, detail="Missing actor_id")
+        identity_store = getattr(app.state.telegram_handler, "_identity_store", None)
+        if identity_store is None:
+            raise HTTPException(status_code=503, detail="Identity store unavailable")
+        service = app.state.onboarding_service
+        accessible: list[str] = []
+        for tenant in service.list_tenants():
+            binding = identity_store.lookup_binding(tenant.tenant_id, actor_id)
+            if not binding:
+                continue
+            user = UserContext(
+                tenant_id=binding.tenant_id,
+                user_id=binding.hospo_user_id,
+                roles=binding.roles,
+                site_ids=binding.site_ids,
+                active=binding.active,
+            )
+            try:
+                assert_role_allowed("onboarding_status_view", user)
+            except RBACError:
+                continue
+            accessible.append(tenant.tenant_id)
+        if not accessible:
+            raise HTTPException(status_code=403, detail="Forbidden")
+        return accessible
+
+    @app.get("/onboarding/status", response_class=HTMLResponse)
+    def onboarding_status_view(actor_id: str | None = None) -> HTMLResponse:
+        service = app.state.onboarding_service
+        allowed_tenants = set(_filter_provider_tenants(actor_id))
+        connector_status_store = app.state.onboarding_connector_status_store
+        audit_log = getattr(service, "_audit_log", None)
+        snapshots = [
+            build_tenant_status_snapshot(
+                tenant=tenant,
+                gate_runs=service.list_gate_runs(tenant.tenant_id),
+                connector_status_store=connector_status_store,
+                audit_log=audit_log,
+            )
+            for tenant in service.list_tenants()
+            if tenant.tenant_id in allowed_tenants
+        ]
+        html = render_onboarding_status_page(tenants=snapshots, actor_id=str(actor_id or ""))
+        return HTMLResponse(html)
+
+    @app.get("/onboarding/status/tenant/{tenant_id}", response_class=HTMLResponse)
+    def onboarding_status_tenant(tenant_id: str, actor_id: str | None = None) -> HTMLResponse:
+        service = app.state.onboarding_service
+        _require_provider_access(actor_id, tenant_id)
+        tenant = next(
+            (item for item in service.list_tenants() if item.tenant_id == tenant_id),
+            None,
+        )
+        if not tenant:
+            raise HTTPException(status_code=404, detail="Tenant not found")
+        connector_status_store = app.state.onboarding_connector_status_store
+        audit_log = getattr(service, "_audit_log", None)
+        snapshot = build_tenant_detail_snapshot(
+            tenant=tenant,
+            sites=service.list_sites(tenant_id),
+            gate_runs=service.list_gate_runs(tenant_id),
+            connector_status_store=connector_status_store,
+            audit_log=audit_log,
+        )
+        html = render_tenant_detail_page(snapshot=snapshot, actor_id=str(actor_id or ""))
+        return HTMLResponse(html)
+
+    @app.get(
+        "/onboarding/status/tenant/{tenant_id}/connector/{connector_key}",
+        response_class=HTMLResponse,
+    )
+    def onboarding_status_connector(
+        tenant_id: str,
+        connector_key: str,
+        actor_id: str | None = None,
+    ) -> HTMLResponse:
+        service = app.state.onboarding_service
+        _require_provider_access(actor_id, tenant_id)
+        if connector_key not in CONNECTOR_ORDER:
+            raise HTTPException(status_code=404, detail="Connector not supported")
+        connector_status_store = app.state.onboarding_connector_status_store
+        audit_log = getattr(service, "_audit_log", None)
+        snapshot = build_connector_detail_snapshot(
+            tenant_id=tenant_id,
+            connector_key=connector_key,
+            gate_runs=service.list_gate_runs(tenant_id),
+            connector_status_store=connector_status_store,
+            audit_log=audit_log,
+        )
+        html = render_connector_detail_page(snapshot=snapshot, actor_id=str(actor_id or ""))
+        return HTMLResponse(html)
 
     @app.post("/onboarding/activate")
     async def onboarding_activate(request: Request) -> dict:

@@ -348,6 +348,9 @@ class TenantStore:
     def update(self, tenant: TenantRecord) -> None:
         raise NotImplementedError
 
+    def list_all(self) -> list[TenantRecord]:
+        raise NotImplementedError
+
 
 class InMemoryTenantStore(TenantStore):
     def __init__(self) -> None:
@@ -361,6 +364,9 @@ class InMemoryTenantStore(TenantStore):
 
     def update(self, tenant: TenantRecord) -> None:
         self._tenants[tenant.tenant_id] = tenant
+
+    def list_all(self) -> list[TenantRecord]:
+        return list(self._tenants.values())
 
 
 class SiteStore:
@@ -769,6 +775,15 @@ class OnboardingService:
 
     def get_gate_run(self, *, tenant_id: str, gate_run_id: str) -> OnboardingGateRun | None:
         return self._gate_store.get(tenant_id, gate_run_id)
+
+    def list_tenants(self) -> list[TenantRecord]:
+        return self._tenant_store.list_all()
+
+    def list_sites(self, tenant_id: str) -> list[SiteRecord]:
+        return self._site_store.list_for_tenant(tenant_id)
+
+    def list_gate_runs(self, tenant_id: str) -> list[OnboardingGateRun]:
+        return self._gate_store.list_for_tenant(tenant_id)
 
     def run_cleanroom_gate(
         self,

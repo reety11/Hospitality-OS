@@ -26,6 +26,7 @@ _ACTION_ROLES: dict[str, tuple[str, ...]] = {
     "deactivate_user": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),
     "onboarding_clarification_provider": ("provider_onboarding_admin",),
     "onboarding_clarification_client": ("client_admin",),
+    "onboarding_status_view": ("provider_onboarding_admin",),
 }
 
 
