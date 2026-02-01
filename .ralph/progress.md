@@ -2138,3 +2138,38 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: run logs update after git commands; stage them last.
   - Useful context: handoffs config lives under agents.org_memory.handoffs.
 ---
+## [2026-02-01 01:47:03] - OM-010: Create task from answer handoff (Action Hub draft + DM confirm)
+Thread: 
+Run: 20260201-012642-2841 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-012642-2841-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-012642-2841-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: b462d06 feat(org-memory): add task handoff drafts
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest -k org_memory_handoff -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260201-012642-2841-1.md
+  - .ralph/.tmp/story-20260201-012642-2841-1.json
+  - .ralph/.tmp/story-20260201-012642-2841-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260201-005830-94467-iter-1.log
+  - .ralph/runs/run-20260201-005830-94467-iter-1.md
+  - .ralph/runs/run-20260201-012642-2841-iter-1.log
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/org_memory/telegram.py
+  - hospo_os/tests/test_org_memory_handoff.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented
+  - Added Action Hub task draft handoff from org memory answers with citation evidence bundles and DM confirm buttons.
+  - Enforced idempotent draft creation via TaskDraftStore source lookups and wired draft store into Telegram inbound.
+  - Added org memory handoff tests for draft creation, idempotency, and confirm-to-task flow.
+- **Learnings for future iterations:**
+  - Patterns discovered: use Telegram actor_id for draft created_by_provider_user_id to enable confirmation.
+  - Gotchas encountered: fixed clocks can expire drafts before confirmation; use current time in tests.
+  - Useful context: task handoff config lives under agents.org_memory.handoffs.action_hub.
+---
