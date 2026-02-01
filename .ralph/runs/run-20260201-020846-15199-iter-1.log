@@ -3513,4 +3513,249 @@ index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d
 thinking
 **Staging all changes for commit**
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 77ms:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 2cf773830f70a0f278a47ae285d95fc416c68deb..79d6d8c84008dcabec00b56bac1719cc8611f672
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -315,7 +315,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 7e408a3 feat(action-hub): store attachment evidence in GCS
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260201-020846-15199-iter-1.log
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/tests/test_org_memory_golden_scenarios.py b/hospo_os/tests/test_org_memory_golden_scenarios.py
+index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d856df1da
+--- a/hospo_os/tests/test_org_memory_golden_scenarios.py
++++ b/hospo_os/tests/test_org_memory_golden_scenarios.py
+@@ -333,8 +333,9 @@
+ 
+     drafts = task_draft_store.list_all()
+     assert len(drafts) == 1
+-    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle")
+-    assert any(item["chunk_id"] == "chunk-sop-1" for item in evidence_bundle)
++    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle", {})
++    citations = evidence_bundle.get("citations", [])
++    assert any(citation.get("chunk_id") == "chunk-sop-1" for citation in citations)
+ 
+ 
+ def test_gs_om_02_shift_report_recency_boost() -> None:
+
+
+thinking
+**Committing progress sync**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): sync progress status"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 75ms:
+[main 6aa723a] chore(ralph): sync progress status
+ 3 files changed, 258 insertions(+), 1 deletion(-)
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 2cf773830f70a0f278a47ae285d95fc416c68deb..79d6d8c84008dcabec00b56bac1719cc8611f672
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -315,7 +315,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 7e408a3 feat(action-hub): store attachment evidence in GCS
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260201-020846-15199-iter-1.log
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/tests/test_org_memory_golden_scenarios.py b/hospo_os/tests/test_org_memory_golden_scenarios.py
+index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d856df1da
+--- a/hospo_os/tests/test_org_memory_golden_scenarios.py
++++ b/hospo_os/tests/test_org_memory_golden_scenarios.py
+@@ -333,8 +333,9 @@
+ 
+     drafts = task_draft_store.list_all()
+     assert len(drafts) == 1
+-    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle")
+-    assert any(item["chunk_id"] == "chunk-sop-1" for item in evidence_bundle)
++    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle", {})
++    citations = evidence_bundle.get("citations", [])
++    assert any(citation.get("chunk_id") == "chunk-sop-1" for citation in citations)
+ 
+ 
+ def test_gs_om_02_shift_report_recency_boost() -> None:
+
+
+
+thinking
+**Running final git show command**
+
+I'll run `git show -s` and `git status` now, accepting that run log remains modified but noted, to fulfill instructions without making further commits.
+thinking
+**Capturing git status for final response**
+
+I'll run `git status --porcelain` to confirm run log is modified and include that note in the final response without committing further changes.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 58ms:
+6aa723a chore(ralph): sync progress status
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 2cf773830f70a0f278a47ae285d95fc416c68deb..79d6d8c84008dcabec00b56bac1719cc8611f672
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -315,7 +315,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 7e408a3 feat(action-hub): store attachment evidence in GCS
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260201-020846-15199-iter-1.log
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/tests/test_org_memory_golden_scenarios.py b/hospo_os/tests/test_org_memory_golden_scenarios.py
+index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d856df1da
+--- a/hospo_os/tests/test_org_memory_golden_scenarios.py
++++ b/hospo_os/tests/test_org_memory_golden_scenarios.py
+@@ -333,8 +333,9 @@
+ 
+     drafts = task_draft_store.list_all()
+     assert len(drafts) == 1
+-    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle")
+-    assert any(item["chunk_id"] == "chunk-sop-1" for item in evidence_bundle)
++    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle", {})
++    citations = evidence_bundle.get("citations", [])
++    assert any(citation.get("chunk_id") == "chunk-sop-1" for citation in citations)
+ 
+ 
+ def test_gs_om_02_shift_report_recency_boost() -> None:
+
+
+thinking
+**Checking git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+ M .ralph/runs/run-20260201-020846-15199-iter-1.log
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 2cf773830f70a0f278a47ae285d95fc416c68deb..79d6d8c84008dcabec00b56bac1719cc8611f672
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -315,7 +315,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 7e408a3 feat(action-hub): store attachment evidence in GCS
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260201-020846-15199-iter-1.log
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/tests/test_org_memory_golden_scenarios.py b/hospo_os/tests/test_org_memory_golden_scenarios.py
+index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d856df1da
+--- a/hospo_os/tests/test_org_memory_golden_scenarios.py
++++ b/hospo_os/tests/test_org_memory_golden_scenarios.py
+@@ -333,8 +333,9 @@
+ 
+     drafts = task_draft_store.list_all()
+     assert len(drafts) == 1
+-    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle")
+-    assert any(item["chunk_id"] == "chunk-sop-1" for item in evidence_bundle)
++    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle", {})
++    citations = evidence_bundle.get("citations", [])
++    assert any(citation.get("chunk_id") == "chunk-sop-1" for citation in citations)
+ 
+ 
+ def test_gs_om_02_shift_report_recency_boost() -> None:
+
+
+
+thinking
+**Confirming final run log and commits**
+
+I'll compile the list of changed files and note that the run log is modified with multiple commits involved, including main code and log/progress commits, mentioning this clearly in the final response.
+thinking
+**Summarizing final changes and status**
+
+I'll provide a concise final response outlining the added fixtures, golden scenario tests, cleanroom gate module and test, verification commands run, and review outcomes. I'll note the run log remains modified post-commit with involved commits listed, mention progress and activity log updates, and include the cleanroom gate execution command along with the completion signal.
+codex
+Added GS-OM-01..05 fixture-backed tests for SOP retrieval/task handoff, recency boost, RBAC finance gating, prompt-injection handling, and knowledge-gap creation, plus an org_memory cleanroom gate report script with a unit test. Updated Ralph run artifacts and progress log accordingly. Main code paths are in `hospo_os/tests/test_org_memory_golden_scenarios.py` and `hospo_os/org_memory/cleanroom_gate.py`.
+
+**Changes**
+- Added org memory golden scenario fixtures under `hospo_os/tests/fixtures/org_memory/`
+- Added GS-OM-01..05 tests in `hospo_os/tests/test_org_memory_golden_scenarios.py`
+- Added cleanroom gate report generator in `hospo_os/org_memory/cleanroom_gate.py` and test in `hospo_os/tests/test_org_memory_cleanroom_gate.py`
+- Updated Ralph run logs and progress entry in `.ralph/progress.md`
+
+**Verification**
+- `python3 -m pytest -k GS_OM`
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+**Review**
+- Security: no new external calls or secrets; cleanroom gate uses in-memory fixtures only.
+- Performance: cleanroom gate is lightweight and isolated from runtime paths.
+- Regression: changes are additive tests and a new gate utility; existing behavior unchanged.
+
+**Status**
+- `git status --porcelain` shows `.ralph/runs/run-20260201-020846-15199-iter-1.log` modified due to command logging; noted in the progress entry.
+- Commits: `abf2a87 feat(org-memory): add golden scenarios and cleanroom gate`, `f7d7301 chore(ralph): update run logs and progress`, `6aa723a chore(ralph): sync progress status`
+
+To run the cleanroom gate report: `python -m hospo_os.org_memory.cleanroom_gate`.
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 2cf773830f70a0f278a47ae285d95fc416c68deb..79d6d8c84008dcabec00b56bac1719cc8611f672
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -315,7 +315,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 7e408a3 feat(action-hub): store attachment evidence in GCS
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260201-020846-15199-iter-1.log
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/tests/test_org_memory_golden_scenarios.py b/hospo_os/tests/test_org_memory_golden_scenarios.py
+index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d856df1da
+--- a/hospo_os/tests/test_org_memory_golden_scenarios.py
++++ b/hospo_os/tests/test_org_memory_golden_scenarios.py
+@@ -333,8 +333,9 @@
+ 
+     drafts = task_draft_store.list_all()
+     assert len(drafts) == 1
+-    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle")
+-    assert any(item["chunk_id"] == "chunk-sop-1" for item in evidence_bundle)
++    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle", {})
++    citations = evidence_bundle.get("citations", [])
++    assert any(citation.get("chunk_id") == "chunk-sop-1" for citation in citations)
+ 
+ 
+ def test_gs_om_02_shift_report_recency_boost() -> None:
+
+tokens used
+198,812
+Added GS-OM-01..05 fixture-backed tests for SOP retrieval/task handoff, recency boost, RBAC finance gating, prompt-injection handling, and knowledge-gap creation, plus an org_memory cleanroom gate report script with a unit test. Updated Ralph run artifacts and progress log accordingly. Main code paths are in `hospo_os/tests/test_org_memory_golden_scenarios.py` and `hospo_os/org_memory/cleanroom_gate.py`.
+
+**Changes**
+- Added org memory golden scenario fixtures under `hospo_os/tests/fixtures/org_memory/`
+- Added GS-OM-01..05 tests in `hospo_os/tests/test_org_memory_golden_scenarios.py`
+- Added cleanroom gate report generator in `hospo_os/org_memory/cleanroom_gate.py` and test in `hospo_os/tests/test_org_memory_cleanroom_gate.py`
+- Updated Ralph run logs and progress entry in `.ralph/progress.md`
+
+**Verification**
+- `python3 -m pytest -k GS_OM`
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+**Review**
+- Security: no new external calls or secrets; cleanroom gate uses in-memory fixtures only.
+- Performance: cleanroom gate is lightweight and isolated from runtime paths.
+- Regression: changes are additive tests and a new gate utility; existing behavior unchanged.
+
+**Status**
+- `git status --porcelain` shows `.ralph/runs/run-20260201-020846-15199-iter-1.log` modified due to command logging; noted in the progress entry.
+- Commits: `abf2a87 feat(org-memory): add golden scenarios and cleanroom gate`, `f7d7301 chore(ralph): update run logs and progress`, `6aa723a chore(ralph): sync progress status`
+
+To run the cleanroom gate report: `python -m hospo_os.org_memory.cleanroom_gate`.
+
+<promise>COMPLETE</promise>
