@@ -14,6 +14,10 @@ from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogSto
 from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
 from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
 from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+from hospo_os.virtual_controller.document_classification import (
+    DocumentTypeClassifier,
+    build_document_text,
+)
 from hospo_os.virtual_controller.documents import (
     InMemoryVirtualControllerDocumentStore,
     VirtualControllerDocumentStore,
@@ -104,12 +108,14 @@ class InboundEmailIngestService:
         bq: BigQueryAdapter,
         event_store: EventLogStore | None = None,
         document_store: VirtualControllerDocumentStore | None = None,
+        classifier: DocumentTypeClassifier | None = None,
         bucket: str | None = None,
     ) -> None:
         self._gcs = gcs
         self._bq = bq
         self._event_store = event_store
         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
+        self._classifier = classifier or DocumentTypeClassifier()
         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
 
     def ingest(
@@ -139,11 +145,20 @@ class InboundEmailIngestService:
             content_type=payload.raw_content_type,
         )
         payload_summary = _build_payload_summary(payload, raw_payload_obj)
+        document_text = build_document_text(
+            subject=payload.subject,
+            text_body=payload.text_body,
+            html_body=payload.html_body,
+        )
         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
 
         attachments: list[InboundEmailIngestedAttachment] = []
         events: list[EventEnvelope] = []
         for attachment in payload.attachments:
+            classification = self._classifier.classify(
+                file_name=attachment.file_name,
+                text=document_text,
+            )
             stored, idempotency_key = self._store_attachment(
                 tenant_id=cleaned_tenant,
                 site_id=site_id,
@@ -170,6 +185,8 @@ class InboundEmailIngestService:
                 ingest_event_id=ingest_event_id,
                 stored=stored,
                 received_at=timestamp,
+                document_type=classification.document_type,
+                classification_confidence=classification.confidence,
             )
             envelope = _build_invoice_received_event(
                 event_id=event_id,
@@ -182,7 +199,8 @@ class InboundEmailIngestService:
                 idempotency_key=idempotency_key,
                 correlation_id=payload.correlation_id,
                 document_id=document_id,
-                document_type="unknown",
+                document_type=classification.document_type,
+                classification_confidence=classification.confidence,
                 gcs_uri=stored.record.gcs_uri,
                 sha256=stored.record.sha256,
                 file_name=attachment.file_name,
@@ -268,6 +286,8 @@ class InboundEmailIngestService:
         ingest_event_id: str,
         stored: Any,
         received_at: datetime,
+        document_type: str,
+        classification_confidence: float,
     ) -> None:
         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
         row = {
@@ -278,9 +298,9 @@ class InboundEmailIngestService:
             "sha256": stored.record.sha256,
             "file_type": stored.record.content_type,
             "received_at": received_at,
-            "document_type": "unknown",
+            "document_type": document_type,
             "processing_status": "new",
-            "classification_confidence": None,
+            "classification_confidence": classification_confidence,
         }
         self._bq.upsert(table, dataset, row)
 
@@ -468,6 +488,7 @@ def _build_invoice_received_event(
     correlation_id: str | None,
     document_id: str,
     document_type: str,
+    classification_confidence: float,
     gcs_uri: str,
     sha256: str,
     file_name: str | None,
@@ -475,6 +496,7 @@ def _build_invoice_received_event(
     payload = {
         "document_id": document_id,
         "document_type": document_type,
+        "classification_confidence": classification_confidence,
         "gcs_uri": gcs_uri,
         "sha256": sha256,
         "file_name": file_name,

@@ -12,6 +12,7 @@ from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogSto
 from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
 from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
 from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+from hospo_os.virtual_controller.document_classification import DocumentTypeClassifier
 from hospo_os.virtual_controller.documents import (
     InMemoryVirtualControllerDocumentStore,
     VirtualControllerDocumentStore,
@@ -93,12 +94,14 @@ class ManualUploadIngestService:
         bq: BigQueryAdapter,
         event_store: EventLogStore | None = None,
         document_store: VirtualControllerDocumentStore | None = None,
+        classifier: DocumentTypeClassifier | None = None,
         bucket: str | None = None,
     ) -> None:
         self._gcs = gcs
         self._bq = bq
         self._event_store = event_store
         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
+        self._classifier = classifier or DocumentTypeClassifier()
         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
 
     def ingest(
@@ -152,6 +155,10 @@ class ManualUploadIngestService:
         documents: list[ManualUploadDocumentResult] = []
         events: list[EventEnvelope] = []
         for prepared in prepared_files:
+            classification = self._classifier.classify(
+                file_name=prepared.file_name,
+                text=None,
+            )
             stored = store_virtual_controller_document(
                 gcs=self._gcs,
                 store=self._document_store,
@@ -170,6 +177,8 @@ class ManualUploadIngestService:
                 ingest_event_id=ingest_event_id,
                 stored=stored,
                 received_at=timestamp,
+                document_type=classification.document_type,
+                classification_confidence=classification.confidence,
             )
             envelope = _build_invoice_received_event(
                 event_id=prepared.event_id,
@@ -182,7 +191,8 @@ class ManualUploadIngestService:
                 idempotency_key=prepared.idempotency_key,
                 correlation_id=correlation_id,
                 document_id=prepared.document_id,
-                document_type="unknown",
+                document_type=classification.document_type,
+                classification_confidence=classification.confidence,
                 gcs_uri=stored.record.gcs_uri,
                 sha256=prepared.sha256,
                 file_name=prepared.file_name,
@@ -268,6 +278,8 @@ class ManualUploadIngestService:
         ingest_event_id: str,
         stored: Any,
         received_at: datetime,
+        document_type: str,
+        classification_confidence: float,
     ) -> None:
         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
         row = {
@@ -278,9 +290,9 @@ class ManualUploadIngestService:
             "sha256": stored.record.sha256,
             "file_type": stored.record.content_type,
             "received_at": received_at,
-            "document_type": "unknown",
+            "document_type": document_type,
             "processing_status": "new",
-            "classification_confidence": None,
+            "classification_confidence": classification_confidence,
         }
         self._bq.upsert(table, dataset, row)
 
@@ -418,6 +430,7 @@ def _build_invoice_received_event(
     correlation_id: str | None,
     document_id: str,
     document_type: str,
+    classification_confidence: float,
     gcs_uri: str,
     sha256: str,
     file_name: str | None,
@@ -425,6 +438,7 @@ def _build_invoice_received_event(
     payload = {
         "document_id": document_id,
         "document_type": document_type,
+        "classification_confidence": classification_confidence,
         "gcs_uri": gcs_uri,
         "sha256": sha256,
         "file_name": file_name,
