@@ -2204,3 +2204,43 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: `./scripts/validate.sh` enforces ruff formatting on new files.
   - Useful context: Ops indexing filters on submitted shift/weekly review statuses for narrative safety.
 ---
+## [2026-02-01 02:23:44] - OM-012: Golden scenarios + contract tests + cleanroom gate
+Thread: 
+Run: 20260201-020846-15199 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-020846-15199-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-020846-15199-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: abf2a87 feat(org-memory): add golden scenarios and cleanroom gate
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest -k GS_OM -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260201-020846-15199-1.md
+  - .ralph/.tmp/story-20260201-020846-15199-1.json
+  - .ralph/.tmp/story-20260201-020846-15199-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260201-015134-11333-iter-1.log
+  - .ralph/runs/run-20260201-015134-11333-iter-1.md
+  - .ralph/runs/run-20260201-020846-15199-iter-1.log
+  - .ralph/runs/run-20260201-020846-15199-iter-1.md
+  - hospo_os/org_memory/cleanroom_gate.py
+  - hospo_os/tests/fixtures/org_memory/alarm_reset_procedure.txt
+  - hospo_os/tests/fixtures/org_memory/facilities_sop.txt
+  - hospo_os/tests/fixtures/org_memory/finance_policy.txt
+  - hospo_os/tests/fixtures/org_memory/general_policy.txt
+  - hospo_os/tests/fixtures/org_memory/malicious_doc.txt
+  - hospo_os/tests/fixtures/org_memory/shift_report_last_friday.txt
+  - hospo_os/tests/test_org_memory_cleanroom_gate.py
+  - hospo_os/tests/test_org_memory_golden_scenarios.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented: Added GS-OM-01..05 fixture-backed tests for SOP retrieval/task handoff, recency boost, RBAC finance gating, prompt injection, and knowledge-gap handoff; added org_memory cleanroom gate report generation with cap/log checks.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use LLM stub outputs with citations to assert evidence-only answers.
+  - Gotchas encountered: Task draft evidence bundle wraps citations under evidence_bundle.citations.
+  - Useful context: Cleanroom gate can be executed via python -m hospo_os.org_memory.cleanroom_gate.
+---
