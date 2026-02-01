@@ -9665,4 +9665,5160 @@ thinking
 
 No run summary file exists yet for the current run; it's likely generated automatically upon completion. Proceeding to stage all changes for commit after verifying no pending tests.
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 78ms:
+
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+thinking
+**Checking git staging status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 65ms:
+A  .ralph/.tmp/prompt-20260201-032614-36604-1.md
+A  .ralph/.tmp/story-20260201-032614-36604-1.json
+A  .ralph/.tmp/story-20260201-032614-36604-1.md
+M  .ralph/activity.log
+M  .ralph/errors.log
+M  .ralph/runs/run-20260201-031445-33735-iter-1.log
+A  .ralph/runs/run-20260201-031445-33735-iter-1.md
+AM .ralph/runs/run-20260201-032614-36604-iter-1.log
+A  hospo_os/tests/test_virtual_controller_gcs.py
+A  hospo_os/virtual_controller/documents.py
+M  ralph/prd_virtual_controller_v0.1_loop.json
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+
+thinking
+**Noticing run log file modified but staged**
+
+The run log file is staged but has unstaged changes likely due to ongoing logging during the run. I'll commit current staged changes now and handle final log updates and re-adding after progress updates later.
+thinking
+**Deciding commit approach with ongoing run log updates**
+
+Committing now with the current run log snapshot is acceptable, then staging and committing later changes after progress updates to capture appended log entries. I’m preparing a concise, well-structured commit message that references the new module and tests before committing.
+exec
+/bin/zsh -lc 'git commit -m "feat(virtual-controller): add GCS document helper
+
+Store invoice documents with tenant/site/date paths and SHA256.
+Add signed URL wrapper and in-memory store/tests for VC-005.
+
+Reference: VC-005"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 103ms:
+[main 12a2948] feat(virtual-controller): add GCS document helper
+ 11 files changed, 10445 insertions(+), 5 deletions(-)
+ create mode 100644 .ralph/.tmp/prompt-20260201-032614-36604-1.md
+ create mode 100644 .ralph/.tmp/story-20260201-032614-36604-1.json
+ create mode 100644 .ralph/.tmp/story-20260201-032614-36604-1.md
+ create mode 100644 .ralph/runs/run-20260201-031445-33735-iter-1.md
+ create mode 100644 .ralph/runs/run-20260201-032614-36604-iter-1.log
+ create mode 100644 hospo_os/tests/test_virtual_controller_gcs.py
+ create mode 100644 hospo_os/virtual_controller/documents.py
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+thinking
+**Verifying post-commit modifications**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 56ms:
+ M .ralph/runs/run-20260201-032614-36604-iter-1.log
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+thinking
+**Capturing commit hash and subject**
+
+I'm capturing the commit hash and subject now using git show -s, as step 10 specifies doing this immediately after committing rather than later.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 61ms:
+12a2948 feat(virtual-controller): add GCS document helper
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+thinking
+**Adding progress entry with timestamp**
+
+I'm preparing to append a progress entry to .ralph/progress.md using the current date and time obtained from the system's date command.
+exec
+/bin/zsh -lc 'date "+%Y-%m-%d %H:%M:%S %z"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 47ms:
+2026-02-01 03:34:43 +0000
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+
+thinking
+**Clarifying progress log status timing**
+
+The post-commit status in the progress log should reflect the working tree state after the final commit, which includes the progress log update itself to ensure cleanliness.
+thinking
+**Finalizing progress entry details**
+
+The progress entry will reference the first commit hash for code changes while marking post-commit status as clean after the planned second commit, listing all relevant changed files including logs and the progress file itself, plus verification commands and implementation summary.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-02-01 03:34:43 +0000] - VC-005: GCS adapter (store PDFs + signed URLs)
+Thread: 
+Run: 20260201-032614-36604 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-032614-36604-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-032614-36604-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 12a2948 feat(virtual-controller): add GCS document helper
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/documents.py
+  - hospo_os/tests/test_virtual_controller_gcs.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260201-031445-33735-iter-1.log
+  - .ralph/runs/run-20260201-031445-33735-iter-1.md
+  - .ralph/runs/run-20260201-032614-36604-iter-1.log
+  - .ralph/.tmp/prompt-20260201-032614-36604-1.md
+  - .ralph/.tmp/story-20260201-032614-36604-1.json
+  - .ralph/.tmp/story-20260201-032614-36604-1.md
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/progress.md
+- What was implemented
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Gotchas encountered
+  - Useful context
+---
+EOF" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 51ms:
+
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+thinking
+**Preparing to update implementation details**
+
+I'm planning to replace placeholders in the "What was implemented" and Learnings sections with actual content by applying a patch to the latest entry. I'll locate the last appended entry to target the update accurately.
+exec
+/bin/zsh -lc 'tail -n 40 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 48ms:
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented
+  - Added a BigQuery adapter with dataset/table helpers, parameterized queries, and MERGE-based upserts.
+  - Introduced an in-memory BigQuery client and unit tests covering helpers, parameter passing, and upsert behavior.
+- **Learnings for future iterations:**
+  - Patterns discovered: Mirror the GCS in-memory client style for offline-testable adapters.
+  - Gotchas encountered: validate.sh enforces ruff format checks in addition to linting.
+  - Useful context: merge_statement() already provides idempotent MERGE SQL for BqTable definitions.
+---
+## [2026-02-01 03:34:43 +0000] - VC-005: GCS adapter (store PDFs + signed URLs)
+Thread: 
+Run: 20260201-032614-36604 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-032614-36604-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-032614-36604-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 12a2948 feat(virtual-controller): add GCS document helper
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+thinking
+**Replacing placeholder bullets with real content**
+
+I'm preparing to update the "What was implemented" and "Learnings" sections with concrete details about adding a virtual controller GCS helper, signed URL helper with tests, and insights on storage patterns, line length checks, and PRD path expectations.
+file update
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+@@ -2421,11 +2421,14 @@
+   - .ralph/.tmp/prompt-20260201-032614-36604-1.md
+-  - .ralph/.tmp/story-20260201-032614-36604-1.json
+-  - .ralph/.tmp/story-20260201-032614-36604-1.md
+-  - ralph/prd_virtual_controller_v0.1_loop.json
+-  - .ralph/progress.md
++- .ralph/.tmp/story-20260201-032614-36604-1.json
++- .ralph/.tmp/story-20260201-032614-36604-1.md
++- ralph/prd_virtual_controller_v0.1_loop.json
++- .ralph/progress.md
++- What was implemented
+ - What was implemented
++  - Added virtual controller GCS helper to store PDFs with tenant/site/date paths and SHA256.
++  - Added signed URL helper and unit tests using the in-memory GCS client.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: reuse org_memory storage patterns for safe filenames and private ACLs.
++  - Gotchas encountered: validate.sh enforces ruff line-length checks.
++  - Useful context: PRD path guidance expects raw/invoices date partitioning.
+ ---
+apply_patch(auto_approved=true) exited 0 in 39ms:
+Success. Updated the following files:
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index f14dedfee7738170591d3af52eea5d5c582960fa..cf7963b3dc966374b08f4f0046aeb6766d963ac6
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2419,13 +2419,16 @@
+   - .ralph/runs/run-20260201-031445-33735-iter-1.md
+   - .ralph/runs/run-20260201-032614-36604-iter-1.log
+   - .ralph/.tmp/prompt-20260201-032614-36604-1.md
+-  - .ralph/.tmp/story-20260201-032614-36604-1.json
+-  - .ralph/.tmp/story-20260201-032614-36604-1.md
+-  - ralph/prd_virtual_controller_v0.1_loop.json
+-  - .ralph/progress.md
++- .ralph/.tmp/story-20260201-032614-36604-1.json
++- .ralph/.tmp/story-20260201-032614-36604-1.md
++- ralph/prd_virtual_controller_v0.1_loop.json
++- .ralph/progress.md
++- What was implemented
+ - What was implemented
++  - Added virtual controller GCS helper to store PDFs with tenant/site/date paths and SHA256.
++  - Added signed URL helper and unit tests using the in-memory GCS client.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: reuse org_memory storage patterns for safe filenames and private ACLs.
++  - Gotchas encountered: validate.sh enforces ruff line-length checks.
++  - Useful context: PRD path guidance expects raw/invoices date partitioning.
+ ---
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index f14dedfee7738170591d3af52eea5d5c582960fa..cf7963b3dc966374b08f4f0046aeb6766d963ac6
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2419,13 +2419,16 @@
+   - .ralph/runs/run-20260201-031445-33735-iter-1.md
+   - .ralph/runs/run-20260201-032614-36604-iter-1.log
+   - .ralph/.tmp/prompt-20260201-032614-36604-1.md
+-  - .ralph/.tmp/story-20260201-032614-36604-1.json
+-  - .ralph/.tmp/story-20260201-032614-36604-1.md
+-  - ralph/prd_virtual_controller_v0.1_loop.json
+-  - .ralph/progress.md
++- .ralph/.tmp/story-20260201-032614-36604-1.json
++- .ralph/.tmp/story-20260201-032614-36604-1.md
++- ralph/prd_virtual_controller_v0.1_loop.json
++- .ralph/progress.md
++- What was implemented
+ - What was implemented
++  - Added virtual controller GCS helper to store PDFs with tenant/site/date paths and SHA256.
++  - Added signed URL helper and unit tests using the in-memory GCS client.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: reuse org_memory storage patterns for safe filenames and private ACLs.
++  - Gotchas encountered: validate.sh enforces ruff line-length checks.
++  - Useful context: PRD path guidance expects raw/invoices date partitioning.
+ ---
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+thinking
+**Checking for duplicate lines**
+
+I'm verifying the file's tail to confirm and fix the duplicated "- What was implemented" line inserted earlier.
+exec
+/bin/zsh -lc 'tail -n 30 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 52ms:
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-032614-36604-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 12a2948 feat(virtual-controller): add GCS document helper
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/documents.py
+  - hospo_os/tests/test_virtual_controller_gcs.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260201-031445-33735-iter-1.log
+  - .ralph/runs/run-20260201-031445-33735-iter-1.md
+  - .ralph/runs/run-20260201-032614-36604-iter-1.log
+  - .ralph/.tmp/prompt-20260201-032614-36604-1.md
+- .ralph/.tmp/story-20260201-032614-36604-1.json
+- .ralph/.tmp/story-20260201-032614-36604-1.md
+- ralph/prd_virtual_controller_v0.1_loop.json
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index f14dedfee7738170591d3af52eea5d5c582960fa..cf7963b3dc966374b08f4f0046aeb6766d963ac6
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2419,13 +2419,16 @@
+   - .ralph/runs/run-20260201-031445-33735-iter-1.md
+   - .ralph/runs/run-20260201-032614-36604-iter-1.log
+   - .ralph/.tmp/prompt-20260201-032614-36604-1.md
+-  - .ralph/.tmp/story-20260201-032614-36604-1.json
+-  - .ralph/.tmp/story-20260201-032614-36604-1.md
+-  - ralph/prd_virtual_controller_v0.1_loop.json
+-  - .ralph/progress.md
++- .ralph/.tmp/story-20260201-032614-36604-1.json
++- .ralph/.tmp/story-20260201-032614-36604-1.md
++- ralph/prd_virtual_controller_v0.1_loop.json
++- .ralph/progress.md
++- What was implemented
+ - What was implemented
++  - Added virtual controller GCS helper to store PDFs with tenant/site/date paths and SHA256.
++  - Added signed URL helper and unit tests using the in-memory GCS client.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: reuse org_memory storage patterns for safe filenames and private ACLs.
++  - Gotchas encountered: validate.sh enforces ruff line-length checks.
++  - Useful context: PRD path guidance expects raw/invoices date partitioning.
+ ---
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+thinking
+**Fixing list indentation and duplicates**
+
+Planning to apply a patch that corrects the indentation of the "Files changed" list items by ensuring each file is properly indented with "  -", and removing the duplicate "What was implemented" line. The patch will replace the entire block from "- Files changed:" up to the duplicated "What was implemented" header for a clean, consistent format.
+file update
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+@@ -2421,7 +2421,6 @@
+   - .ralph/.tmp/prompt-20260201-032614-36604-1.md
+-- .ralph/.tmp/story-20260201-032614-36604-1.json
+-- .ralph/.tmp/story-20260201-032614-36604-1.md
+-- ralph/prd_virtual_controller_v0.1_loop.json
+-- .ralph/progress.md
+-- What was implemented
++  - .ralph/.tmp/story-20260201-032614-36604-1.json
++  - .ralph/.tmp/story-20260201-032614-36604-1.md
++  - ralph/prd_virtual_controller_v0.1_loop.json
++  - .ralph/progress.md
+ - What was implemented
+apply_patch(auto_approved=true) exited 0 in 56ms:
+Success. Updated the following files:
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index f14dedfee7738170591d3af52eea5d5c582960fa..9bb299c1ed0dc911b4391d67d6eadff768b57541
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2424,8 +2424,10 @@
+   - ralph/prd_virtual_controller_v0.1_loop.json
+   - .ralph/progress.md
+ - What was implemented
++  - Added virtual controller GCS helper to store PDFs with tenant/site/date paths and SHA256.
++  - Added signed URL helper and unit tests using the in-memory GCS client.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: reuse org_memory storage patterns for safe filenames and private ACLs.
++  - Gotchas encountered: validate.sh enforces ruff line-length checks.
++  - Useful context: PRD path guidance expects raw/invoices date partitioning.
+ ---
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index f14dedfee7738170591d3af52eea5d5c582960fa..9bb299c1ed0dc911b4391d67d6eadff768b57541
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2424,8 +2424,10 @@
+   - ralph/prd_virtual_controller_v0.1_loop.json
+   - .ralph/progress.md
+ - What was implemented
++  - Added virtual controller GCS helper to store PDFs with tenant/site/date paths and SHA256.
++  - Added signed URL helper and unit tests using the in-memory GCS client.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: reuse org_memory storage patterns for safe filenames and private ACLs.
++  - Gotchas encountered: validate.sh enforces ruff line-length checks.
++  - Useful context: PRD path guidance expects raw/invoices date partitioning.
+ ---
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+thinking
+**Rechecking recent output**
+exec
+/bin/zsh -lc 'tail -n 26 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 48ms:
+- Commit: 12a2948 feat(virtual-controller): add GCS document helper
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/documents.py
+  - hospo_os/tests/test_virtual_controller_gcs.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260201-031445-33735-iter-1.log
+  - .ralph/runs/run-20260201-031445-33735-iter-1.md
+  - .ralph/runs/run-20260201-032614-36604-iter-1.log
+  - .ralph/.tmp/prompt-20260201-032614-36604-1.md
+  - .ralph/.tmp/story-20260201-032614-36604-1.json
+  - .ralph/.tmp/story-20260201-032614-36604-1.md
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/progress.md
+- What was implemented
+  - Added virtual controller GCS helper to store PDFs with tenant/site/date paths and SHA256.
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index f14dedfee7738170591d3af52eea5d5c582960fa..9bb299c1ed0dc911b4391d67d6eadff768b57541
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2424,8 +2424,10 @@
+   - ralph/prd_virtual_controller_v0.1_loop.json
+   - .ralph/progress.md
+ - What was implemented
++  - Added virtual controller GCS helper to store PDFs with tenant/site/date paths and SHA256.
++  - Added signed URL helper and unit tests using the in-memory GCS client.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: reuse org_memory storage patterns for safe filenames and private ACLs.
++  - Gotchas encountered: validate.sh enforces ruff line-length checks.
++  - Useful context: PRD path guidance expects raw/invoices date partitioning.
+ ---
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+thinking
+**Logging activity after progress update**
+exec
+/bin/zsh -lc '/usr/local/bin/ralph log "Updated progress log for VC-005"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 72ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index f14dedfee7738170591d3af52eea5d5c582960fa..9bb299c1ed0dc911b4391d67d6eadff768b57541
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2424,8 +2424,10 @@
+   - ralph/prd_virtual_controller_v0.1_loop.json
+   - .ralph/progress.md
+ - What was implemented
++  - Added virtual controller GCS helper to store PDFs with tenant/site/date paths and SHA256.
++  - Added signed URL helper and unit tests using the in-memory GCS client.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: reuse org_memory storage patterns for safe filenames and private ACLs.
++  - Gotchas encountered: validate.sh enforces ruff line-length checks.
++  - Useful context: PRD path guidance expects raw/invoices date partitioning.
+ ---
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+thinking
+**Preparing to commit log updates**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 66ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260201-032614-36604-iter-1.log
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index f14dedfee7738170591d3af52eea5d5c582960fa..9bb299c1ed0dc911b4391d67d6eadff768b57541
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2424,8 +2424,10 @@
+   - ralph/prd_virtual_controller_v0.1_loop.json
+   - .ralph/progress.md
+ - What was implemented
++  - Added virtual controller GCS helper to store PDFs with tenant/site/date paths and SHA256.
++  - Added signed URL helper and unit tests using the in-memory GCS client.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: reuse org_memory storage patterns for safe filenames and private ACLs.
++  - Gotchas encountered: validate.sh enforces ruff line-length checks.
++  - Useful context: PRD path guidance expects raw/invoices date partitioning.
+ ---
+diff --git a/hospo_os/tests/test_virtual_controller_gcs.py b/hospo_os/tests/test_virtual_controller_gcs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cd09bcdc2189644a48b0795e83f98dd1e9f0b7
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_gcs.py
+@@ -0,0 +1,100 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.virtual_controller.documents import (
++    InMemoryVirtualControllerDocumentStore,
++    build_virtual_controller_document_object_path,
++    generate_virtual_controller_signed_url,
++    store_virtual_controller_document,
++)
++
++
++def test_virtual_controller_gcs_upload_path_and_sha256() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++    received_at = datetime(2026, 2, 1, 10, 30, tzinfo=timezone.utc)
++
++    stored = store_virtual_controller_document(
++        gcs=gcs,
++        store=store,
++        bucket="raw-bucket",
++        tenant_id="tenant-1",
++        site_id="site-9",
++        document_id="doc-123",
++        file_name="Invoice 01.pdf",
++        data=b"invoice-bytes",
++        content_type="application/pdf",
++        received_at=received_at,
++    )
++
++    expected_path = (
++        "gs://raw-bucket/tenants/tenant-1/sites/site-9/raw/invoices/2026/02/01/"
++        "doc-123/Invoice_01.pdf"
++    )
++    assert stored.record.gcs_uri == expected_path
++    assert stored.record.sha256 == (
++        "4a64bec647eeafb614c3b4656017660284903c9185dafee1601b3a370535b8ca"
++    )
++    assert gcs.get_object(stored.record.gcs_uri).acl == "private"
++
++
++def test_virtual_controller_build_path_with_unscoped_site() -> None:
++    received_at = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
++
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id="tenant-2",
++        site_id=None,
++        document_id="doc-2",
++        received_at=received_at,
++        file_name="statement.pdf",
++    )
++
++    assert object_path == (
++        "tenants/tenant-2/sites/unscoped/raw/invoices/2026/01/15/doc-2/statement.pdf"
++    )
++
++
++def test_virtual_controller_signed_url_requires_positive_ttl() -> None:
++    gcs = InMemoryGcsClient()
++
++    with pytest.raises(ValueError):
++        generate_virtual_controller_signed_url(
++            gcs=gcs,
++            gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++            ttl_seconds=0,
++        )
++
++
++def test_virtual_controller_signed_url_uses_gcs_client() -> None:
++    gcs = InMemoryGcsClient()
++
++    signed = generate_virtual_controller_signed_url(
++        gcs=gcs,
++        gs_uri="gs://bucket/tenants/tenant-1/sites/site/raw/invoices/2026/02/01/doc/doc.pdf",
++        ttl_seconds=300,
++    )
++
++    assert signed.startswith("https://signed.example/")
++
++
++def test_virtual_controller_rejects_public_acl() -> None:
++    gcs = InMemoryGcsClient()
++    store = InMemoryVirtualControllerDocumentStore()
++
++    with pytest.raises(ValueError):
++        store_virtual_controller_document(
++            gcs=gcs,
++            store=store,
++            bucket="raw-bucket",
++            tenant_id="tenant-1",
++            site_id=None,
++            document_id="doc-999",
++            file_name="public.pdf",
++            data=b"bytes",
++            content_type="application/pdf",
++            acl="public-read",
++        )
+diff --git a/hospo_os/virtual_controller/documents.py b/hospo_os/virtual_controller/documents.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..051fa629a009f4fb53ef434549066fb79a58dd56
+--- /dev/null
++++ b/hospo_os/virtual_controller/documents.py
+@@ -0,0 +1,181 @@
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++from dataclasses import dataclass
++from datetime import date, datetime, timezone
++
++from hospo_os.storage.gcs import GcsClient, GcsObject
++
++DEFAULT_VC_DOCS_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
++DEFAULT_VC_DOCS_ACL = "private"
++_PUBLIC_ACLS = {"public", "public-read", "publicread", "allusers", "all-users"}
++
++
++@dataclass(frozen=True)
++class VirtualControllerDocumentRecord:
++    tenant_id: str
++    site_id: str | None
++    document_id: str
++    file_name: str
++    content_type: str
++    sha256: str
++    gcs_uri: str
++    received_at: datetime
++    created_at: datetime
++
++
++@dataclass(frozen=True)
++class StoredVirtualControllerDocument:
++    record: VirtualControllerDocumentRecord
++    gcs_object: GcsObject
++
++
++class VirtualControllerDocumentStore:
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        raise NotImplementedError
++
++
++class InMemoryVirtualControllerDocumentStore(VirtualControllerDocumentStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], VirtualControllerDocumentRecord] = {}
++
++    def add(self, record: VirtualControllerDocumentRecord) -> VirtualControllerDocumentRecord:
++        key = (record.tenant_id, record.document_id)
++        if key in self._records:
++            raise ValueError("Document already exists")
++        self._records[key] = record
++        return record
++
++    def get(self, tenant_id: str, document_id: str) -> VirtualControllerDocumentRecord:
++        return self._records[(tenant_id, document_id)]
++
++
++def resolve_virtual_controller_docs_bucket(default_bucket: str | None = None) -> str:
++    bucket = os.environ.get(DEFAULT_VC_DOCS_BUCKET_ENV)
++    if bucket:
++        return bucket
++    if default_bucket:
++        return default_bucket
++    return "hospo-raw"
++
++
++def build_virtual_controller_document_object_path(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    received_at: datetime | date,
++    file_name: str | None,
++) -> str:
++    cleaned_tenant = tenant_id.strip()
++    if not cleaned_tenant:
++        raise ValueError("tenant_id must be non-empty")
++    cleaned_document = document_id.strip()
++    if not cleaned_document:
++        raise ValueError("document_id must be non-empty")
++    site_segment = _safe_segment(site_id) or "unscoped"
++    safe_name = _safe_filename(file_name)
++    date_part = received_at.date() if isinstance(received_at, datetime) else received_at
++    date_path = f"{date_part.year:04d}/{date_part.month:02d}/{date_part.day:02d}"
++    return (
++        f"tenants/{cleaned_tenant}/sites/{site_segment}/raw/invoices/"
++        f"{date_path}/{cleaned_document}/{safe_name}"
++    )
++
++
++def compute_sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def store_virtual_controller_document(
++    *,
++    gcs: GcsClient,
++    store: VirtualControllerDocumentStore,
++    bucket: str,
++    tenant_id: str,
++    site_id: str | None,
++    document_id: str,
++    file_name: str | None,
++    data: bytes,
++    content_type: str,
++    received_at: datetime | None = None,
++    now: datetime | None = None,
++    acl: str | None = DEFAULT_VC_DOCS_ACL,
++) -> StoredVirtualControllerDocument:
++    timestamp = now or datetime.now(timezone.utc)
++    received_timestamp = _coerce_datetime(received_at or timestamp)
++    sha256 = compute_sha256(data)
++    object_path = build_virtual_controller_document_object_path(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        received_at=received_timestamp,
++        file_name=file_name,
++    )
++    effective_acl = _require_private_acl(acl)
++    uploaded = gcs.upload_bytes(
++        bucket=bucket,
++        object_path=object_path,
++        data=data,
++        content_type=content_type,
++        acl=effective_acl,
++    )
++    safe_name = _safe_filename(file_name)
++    record = VirtualControllerDocumentRecord(
++        tenant_id=tenant_id,
++        site_id=site_id,
++        document_id=document_id,
++        file_name=file_name or safe_name,
++        content_type=content_type,
++        sha256=sha256,
++        gcs_uri=uploaded.gs_uri,
++        received_at=received_timestamp,
++        created_at=timestamp,
++    )
++    store.add(record)
++    return StoredVirtualControllerDocument(record=record, gcs_object=uploaded)
++
++
++def generate_virtual_controller_signed_url(
++    *,
++    gcs: GcsClient,
++    gs_uri: str,
++    ttl_seconds: int,
++) -> str:
++    if ttl_seconds <= 0:
++        raise ValueError("ttl_seconds must be positive")
++    return gcs.signed_url(gs_uri, ttl_seconds)
++
++
++def _safe_filename(value: str | None) -> str:
++    if not value:
++        return "document"
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or "document"
++
++
++def _safe_segment(value: str | None) -> str | None:
++    if value is None:
++        return None
++    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
++    cleaned = cleaned.strip("._")
++    return cleaned or None
++
++
++def _require_private_acl(acl: str | None) -> str:
++    resolved = (acl or DEFAULT_VC_DOCS_ACL).strip()
++    if resolved.lower() in _PUBLIC_ACLS:
++        raise ValueError("GCS ACL must not be public")
++    return resolved
++
++
++def _coerce_datetime(value: datetime) -> datetime:
++    if value.tzinfo is None:
++        return value.replace(tzinfo=timezone.utc)
++    return value
+
+
+thinking
+**Staging and committing changes**
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1

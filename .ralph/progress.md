@@ -2398,3 +2398,36 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: validate.sh enforces ruff format checks in addition to linting.
   - Useful context: merge_statement() already provides idempotent MERGE SQL for BqTable definitions.
 ---
+## [2026-02-01 03:34:43 +0000] - VC-005: GCS adapter (store PDFs + signed URLs)
+Thread: 
+Run: 20260201-032614-36604 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-032614-36604-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-032614-36604-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 12a2948 feat(virtual-controller): add GCS document helper
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/documents.py
+  - hospo_os/tests/test_virtual_controller_gcs.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260201-031445-33735-iter-1.log
+  - .ralph/runs/run-20260201-031445-33735-iter-1.md
+  - .ralph/runs/run-20260201-032614-36604-iter-1.log
+  - .ralph/.tmp/prompt-20260201-032614-36604-1.md
+  - .ralph/.tmp/story-20260201-032614-36604-1.json
+  - .ralph/.tmp/story-20260201-032614-36604-1.md
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/progress.md
+- What was implemented
+  - Added virtual controller GCS helper to store PDFs with tenant/site/date paths and SHA256.
+  - Added signed URL helper and unit tests using the in-memory GCS client.
+- **Learnings for future iterations:**
+  - Patterns discovered: reuse org_memory storage patterns for safe filenames and private ACLs.
+  - Gotchas encountered: validate.sh enforces ruff line-length checks.
+  - Useful context: PRD path guidance expects raw/invoices date partitioning.
+---
