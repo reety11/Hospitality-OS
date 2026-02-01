@@ -2173,3 +2173,34 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: fixed clocks can expire drafts before confirmation; use current time in tests.
   - Useful context: task handoff config lives under agents.org_memory.handoffs.action_hub.
 ---
+## [2026-02-01 02:06:05] - OM-011: Operational source indexing (shift reports + weekly reviews + tasks) with watermarks
+Thread: 
+Run: 20260201-015134-11333 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-015134-11333-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-015134-11333-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 93cebb4 feat(org-memory): add ops source indexing
+- Post-commit status: clean
+- Verification:
+  - Command: pytest -k org_memory_ops_index -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260201-015134-11333-1.md
+  - .ralph/.tmp/story-20260201-015134-11333-1.json
+  - .ralph/.tmp/story-20260201-015134-11333-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260201-012642-2841-iter-1.log
+  - .ralph/runs/run-20260201-012642-2841-iter-1.md
+  - .ralph/runs/run-20260201-015134-11333-iter-1.log
+  - hospo_os/org_memory/ops_index.py
+  - hospo_os/tests/test_org_memory_ops_index.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented: Added ops indexing for shift reports/weekly reviews/tasks with deterministic narratives, watermark tracking, chunking, and embedding under caps; added tests for enabled sources and watermark skips.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use embedding runner + add-if-missing chunk writes to avoid duplicate chunk errors.
+  - Gotchas encountered: `./scripts/validate.sh` enforces ruff formatting on new files.
+  - Useful context: Ops indexing filters on submitted shift/weekly review statuses for narrative safety.
+---
