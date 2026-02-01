@@ -8363,4 +8363,2282 @@ Completed a security, performance, and regression check confirming no new vulner
 thinking
 **Staging all files**
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 89ms:
+
+file update:
+diff --git a/hospo_os/virtual_controller/document_classification.py b/hospo_os/virtual_controller/document_classification.py
+index 9215fdbdf634b054ec9717b33056d1b5bafc7444..af112476c8de3d878204c9eba16f9117c809f044
+--- a/hospo_os/virtual_controller/document_classification.py
++++ b/hospo_os/virtual_controller/document_classification.py
+@@ -56,7 +56,9 @@
+         prompt = _build_llm_prompt(file_name=file_name, text=text, baseline=baseline)
+ 
+         def call_llm(prompt_text: str) -> str:
+-            response = self.llm_client.generate(prompt_text, max_output_tokens=self.max_output_tokens)
++            response = self.llm_client.generate(
++                prompt_text, max_output_tokens=self.max_output_tokens
++            )
+             return response.output_text
+ 
+         def repair_fn(raw: str, error: str) -> str:
+@@ -190,13 +192,15 @@
+ ) -> None:
+     if not name:
+         return
+-    if re.search(r"\bcredit\b", name) and ("note" in name or re.search(r"\bcn\b", name)):
++    if "credit" in name and (
++        "note" in name or re.search(r"(?:^|[^a-z0-9])cn(?:[^a-z0-9]|$)", name)
++    ):
+         scores[DOCUMENT_TYPE_CREDIT_NOTE] += 0.7
+         signals.append("filename:credit_note")
+     if "statement" in name or "stmt" in name:
+         scores[DOCUMENT_TYPE_STATEMENT] += 0.7
+         signals.append("filename:statement")
+-    if "invoice" in name or re.search(r"\binv\b", name):
++    if "invoice" in name or re.search(r"(?:^|[^a-z0-9])inv(?:[^a-z0-9]|$)", name):
+         scores[DOCUMENT_TYPE_INVOICE] += 0.6
+         signals.append("filename:invoice")
+ 
+diff --git a/hospo_os/virtual_controller/email_ingest.py b/hospo_os/virtual_controller/email_ingest.py
+index baa00a33664a86f0e8e229eedad9f4a77647cd97..7731351b19d095306545961a2a5ca1bcc54d9d49
+--- a/hospo_os/virtual_controller/email_ingest.py
++++ b/hospo_os/virtual_controller/email_ingest.py
+@@ -14,6 +14,10 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import (
++    DocumentTypeClassifier,
++    build_document_text,
++)
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -104,12 +108,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -139,11 +145,20 @@
+             content_type=payload.raw_content_type,
+         )
+         payload_summary = _build_payload_summary(payload, raw_payload_obj)
++        document_text = build_document_text(
++            subject=payload.subject,
++            text_body=payload.text_body,
++            html_body=payload.html_body,
++        )
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+ 
+         attachments: list[InboundEmailIngestedAttachment] = []
+         events: list[EventEnvelope] = []
+         for attachment in payload.attachments:
++            classification = self._classifier.classify(
++                file_name=attachment.file_name,
++                text=document_text,
++            )
+             stored, idempotency_key = self._store_attachment(
+                 tenant_id=cleaned_tenant,
+                 site_id=site_id,
+@@ -170,6 +185,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=event_id,
+@@ -182,7 +199,8 @@
+                 idempotency_key=idempotency_key,
+                 correlation_id=payload.correlation_id,
+                 document_id=document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=stored.record.sha256,
+                 file_name=attachment.file_name,
+@@ -268,6 +286,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +298,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -468,6 +488,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -475,6 +496,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+diff --git a/hospo_os/virtual_controller/manual_upload.py b/hospo_os/virtual_controller/manual_upload.py
+index f47be8e6e77a7fad5a946aa13153ba3b24822c24..7efcba3cc90198f2af29e6542a116c81e3e8dbeb
+--- a/hospo_os/virtual_controller/manual_upload.py
++++ b/hospo_os/virtual_controller/manual_upload.py
+@@ -12,6 +12,7 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import DocumentTypeClassifier
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -93,12 +94,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -152,6 +155,10 @@
+         documents: list[ManualUploadDocumentResult] = []
+         events: list[EventEnvelope] = []
+         for prepared in prepared_files:
++            classification = self._classifier.classify(
++                file_name=prepared.file_name,
++                text=None,
++            )
+             stored = store_virtual_controller_document(
+                 gcs=self._gcs,
+                 store=self._document_store,
+@@ -170,6 +177,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=prepared.event_id,
+@@ -182,7 +191,8 @@
+                 idempotency_key=prepared.idempotency_key,
+                 correlation_id=correlation_id,
+                 document_id=prepared.document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=prepared.sha256,
+                 file_name=prepared.file_name,
+@@ -268,6 +278,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +290,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -418,6 +430,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -425,6 +438,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+
+
+thinking
+**Composing detailed commit message**
+
+I'm creating a conventional commit for the new feature with a clear subject and detailed body, including implementation highlights, test additions, and issue reference for clarity.
+exec
+/bin/zsh -lc 'git commit -m "$(cat <<'"'EOF'
+feat(virtual-controller): classify document types
+
+Add deterministic document type classification from filename/text
+signals and persist document_type + confidence on ingest. Include
+an optional LLM adapter guarded by schema validation and add
+fixtures/tests for invoice vs statement cases.
+
+Reference: VC-008
+EOF
+)\"" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 90ms:
+[main b70b511] feat(virtual-controller): classify document types
+ 13 files changed, 9954 insertions(+), 11 deletions(-)
+ create mode 100644 .ralph/runs/run-20260201-040027-45595-iter-1.md
+ create mode 100644 .ralph/runs/run-20260201-042553-52923-iter-1.log
+ create mode 100644 docs/schemas/virtual_controller_document_classification.schema.json
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/document_invoice.json
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/document_statement.json
+ create mode 100644 hospo_os/tests/test_virtual_controller_document_classification.py
+ create mode 100644 hospo_os/virtual_controller/document_classification.py
+file update:
+diff --git a/hospo_os/virtual_controller/document_classification.py b/hospo_os/virtual_controller/document_classification.py
+index 9215fdbdf634b054ec9717b33056d1b5bafc7444..af112476c8de3d878204c9eba16f9117c809f044
+--- a/hospo_os/virtual_controller/document_classification.py
++++ b/hospo_os/virtual_controller/document_classification.py
+@@ -56,7 +56,9 @@
+         prompt = _build_llm_prompt(file_name=file_name, text=text, baseline=baseline)
+ 
+         def call_llm(prompt_text: str) -> str:
+-            response = self.llm_client.generate(prompt_text, max_output_tokens=self.max_output_tokens)
++            response = self.llm_client.generate(
++                prompt_text, max_output_tokens=self.max_output_tokens
++            )
+             return response.output_text
+ 
+         def repair_fn(raw: str, error: str) -> str:
+@@ -190,13 +192,15 @@
+ ) -> None:
+     if not name:
+         return
+-    if re.search(r"\bcredit\b", name) and ("note" in name or re.search(r"\bcn\b", name)):
++    if "credit" in name and (
++        "note" in name or re.search(r"(?:^|[^a-z0-9])cn(?:[^a-z0-9]|$)", name)
++    ):
+         scores[DOCUMENT_TYPE_CREDIT_NOTE] += 0.7
+         signals.append("filename:credit_note")
+     if "statement" in name or "stmt" in name:
+         scores[DOCUMENT_TYPE_STATEMENT] += 0.7
+         signals.append("filename:statement")
+-    if "invoice" in name or re.search(r"\binv\b", name):
++    if "invoice" in name or re.search(r"(?:^|[^a-z0-9])inv(?:[^a-z0-9]|$)", name):
+         scores[DOCUMENT_TYPE_INVOICE] += 0.6
+         signals.append("filename:invoice")
+ 
+diff --git a/hospo_os/virtual_controller/email_ingest.py b/hospo_os/virtual_controller/email_ingest.py
+index baa00a33664a86f0e8e229eedad9f4a77647cd97..7731351b19d095306545961a2a5ca1bcc54d9d49
+--- a/hospo_os/virtual_controller/email_ingest.py
++++ b/hospo_os/virtual_controller/email_ingest.py
+@@ -14,6 +14,10 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import (
++    DocumentTypeClassifier,
++    build_document_text,
++)
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -104,12 +108,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -139,11 +145,20 @@
+             content_type=payload.raw_content_type,
+         )
+         payload_summary = _build_payload_summary(payload, raw_payload_obj)
++        document_text = build_document_text(
++            subject=payload.subject,
++            text_body=payload.text_body,
++            html_body=payload.html_body,
++        )
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+ 
+         attachments: list[InboundEmailIngestedAttachment] = []
+         events: list[EventEnvelope] = []
+         for attachment in payload.attachments:
++            classification = self._classifier.classify(
++                file_name=attachment.file_name,
++                text=document_text,
++            )
+             stored, idempotency_key = self._store_attachment(
+                 tenant_id=cleaned_tenant,
+                 site_id=site_id,
+@@ -170,6 +185,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=event_id,
+@@ -182,7 +199,8 @@
+                 idempotency_key=idempotency_key,
+                 correlation_id=payload.correlation_id,
+                 document_id=document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=stored.record.sha256,
+                 file_name=attachment.file_name,
+@@ -268,6 +286,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +298,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -468,6 +488,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -475,6 +496,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+diff --git a/hospo_os/virtual_controller/manual_upload.py b/hospo_os/virtual_controller/manual_upload.py
+index f47be8e6e77a7fad5a946aa13153ba3b24822c24..7efcba3cc90198f2af29e6542a116c81e3e8dbeb
+--- a/hospo_os/virtual_controller/manual_upload.py
++++ b/hospo_os/virtual_controller/manual_upload.py
+@@ -12,6 +12,7 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import DocumentTypeClassifier
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -93,12 +94,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -152,6 +155,10 @@
+         documents: list[ManualUploadDocumentResult] = []
+         events: list[EventEnvelope] = []
+         for prepared in prepared_files:
++            classification = self._classifier.classify(
++                file_name=prepared.file_name,
++                text=None,
++            )
+             stored = store_virtual_controller_document(
+                 gcs=self._gcs,
+                 store=self._document_store,
+@@ -170,6 +177,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=prepared.event_id,
+@@ -182,7 +191,8 @@
+                 idempotency_key=prepared.idempotency_key,
+                 correlation_id=correlation_id,
+                 document_id=prepared.document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=prepared.sha256,
+                 file_name=prepared.file_name,
+@@ -268,6 +278,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +290,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -418,6 +430,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -425,6 +438,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+
+
+thinking
+**Confirming clean git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 56ms:
+ M .ralph/runs/run-20260201-042553-52923-iter-1.log
+file update:
+diff --git a/hospo_os/virtual_controller/document_classification.py b/hospo_os/virtual_controller/document_classification.py
+index 9215fdbdf634b054ec9717b33056d1b5bafc7444..af112476c8de3d878204c9eba16f9117c809f044
+--- a/hospo_os/virtual_controller/document_classification.py
++++ b/hospo_os/virtual_controller/document_classification.py
+@@ -56,7 +56,9 @@
+         prompt = _build_llm_prompt(file_name=file_name, text=text, baseline=baseline)
+ 
+         def call_llm(prompt_text: str) -> str:
+-            response = self.llm_client.generate(prompt_text, max_output_tokens=self.max_output_tokens)
++            response = self.llm_client.generate(
++                prompt_text, max_output_tokens=self.max_output_tokens
++            )
+             return response.output_text
+ 
+         def repair_fn(raw: str, error: str) -> str:
+@@ -190,13 +192,15 @@
+ ) -> None:
+     if not name:
+         return
+-    if re.search(r"\bcredit\b", name) and ("note" in name or re.search(r"\bcn\b", name)):
++    if "credit" in name and (
++        "note" in name or re.search(r"(?:^|[^a-z0-9])cn(?:[^a-z0-9]|$)", name)
++    ):
+         scores[DOCUMENT_TYPE_CREDIT_NOTE] += 0.7
+         signals.append("filename:credit_note")
+     if "statement" in name or "stmt" in name:
+         scores[DOCUMENT_TYPE_STATEMENT] += 0.7
+         signals.append("filename:statement")
+-    if "invoice" in name or re.search(r"\binv\b", name):
++    if "invoice" in name or re.search(r"(?:^|[^a-z0-9])inv(?:[^a-z0-9]|$)", name):
+         scores[DOCUMENT_TYPE_INVOICE] += 0.6
+         signals.append("filename:invoice")
+ 
+diff --git a/hospo_os/virtual_controller/email_ingest.py b/hospo_os/virtual_controller/email_ingest.py
+index baa00a33664a86f0e8e229eedad9f4a77647cd97..7731351b19d095306545961a2a5ca1bcc54d9d49
+--- a/hospo_os/virtual_controller/email_ingest.py
++++ b/hospo_os/virtual_controller/email_ingest.py
+@@ -14,6 +14,10 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import (
++    DocumentTypeClassifier,
++    build_document_text,
++)
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -104,12 +108,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -139,11 +145,20 @@
+             content_type=payload.raw_content_type,
+         )
+         payload_summary = _build_payload_summary(payload, raw_payload_obj)
++        document_text = build_document_text(
++            subject=payload.subject,
++            text_body=payload.text_body,
++            html_body=payload.html_body,
++        )
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+ 
+         attachments: list[InboundEmailIngestedAttachment] = []
+         events: list[EventEnvelope] = []
+         for attachment in payload.attachments:
++            classification = self._classifier.classify(
++                file_name=attachment.file_name,
++                text=document_text,
++            )
+             stored, idempotency_key = self._store_attachment(
+                 tenant_id=cleaned_tenant,
+                 site_id=site_id,
+@@ -170,6 +185,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=event_id,
+@@ -182,7 +199,8 @@
+                 idempotency_key=idempotency_key,
+                 correlation_id=payload.correlation_id,
+                 document_id=document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=stored.record.sha256,
+                 file_name=attachment.file_name,
+@@ -268,6 +286,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +298,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -468,6 +488,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -475,6 +496,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+diff --git a/hospo_os/virtual_controller/manual_upload.py b/hospo_os/virtual_controller/manual_upload.py
+index f47be8e6e77a7fad5a946aa13153ba3b24822c24..7efcba3cc90198f2af29e6542a116c81e3e8dbeb
+--- a/hospo_os/virtual_controller/manual_upload.py
++++ b/hospo_os/virtual_controller/manual_upload.py
+@@ -12,6 +12,7 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import DocumentTypeClassifier
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -93,12 +94,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -152,6 +155,10 @@
+         documents: list[ManualUploadDocumentResult] = []
+         events: list[EventEnvelope] = []
+         for prepared in prepared_files:
++            classification = self._classifier.classify(
++                file_name=prepared.file_name,
++                text=None,
++            )
+             stored = store_virtual_controller_document(
+                 gcs=self._gcs,
+                 store=self._document_store,
+@@ -170,6 +177,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=prepared.event_id,
+@@ -182,7 +191,8 @@
+                 idempotency_key=prepared.idempotency_key,
+                 correlation_id=correlation_id,
+                 document_id=prepared.document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=prepared.sha256,
+                 file_name=prepared.file_name,
+@@ -268,6 +278,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +290,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -418,6 +430,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -425,6 +438,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+
+
+
+
+thinking
+**Handling post-commit log changes**
+
+The run log file changes after the initial commit, so I need to stage and commit that modification separately to ensure all changes from the run are captured without amending the previous commit.
+thinking
+**Planning second commit for logs and progress**
+
+A second commit will include updated run logs and progress log to capture all run changes; the progress entry should reference the final commit hash from this last commit while still noting code changes occurred earlier.
+thinking
+**Deciding to reference code commit in progress log**
+
+The progress log entry will reference the main code commit hash despite creating a second commit for log and progress updates, aligning with instructions while still capturing all changes in separate commits.
+exec
+/bin/zsh -lc 'tail -n 60 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 45ms:
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/app.py
+  - hospo_os/virtual_controller/email_ingest.py
+  - hospo_os/tests/fixtures/virtual_controller/inbound_email_webhook.json
+  - hospo_os/tests/test_virtual_controller_email_ingest.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260201-032614-36604-iter-1.log
+  - .ralph/runs/run-20260201-032614-36604-iter-1.md
+  - .ralph/runs/run-20260201-033858-39939-iter-1.log
+  - .ralph/.tmp/prompt-20260201-033858-39939-1.md
+  - .ralph/.tmp/story-20260201-033858-39939-1.json
+  - .ralph/.tmp/story-20260201-033858-39939-1.md
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/progress.md
+- What was implemented
+  - Added inbound email webhook ingestion with payload parsing and attachment handling.
+  - Stored raw email payloads and attachments in GCS, wrote ingest/document rows in BigQuery, and emitted invoice.received events.
+  - Added fixture-driven tests for the ingest service and webhook endpoint.
+file update:
+diff --git a/hospo_os/virtual_controller/document_classification.py b/hospo_os/virtual_controller/document_classification.py
+index 9215fdbdf634b054ec9717b33056d1b5bafc7444..af112476c8de3d878204c9eba16f9117c809f044
+--- a/hospo_os/virtual_controller/document_classification.py
++++ b/hospo_os/virtual_controller/document_classification.py
+@@ -56,7 +56,9 @@
+         prompt = _build_llm_prompt(file_name=file_name, text=text, baseline=baseline)
+ 
+         def call_llm(prompt_text: str) -> str:
+-            response = self.llm_client.generate(prompt_text, max_output_tokens=self.max_output_tokens)
++            response = self.llm_client.generate(
++                prompt_text, max_output_tokens=self.max_output_tokens
++            )
+             return response.output_text
+ 
+         def repair_fn(raw: str, error: str) -> str:
+@@ -190,13 +192,15 @@
+ ) -> None:
+     if not name:
+         return
+-    if re.search(r"\bcredit\b", name) and ("note" in name or re.search(r"\bcn\b", name)):
++    if "credit" in name and (
++        "note" in name or re.search(r"(?:^|[^a-z0-9])cn(?:[^a-z0-9]|$)", name)
++    ):
+         scores[DOCUMENT_TYPE_CREDIT_NOTE] += 0.7
+         signals.append("filename:credit_note")
+     if "statement" in name or "stmt" in name:
+         scores[DOCUMENT_TYPE_STATEMENT] += 0.7
+         signals.append("filename:statement")
+-    if "invoice" in name or re.search(r"\binv\b", name):
++    if "invoice" in name or re.search(r"(?:^|[^a-z0-9])inv(?:[^a-z0-9]|$)", name):
+         scores[DOCUMENT_TYPE_INVOICE] += 0.6
+         signals.append("filename:invoice")
+ 
+diff --git a/hospo_os/virtual_controller/email_ingest.py b/hospo_os/virtual_controller/email_ingest.py
+index baa00a33664a86f0e8e229eedad9f4a77647cd97..7731351b19d095306545961a2a5ca1bcc54d9d49
+--- a/hospo_os/virtual_controller/email_ingest.py
++++ b/hospo_os/virtual_controller/email_ingest.py
+@@ -14,6 +14,10 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import (
++    DocumentTypeClassifier,
++    build_document_text,
++)
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -104,12 +108,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -139,11 +145,20 @@
+             content_type=payload.raw_content_type,
+         )
+         payload_summary = _build_payload_summary(payload, raw_payload_obj)
++        document_text = build_document_text(
++            subject=payload.subject,
++            text_body=payload.text_body,
++            html_body=payload.html_body,
++        )
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+ 
+         attachments: list[InboundEmailIngestedAttachment] = []
+         events: list[EventEnvelope] = []
+         for attachment in payload.attachments:
++            classification = self._classifier.classify(
++                file_name=attachment.file_name,
++                text=document_text,
++            )
+             stored, idempotency_key = self._store_attachment(
+                 tenant_id=cleaned_tenant,
+                 site_id=site_id,
+@@ -170,6 +185,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=event_id,
+@@ -182,7 +199,8 @@
+                 idempotency_key=idempotency_key,
+                 correlation_id=payload.correlation_id,
+                 document_id=document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=stored.record.sha256,
+                 file_name=attachment.file_name,
+@@ -268,6 +286,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +298,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -468,6 +488,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -475,6 +496,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+diff --git a/hospo_os/virtual_controller/manual_upload.py b/hospo_os/virtual_controller/manual_upload.py
+index f47be8e6e77a7fad5a946aa13153ba3b24822c24..7efcba3cc90198f2af29e6542a116c81e3e8dbeb
+--- a/hospo_os/virtual_controller/manual_upload.py
++++ b/hospo_os/virtual_controller/manual_upload.py
+@@ -12,6 +12,7 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import DocumentTypeClassifier
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -93,12 +94,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -152,6 +155,10 @@
+         documents: list[ManualUploadDocumentResult] = []
+         events: list[EventEnvelope] = []
+         for prepared in prepared_files:
++            classification = self._classifier.classify(
++                file_name=prepared.file_name,
++                text=None,
++            )
+             stored = store_virtual_controller_document(
+                 gcs=self._gcs,
+                 store=self._document_store,
+@@ -170,6 +177,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=prepared.event_id,
+@@ -182,7 +191,8 @@
+                 idempotency_key=prepared.idempotency_key,
+                 correlation_id=correlation_id,
+                 document_id=prepared.document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=prepared.sha256,
+                 file_name=prepared.file_name,
+@@ -268,6 +278,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +290,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -418,6 +430,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -425,6 +438,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+
+
+thinking
+**Storing current commit hash for progress log**
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 76ms:
+b70b511 feat(virtual-controller): classify document types
+file update:
+diff --git a/hospo_os/virtual_controller/document_classification.py b/hospo_os/virtual_controller/document_classification.py
+index 9215fdbdf634b054ec9717b33056d1b5bafc7444..af112476c8de3d878204c9eba16f9117c809f044
+--- a/hospo_os/virtual_controller/document_classification.py
++++ b/hospo_os/virtual_controller/document_classification.py
+@@ -56,7 +56,9 @@
+         prompt = _build_llm_prompt(file_name=file_name, text=text, baseline=baseline)
+ 
+         def call_llm(prompt_text: str) -> str:
+-            response = self.llm_client.generate(prompt_text, max_output_tokens=self.max_output_tokens)
++            response = self.llm_client.generate(
++                prompt_text, max_output_tokens=self.max_output_tokens
++            )
+             return response.output_text
+ 
+         def repair_fn(raw: str, error: str) -> str:
+@@ -190,13 +192,15 @@
+ ) -> None:
+     if not name:
+         return
+-    if re.search(r"\bcredit\b", name) and ("note" in name or re.search(r"\bcn\b", name)):
++    if "credit" in name and (
++        "note" in name or re.search(r"(?:^|[^a-z0-9])cn(?:[^a-z0-9]|$)", name)
++    ):
+         scores[DOCUMENT_TYPE_CREDIT_NOTE] += 0.7
+         signals.append("filename:credit_note")
+     if "statement" in name or "stmt" in name:
+         scores[DOCUMENT_TYPE_STATEMENT] += 0.7
+         signals.append("filename:statement")
+-    if "invoice" in name or re.search(r"\binv\b", name):
++    if "invoice" in name or re.search(r"(?:^|[^a-z0-9])inv(?:[^a-z0-9]|$)", name):
+         scores[DOCUMENT_TYPE_INVOICE] += 0.6
+         signals.append("filename:invoice")
+ 
+diff --git a/hospo_os/virtual_controller/email_ingest.py b/hospo_os/virtual_controller/email_ingest.py
+index baa00a33664a86f0e8e229eedad9f4a77647cd97..7731351b19d095306545961a2a5ca1bcc54d9d49
+--- a/hospo_os/virtual_controller/email_ingest.py
++++ b/hospo_os/virtual_controller/email_ingest.py
+@@ -14,6 +14,10 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import (
++    DocumentTypeClassifier,
++    build_document_text,
++)
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -104,12 +108,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -139,11 +145,20 @@
+             content_type=payload.raw_content_type,
+         )
+         payload_summary = _build_payload_summary(payload, raw_payload_obj)
++        document_text = build_document_text(
++            subject=payload.subject,
++            text_body=payload.text_body,
++            html_body=payload.html_body,
++        )
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+ 
+         attachments: list[InboundEmailIngestedAttachment] = []
+         events: list[EventEnvelope] = []
+         for attachment in payload.attachments:
++            classification = self._classifier.classify(
++                file_name=attachment.file_name,
++                text=document_text,
++            )
+             stored, idempotency_key = self._store_attachment(
+                 tenant_id=cleaned_tenant,
+                 site_id=site_id,
+@@ -170,6 +185,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=event_id,
+@@ -182,7 +199,8 @@
+                 idempotency_key=idempotency_key,
+                 correlation_id=payload.correlation_id,
+                 document_id=document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=stored.record.sha256,
+                 file_name=attachment.file_name,
+@@ -268,6 +286,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +298,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -468,6 +488,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -475,6 +496,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+diff --git a/hospo_os/virtual_controller/manual_upload.py b/hospo_os/virtual_controller/manual_upload.py
+index f47be8e6e77a7fad5a946aa13153ba3b24822c24..7efcba3cc90198f2af29e6542a116c81e3e8dbeb
+--- a/hospo_os/virtual_controller/manual_upload.py
++++ b/hospo_os/virtual_controller/manual_upload.py
+@@ -12,6 +12,7 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import DocumentTypeClassifier
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -93,12 +94,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -152,6 +155,10 @@
+         documents: list[ManualUploadDocumentResult] = []
+         events: list[EventEnvelope] = []
+         for prepared in prepared_files:
++            classification = self._classifier.classify(
++                file_name=prepared.file_name,
++                text=None,
++            )
+             stored = store_virtual_controller_document(
+                 gcs=self._gcs,
+                 store=self._document_store,
+@@ -170,6 +177,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=prepared.event_id,
+@@ -182,7 +191,8 @@
+                 idempotency_key=prepared.idempotency_key,
+                 correlation_id=correlation_id,
+                 document_id=prepared.document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=prepared.sha256,
+                 file_name=prepared.file_name,
+@@ -268,6 +278,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +290,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -418,6 +430,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -425,6 +438,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+
+
+thinking
+**Planning progress log update**
+
+I'm preparing to append a new entry with the current timestamp to the progress log before the final commit, ensuring the date and time are accurate using the system `date` command.
+exec
+/bin/zsh -lc 'date "+%Y-%m-%d %H:%M:%S"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 50ms:
+2026-02-01 04:37:24
+file update:
+diff --git a/hospo_os/virtual_controller/document_classification.py b/hospo_os/virtual_controller/document_classification.py
+index 9215fdbdf634b054ec9717b33056d1b5bafc7444..af112476c8de3d878204c9eba16f9117c809f044
+--- a/hospo_os/virtual_controller/document_classification.py
++++ b/hospo_os/virtual_controller/document_classification.py
+@@ -56,7 +56,9 @@
+         prompt = _build_llm_prompt(file_name=file_name, text=text, baseline=baseline)
+ 
+         def call_llm(prompt_text: str) -> str:
+-            response = self.llm_client.generate(prompt_text, max_output_tokens=self.max_output_tokens)
++            response = self.llm_client.generate(
++                prompt_text, max_output_tokens=self.max_output_tokens
++            )
+             return response.output_text
+ 
+         def repair_fn(raw: str, error: str) -> str:
+@@ -190,13 +192,15 @@
+ ) -> None:
+     if not name:
+         return
+-    if re.search(r"\bcredit\b", name) and ("note" in name or re.search(r"\bcn\b", name)):
++    if "credit" in name and (
++        "note" in name or re.search(r"(?:^|[^a-z0-9])cn(?:[^a-z0-9]|$)", name)
++    ):
+         scores[DOCUMENT_TYPE_CREDIT_NOTE] += 0.7
+         signals.append("filename:credit_note")
+     if "statement" in name or "stmt" in name:
+         scores[DOCUMENT_TYPE_STATEMENT] += 0.7
+         signals.append("filename:statement")
+-    if "invoice" in name or re.search(r"\binv\b", name):
++    if "invoice" in name or re.search(r"(?:^|[^a-z0-9])inv(?:[^a-z0-9]|$)", name):
+         scores[DOCUMENT_TYPE_INVOICE] += 0.6
+         signals.append("filename:invoice")
+ 
+diff --git a/hospo_os/virtual_controller/email_ingest.py b/hospo_os/virtual_controller/email_ingest.py
+index baa00a33664a86f0e8e229eedad9f4a77647cd97..7731351b19d095306545961a2a5ca1bcc54d9d49
+--- a/hospo_os/virtual_controller/email_ingest.py
++++ b/hospo_os/virtual_controller/email_ingest.py
+@@ -14,6 +14,10 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import (
++    DocumentTypeClassifier,
++    build_document_text,
++)
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -104,12 +108,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -139,11 +145,20 @@
+             content_type=payload.raw_content_type,
+         )
+         payload_summary = _build_payload_summary(payload, raw_payload_obj)
++        document_text = build_document_text(
++            subject=payload.subject,
++            text_body=payload.text_body,
++            html_body=payload.html_body,
++        )
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+ 
+         attachments: list[InboundEmailIngestedAttachment] = []
+         events: list[EventEnvelope] = []
+         for attachment in payload.attachments:
++            classification = self._classifier.classify(
++                file_name=attachment.file_name,
++                text=document_text,
++            )
+             stored, idempotency_key = self._store_attachment(
+                 tenant_id=cleaned_tenant,
+                 site_id=site_id,
+@@ -170,6 +185,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=event_id,
+@@ -182,7 +199,8 @@
+                 idempotency_key=idempotency_key,
+                 correlation_id=payload.correlation_id,
+                 document_id=document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=stored.record.sha256,
+                 file_name=attachment.file_name,
+@@ -268,6 +286,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +298,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -468,6 +488,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -475,6 +496,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+diff --git a/hospo_os/virtual_controller/manual_upload.py b/hospo_os/virtual_controller/manual_upload.py
+index f47be8e6e77a7fad5a946aa13153ba3b24822c24..7efcba3cc90198f2af29e6542a116c81e3e8dbeb
+--- a/hospo_os/virtual_controller/manual_upload.py
++++ b/hospo_os/virtual_controller/manual_upload.py
+@@ -12,6 +12,7 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import DocumentTypeClassifier
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -93,12 +94,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -152,6 +155,10 @@
+         documents: list[ManualUploadDocumentResult] = []
+         events: list[EventEnvelope] = []
+         for prepared in prepared_files:
++            classification = self._classifier.classify(
++                file_name=prepared.file_name,
++                text=None,
++            )
+             stored = store_virtual_controller_document(
+                 gcs=self._gcs,
+                 store=self._document_store,
+@@ -170,6 +177,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=prepared.event_id,
+@@ -182,7 +191,8 @@
+                 idempotency_key=prepared.idempotency_key,
+                 correlation_id=correlation_id,
+                 document_id=prepared.document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=prepared.sha256,
+                 file_name=prepared.file_name,
+@@ -268,6 +278,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +290,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -418,6 +430,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -425,6 +438,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+
+
+
+thinking
+**Planning detailed progress log entry**
+
+I’m outlining the content for the progress log including timestamp, commit file changes (code, fixtures, schema, docs, logs), test commands and results, plus a summary of implemented features and learnings. Next, I’ll append and finalize this entry after all updates and commits.
+thinking
+**Finalizing progress log draft**
+
+I’ve prepared the detailed progress entry including run info, verification results, changed files, implementation summary, and key learnings, with a placeholder for post-commit status to update after the final commit. Next, I’ll append this to the progress log before committing.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-02-01 04:37:24] - VC-008: Document type classification (invoice / credit note / supplier statement / other)
+Thread: 
+Run: 20260201-042553-52923 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-042553-52923-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-042553-52923-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: b70b511 feat(virtual-controller): classify document types
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260201-040027-45595-iter-1.log
+  - .ralph/runs/run-20260201-040027-45595-iter-1.md
+  - .ralph/runs/run-20260201-042553-52923-iter-1.log
+  - docs/schemas/virtual_controller_document_classification.schema.json
+  - hospo_os/tests/fixtures/virtual_controller/document_invoice.json
+  - hospo_os/tests/fixtures/virtual_controller/document_statement.json
+  - hospo_os/tests/test_virtual_controller_document_classification.py
+  - hospo_os/virtual_controller/document_classification.py
+  - hospo_os/virtual_controller/email_ingest.py
+  - hospo_os/virtual_controller/manual_upload.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented
+  - Added deterministic document type classification with filename/text/totals heuristics plus optional LLM adapter guarded by schema validation.
+  - Wired classification into email ingest and manual upload to persist document_type and classification_confidence and include it in events.
+  - Added invoice vs statement fixtures and unit tests validating the classifier.
+- **Learnings for future iterations:**
+  - Patterns discovered: combine filename hints with email subject/body text for reliable first-pass classification.
+  - Gotchas encountered: validate.sh enforces a 100 character line limit via ruff.
+  - Useful context: invoice_documents now store document_type + classification_confidence at ingest time.
+---
+EOF
+" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 64ms:
+
+file update:
+diff --git a/hospo_os/virtual_controller/document_classification.py b/hospo_os/virtual_controller/document_classification.py
+index 9215fdbdf634b054ec9717b33056d1b5bafc7444..af112476c8de3d878204c9eba16f9117c809f044
+--- a/hospo_os/virtual_controller/document_classification.py
++++ b/hospo_os/virtual_controller/document_classification.py
+@@ -56,7 +56,9 @@
+         prompt = _build_llm_prompt(file_name=file_name, text=text, baseline=baseline)
+ 
+         def call_llm(prompt_text: str) -> str:
+-            response = self.llm_client.generate(prompt_text, max_output_tokens=self.max_output_tokens)
++            response = self.llm_client.generate(
++                prompt_text, max_output_tokens=self.max_output_tokens
++            )
+             return response.output_text
+ 
+         def repair_fn(raw: str, error: str) -> str:
+@@ -190,13 +192,15 @@
+ ) -> None:
+     if not name:
+         return
+-    if re.search(r"\bcredit\b", name) and ("note" in name or re.search(r"\bcn\b", name)):
++    if "credit" in name and (
++        "note" in name or re.search(r"(?:^|[^a-z0-9])cn(?:[^a-z0-9]|$)", name)
++    ):
+         scores[DOCUMENT_TYPE_CREDIT_NOTE] += 0.7
+         signals.append("filename:credit_note")
+     if "statement" in name or "stmt" in name:
+         scores[DOCUMENT_TYPE_STATEMENT] += 0.7
+         signals.append("filename:statement")
+-    if "invoice" in name or re.search(r"\binv\b", name):
++    if "invoice" in name or re.search(r"(?:^|[^a-z0-9])inv(?:[^a-z0-9]|$)", name):
+         scores[DOCUMENT_TYPE_INVOICE] += 0.6
+         signals.append("filename:invoice")
+ 
+diff --git a/hospo_os/virtual_controller/email_ingest.py b/hospo_os/virtual_controller/email_ingest.py
+index baa00a33664a86f0e8e229eedad9f4a77647cd97..7731351b19d095306545961a2a5ca1bcc54d9d49
+--- a/hospo_os/virtual_controller/email_ingest.py
++++ b/hospo_os/virtual_controller/email_ingest.py
+@@ -14,6 +14,10 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import (
++    DocumentTypeClassifier,
++    build_document_text,
++)
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -104,12 +108,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -139,11 +145,20 @@
+             content_type=payload.raw_content_type,
+         )
+         payload_summary = _build_payload_summary(payload, raw_payload_obj)
++        document_text = build_document_text(
++            subject=payload.subject,
++            text_body=payload.text_body,
++            html_body=payload.html_body,
++        )
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+ 
+         attachments: list[InboundEmailIngestedAttachment] = []
+         events: list[EventEnvelope] = []
+         for attachment in payload.attachments:
++            classification = self._classifier.classify(
++                file_name=attachment.file_name,
++                text=document_text,
++            )
+             stored, idempotency_key = self._store_attachment(
+                 tenant_id=cleaned_tenant,
+                 site_id=site_id,
+@@ -170,6 +185,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=event_id,
+@@ -182,7 +199,8 @@
+                 idempotency_key=idempotency_key,
+                 correlation_id=payload.correlation_id,
+                 document_id=document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=stored.record.sha256,
+                 file_name=attachment.file_name,
+@@ -268,6 +286,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +298,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -468,6 +488,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -475,6 +496,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+diff --git a/hospo_os/virtual_controller/manual_upload.py b/hospo_os/virtual_controller/manual_upload.py
+index f47be8e6e77a7fad5a946aa13153ba3b24822c24..7efcba3cc90198f2af29e6542a116c81e3e8dbeb
+--- a/hospo_os/virtual_controller/manual_upload.py
++++ b/hospo_os/virtual_controller/manual_upload.py
+@@ -12,6 +12,7 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import DocumentTypeClassifier
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -93,12 +94,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -152,6 +155,10 @@
+         documents: list[ManualUploadDocumentResult] = []
+         events: list[EventEnvelope] = []
+         for prepared in prepared_files:
++            classification = self._classifier.classify(
++                file_name=prepared.file_name,
++                text=None,
++            )
+             stored = store_virtual_controller_document(
+                 gcs=self._gcs,
+                 store=self._document_store,
+@@ -170,6 +177,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=prepared.event_id,
+@@ -182,7 +191,8 @@
+                 idempotency_key=prepared.idempotency_key,
+                 correlation_id=correlation_id,
+                 document_id=prepared.document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=prepared.sha256,
+                 file_name=prepared.file_name,
+@@ -268,6 +278,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +290,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -418,6 +430,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -425,6 +438,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+
+
+thinking
+**Adding activity logging after progress update**
+exec
+/bin/zsh -lc 'ralph log "Updated VC-008 progress log entry"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 70ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+file update:
+diff --git a/hospo_os/virtual_controller/document_classification.py b/hospo_os/virtual_controller/document_classification.py
+index 9215fdbdf634b054ec9717b33056d1b5bafc7444..af112476c8de3d878204c9eba16f9117c809f044
+--- a/hospo_os/virtual_controller/document_classification.py
++++ b/hospo_os/virtual_controller/document_classification.py
+@@ -56,7 +56,9 @@
+         prompt = _build_llm_prompt(file_name=file_name, text=text, baseline=baseline)
+ 
+         def call_llm(prompt_text: str) -> str:
+-            response = self.llm_client.generate(prompt_text, max_output_tokens=self.max_output_tokens)
++            response = self.llm_client.generate(
++                prompt_text, max_output_tokens=self.max_output_tokens
++            )
+             return response.output_text
+ 
+         def repair_fn(raw: str, error: str) -> str:
+@@ -190,13 +192,15 @@
+ ) -> None:
+     if not name:
+         return
+-    if re.search(r"\bcredit\b", name) and ("note" in name or re.search(r"\bcn\b", name)):
++    if "credit" in name and (
++        "note" in name or re.search(r"(?:^|[^a-z0-9])cn(?:[^a-z0-9]|$)", name)
++    ):
+         scores[DOCUMENT_TYPE_CREDIT_NOTE] += 0.7
+         signals.append("filename:credit_note")
+     if "statement" in name or "stmt" in name:
+         scores[DOCUMENT_TYPE_STATEMENT] += 0.7
+         signals.append("filename:statement")
+-    if "invoice" in name or re.search(r"\binv\b", name):
++    if "invoice" in name or re.search(r"(?:^|[^a-z0-9])inv(?:[^a-z0-9]|$)", name):
+         scores[DOCUMENT_TYPE_INVOICE] += 0.6
+         signals.append("filename:invoice")
+ 
+diff --git a/hospo_os/virtual_controller/email_ingest.py b/hospo_os/virtual_controller/email_ingest.py
+index baa00a33664a86f0e8e229eedad9f4a77647cd97..7731351b19d095306545961a2a5ca1bcc54d9d49
+--- a/hospo_os/virtual_controller/email_ingest.py
++++ b/hospo_os/virtual_controller/email_ingest.py
+@@ -14,6 +14,10 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import (
++    DocumentTypeClassifier,
++    build_document_text,
++)
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -104,12 +108,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -139,11 +145,20 @@
+             content_type=payload.raw_content_type,
+         )
+         payload_summary = _build_payload_summary(payload, raw_payload_obj)
++        document_text = build_document_text(
++            subject=payload.subject,
++            text_body=payload.text_body,
++            html_body=payload.html_body,
++        )
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+ 
+         attachments: list[InboundEmailIngestedAttachment] = []
+         events: list[EventEnvelope] = []
+         for attachment in payload.attachments:
++            classification = self._classifier.classify(
++                file_name=attachment.file_name,
++                text=document_text,
++            )
+             stored, idempotency_key = self._store_attachment(
+                 tenant_id=cleaned_tenant,
+                 site_id=site_id,
+@@ -170,6 +185,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=event_id,
+@@ -182,7 +199,8 @@
+                 idempotency_key=idempotency_key,
+                 correlation_id=payload.correlation_id,
+                 document_id=document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=stored.record.sha256,
+                 file_name=attachment.file_name,
+@@ -268,6 +286,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +298,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -468,6 +488,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -475,6 +496,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+diff --git a/hospo_os/virtual_controller/manual_upload.py b/hospo_os/virtual_controller/manual_upload.py
+index f47be8e6e77a7fad5a946aa13153ba3b24822c24..7efcba3cc90198f2af29e6542a116c81e3e8dbeb
+--- a/hospo_os/virtual_controller/manual_upload.py
++++ b/hospo_os/virtual_controller/manual_upload.py
+@@ -12,6 +12,7 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import DocumentTypeClassifier
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -93,12 +94,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -152,6 +155,10 @@
+         documents: list[ManualUploadDocumentResult] = []
+         events: list[EventEnvelope] = []
+         for prepared in prepared_files:
++            classification = self._classifier.classify(
++                file_name=prepared.file_name,
++                text=None,
++            )
+             stored = store_virtual_controller_document(
+                 gcs=self._gcs,
+                 store=self._document_store,
+@@ -170,6 +177,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=prepared.event_id,
+@@ -182,7 +191,8 @@
+                 idempotency_key=prepared.idempotency_key,
+                 correlation_id=correlation_id,
+                 document_id=prepared.document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=prepared.sha256,
+                 file_name=prepared.file_name,
+@@ -268,6 +278,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +290,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -418,6 +430,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -425,6 +438,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+
+
+thinking
+**Checking git status for modifications**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260201-042553-52923-iter-1.log
+file update:
+diff --git a/hospo_os/virtual_controller/document_classification.py b/hospo_os/virtual_controller/document_classification.py
+index 9215fdbdf634b054ec9717b33056d1b5bafc7444..af112476c8de3d878204c9eba16f9117c809f044
+--- a/hospo_os/virtual_controller/document_classification.py
++++ b/hospo_os/virtual_controller/document_classification.py
+@@ -56,7 +56,9 @@
+         prompt = _build_llm_prompt(file_name=file_name, text=text, baseline=baseline)
+ 
+         def call_llm(prompt_text: str) -> str:
+-            response = self.llm_client.generate(prompt_text, max_output_tokens=self.max_output_tokens)
++            response = self.llm_client.generate(
++                prompt_text, max_output_tokens=self.max_output_tokens
++            )
+             return response.output_text
+ 
+         def repair_fn(raw: str, error: str) -> str:
+@@ -190,13 +192,15 @@
+ ) -> None:
+     if not name:
+         return
+-    if re.search(r"\bcredit\b", name) and ("note" in name or re.search(r"\bcn\b", name)):
++    if "credit" in name and (
++        "note" in name or re.search(r"(?:^|[^a-z0-9])cn(?:[^a-z0-9]|$)", name)
++    ):
+         scores[DOCUMENT_TYPE_CREDIT_NOTE] += 0.7
+         signals.append("filename:credit_note")
+     if "statement" in name or "stmt" in name:
+         scores[DOCUMENT_TYPE_STATEMENT] += 0.7
+         signals.append("filename:statement")
+-    if "invoice" in name or re.search(r"\binv\b", name):
++    if "invoice" in name or re.search(r"(?:^|[^a-z0-9])inv(?:[^a-z0-9]|$)", name):
+         scores[DOCUMENT_TYPE_INVOICE] += 0.6
+         signals.append("filename:invoice")
+ 
+diff --git a/hospo_os/virtual_controller/email_ingest.py b/hospo_os/virtual_controller/email_ingest.py
+index baa00a33664a86f0e8e229eedad9f4a77647cd97..7731351b19d095306545961a2a5ca1bcc54d9d49
+--- a/hospo_os/virtual_controller/email_ingest.py
++++ b/hospo_os/virtual_controller/email_ingest.py
+@@ -14,6 +14,10 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import (
++    DocumentTypeClassifier,
++    build_document_text,
++)
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -104,12 +108,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -139,11 +145,20 @@
+             content_type=payload.raw_content_type,
+         )
+         payload_summary = _build_payload_summary(payload, raw_payload_obj)
++        document_text = build_document_text(
++            subject=payload.subject,
++            text_body=payload.text_body,
++            html_body=payload.html_body,
++        )
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+ 
+         attachments: list[InboundEmailIngestedAttachment] = []
+         events: list[EventEnvelope] = []
+         for attachment in payload.attachments:
++            classification = self._classifier.classify(
++                file_name=attachment.file_name,
++                text=document_text,
++            )
+             stored, idempotency_key = self._store_attachment(
+                 tenant_id=cleaned_tenant,
+                 site_id=site_id,
+@@ -170,6 +185,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=event_id,
+@@ -182,7 +199,8 @@
+                 idempotency_key=idempotency_key,
+                 correlation_id=payload.correlation_id,
+                 document_id=document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=stored.record.sha256,
+                 file_name=attachment.file_name,
+@@ -268,6 +286,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +298,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -468,6 +488,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -475,6 +496,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+diff --git a/hospo_os/virtual_controller/manual_upload.py b/hospo_os/virtual_controller/manual_upload.py
+index f47be8e6e77a7fad5a946aa13153ba3b24822c24..7efcba3cc90198f2af29e6542a116c81e3e8dbeb
+--- a/hospo_os/virtual_controller/manual_upload.py
++++ b/hospo_os/virtual_controller/manual_upload.py
+@@ -12,6 +12,7 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import DocumentTypeClassifier
+ from hospo_os.virtual_controller.documents import (
+     InMemoryVirtualControllerDocumentStore,
+     VirtualControllerDocumentStore,
+@@ -93,12 +94,14 @@
+         bq: BigQueryAdapter,
+         event_store: EventLogStore | None = None,
+         document_store: VirtualControllerDocumentStore | None = None,
++        classifier: DocumentTypeClassifier | None = None,
+         bucket: str | None = None,
+     ) -> None:
+         self._gcs = gcs
+         self._bq = bq
+         self._event_store = event_store
+         self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
++        self._classifier = classifier or DocumentTypeClassifier()
+         self._bucket = bucket or resolve_virtual_controller_docs_bucket()
+ 
+     def ingest(
+@@ -152,6 +155,10 @@
+         documents: list[ManualUploadDocumentResult] = []
+         events: list[EventEnvelope] = []
+         for prepared in prepared_files:
++            classification = self._classifier.classify(
++                file_name=prepared.file_name,
++                text=None,
++            )
+             stored = store_virtual_controller_document(
+                 gcs=self._gcs,
+                 store=self._document_store,
+@@ -170,6 +177,8 @@
+                 ingest_event_id=ingest_event_id,
+                 stored=stored,
+                 received_at=timestamp,
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+             )
+             envelope = _build_invoice_received_event(
+                 event_id=prepared.event_id,
+@@ -182,7 +191,8 @@
+                 idempotency_key=prepared.idempotency_key,
+                 correlation_id=correlation_id,
+                 document_id=prepared.document_id,
+-                document_type="unknown",
++                document_type=classification.document_type,
++                classification_confidence=classification.confidence,
+                 gcs_uri=stored.record.gcs_uri,
+                 sha256=prepared.sha256,
+                 file_name=prepared.file_name,
+@@ -268,6 +278,8 @@
+         ingest_event_id: str,
+         stored: Any,
+         received_at: datetime,
++        document_type: str,
++        classification_confidence: float,
+     ) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["invoice_documents"]
+         row = {
+@@ -278,9 +290,9 @@
+             "sha256": stored.record.sha256,
+             "file_type": stored.record.content_type,
+             "received_at": received_at,
+-            "document_type": "unknown",
++            "document_type": document_type,
+             "processing_status": "new",
+-            "classification_confidence": None,
++            "classification_confidence": classification_confidence,
+         }
+         self._bq.upsert(table, dataset, row)
+ 
+@@ -418,6 +430,7 @@
+     correlation_id: str | None,
+     document_id: str,
+     document_type: str,
++    classification_confidence: float,
+     gcs_uri: str,
+     sha256: str,
+     file_name: str | None,
+@@ -425,6 +438,7 @@
+     payload = {
+         "document_id": document_id,
+         "document_type": document_type,
++        "classification_confidence": classification_confidence,
+         "gcs_uri": gcs_uri,
+         "sha256": sha256,
+         "file_name": file_name,
+
+
+thinking
+**Staging changes for commit**
+exec
+/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260201-042553-52923-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1

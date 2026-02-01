@@ -2502,3 +2502,39 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: python-multipart must be installed for multipart form parsing.
   - Useful context: bulk uploads use a single invoice_ingest_event with per-file idempotency keys.
 ---
+## [2026-02-01 04:37:24] - VC-008: Document type classification (invoice / credit note / supplier statement / other)
+Thread: 
+Run: 20260201-042553-52923 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-042553-52923-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-042553-52923-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: b70b511 feat(virtual-controller): classify document types
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260201-040027-45595-iter-1.log
+  - .ralph/runs/run-20260201-040027-45595-iter-1.md
+  - .ralph/runs/run-20260201-042553-52923-iter-1.log
+  - docs/schemas/virtual_controller_document_classification.schema.json
+  - hospo_os/tests/fixtures/virtual_controller/document_invoice.json
+  - hospo_os/tests/fixtures/virtual_controller/document_statement.json
+  - hospo_os/tests/test_virtual_controller_document_classification.py
+  - hospo_os/virtual_controller/document_classification.py
+  - hospo_os/virtual_controller/email_ingest.py
+  - hospo_os/virtual_controller/manual_upload.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented
+  - Added deterministic document type classification with filename/text/totals heuristics plus optional LLM adapter guarded by schema validation.
+  - Wired classification into email ingest and manual upload to persist document_type and classification_confidence and include it in events.
+  - Added invoice vs statement fixtures and unit tests validating the classifier.
+- **Learnings for future iterations:**
+  - Patterns discovered: combine filename hints with email subject/body text for reliable first-pass classification.
+  - Gotchas encountered: validate.sh enforces a 100 character line limit via ruff.
+  - Useful context: invoice_documents now store document_type + classification_confidence at ingest time.
+---
