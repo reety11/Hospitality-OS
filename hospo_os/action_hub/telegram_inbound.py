@@ -69,6 +69,18 @@ from hospo_os.onboarding.xero_mapping import (
     InMemoryMappingDecisionStore,
     XeroMappingService,
 )
+from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
+from hospo_os.org_memory.config import get_effective_org_memory_config
+from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
+from hospo_os.org_memory.embeddings import (
+    InMemoryEmbeddingClient,
+    InMemoryOrgMemoryEmbeddingStore,
+)
+from hospo_os.org_memory.retrieval import (
+    InMemoryOrgMemoryRetrievalLogStore,
+    OrgMemoryRetrievalService,
+)
+from hospo_os.org_memory.telegram import OrgMemoryTelegramService
 from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
 from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
 from hospo_os.telegram.files import (
@@ -359,6 +371,7 @@ class TelegramWebhookHandler:
         home_panel_store: HomePanelStore | None = None,
         policy_provider: PolicyProvider | None = None,
         onboarding_service: TelegramOnboardingService | None = None,
+        org_memory_service: OrgMemoryTelegramService | None = None,
     ) -> None:
         self._settings = settings
         self._gcs = gcs
@@ -390,6 +403,7 @@ class TelegramWebhookHandler:
         self._home_panel_store = home_panel_store
         self._policy_provider = policy_provider
         self._onboarding_service = onboarding_service
+        self._org_memory = org_memory_service
         self._confirmation = None
         self._task_delivery = None
         self._triage = None
@@ -815,6 +829,16 @@ class TelegramWebhookHandler:
             return None
 
         if chat_type == "private" and text:
+            if self._org_memory:
+                org_memory_result = self._org_memory.handle_command(
+                    tenant_id=tenant_id,
+                    site_id=site_id,
+                    actor_id=from_id,
+                    chat_id=chat_id or from_id,
+                    text=text,
+                )
+                if org_memory_result:
+                    return {"org_memory": org_memory_result}
             if self._confirmation and self._edit_sessions:
                 if self._edit_sessions.peek(tenant_id, from_id):
                     edit_result = self._confirmation.handle_edit_response(
@@ -1298,6 +1322,25 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         settings=draft_settings,
         attachment_store=attachment_store,
     )
+    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
+    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
+    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
+    org_memory_retrieval = OrgMemoryRetrievalService(
+        embedding_client=InMemoryEmbeddingClient(),
+        embedding_store=org_memory_embedding_store,
+        chunk_store=org_memory_chunk_store,
+        retrieval_log_store=org_memory_retrieval_log,
+    )
+    org_memory_docs = InMemoryOrgMemoryDocumentStore()
+    org_memory_service = OrgMemoryTelegramService(
+        telegram_client=telegram_client,
+        identity_store=identity_store,
+        retrieval_service=org_memory_retrieval,
+        document_store=org_memory_docs,
+        gcs=gcs,
+        config_provider=get_effective_org_memory_config,
+        llm_client=None,
+    )
     return TelegramWebhookHandler(
         settings=settings,
         gcs=gcs,
@@ -1317,4 +1360,5 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         edit_sessions=edit_sessions,
         task_update_sessions=task_update_sessions,
         onboarding_service=onboarding_service,
+        org_memory_service=org_memory_service,
     )
