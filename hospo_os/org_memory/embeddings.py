@@ -142,6 +142,11 @@ class OrgMemoryEmbeddingStore:
     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
         raise NotImplementedError
 
+    def list_by_tenant(
+        self, tenant_id: str, model: str | None = None
+    ) -> list[OrgMemoryEmbeddingRecord]:
+        raise NotImplementedError
+
     def list_for_doc(
         self, tenant_id: str, doc_id: str, doc_version: int, model: str
     ) -> list[OrgMemoryEmbeddingRecord]:
@@ -166,6 +171,15 @@ class InMemoryOrgMemoryEmbeddingStore(OrgMemoryEmbeddingStore):
 
     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
         return (tenant_id, chunk_id, model) in self._records
+
+    def list_by_tenant(
+        self, tenant_id: str, model: str | None = None
+    ) -> list[OrgMemoryEmbeddingRecord]:
+        return [
+            record
+            for record in self._records.values()
+            if record.tenant_id == tenant_id and (model is None or record.embedding_model == model)
+        ]
 
     def list_for_doc(
         self, tenant_id: str, doc_id: str, doc_version: int, model: str

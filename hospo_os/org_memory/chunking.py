@@ -40,6 +40,12 @@ class OrgMemoryChunkStore:
     def add(self, record: OrgMemoryChunkRecord) -> OrgMemoryChunkRecord:
         raise NotImplementedError
 
+    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
+        raise NotImplementedError
+
+    def list_all(self) -> list[OrgMemoryChunkRecord]:
+        raise NotImplementedError
+
     def list_for_doc(
         self, tenant_id: str, doc_id: str, doc_version: int
     ) -> list[OrgMemoryChunkRecord]:
@@ -56,6 +62,12 @@ class InMemoryOrgMemoryChunkStore(OrgMemoryChunkStore):
             raise ValueError("Chunk already exists")
         self._records[key] = record
         return record
+
+    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
+        return self._records.get((tenant_id, chunk_id))
+
+    def list_all(self) -> list[OrgMemoryChunkRecord]:
+        return list(self._records.values())
 
     def list_for_doc(
         self, tenant_id: str, doc_id: str, doc_version: int
