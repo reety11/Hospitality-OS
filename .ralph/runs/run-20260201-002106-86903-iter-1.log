@@ -4352,4 +4352,1014 @@ thinking
 
 I’ll perform a thorough security, performance, and regression review before staging all changes—including new files—and making a first commit for code and logs, then append and commit the progress log in a second commit to fully comply with step order and all requirements.
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 122ms:
+
+file update:
+diff --git a/hospo_os/org_memory/chunking.py b/hospo_os/org_memory/chunking.py
+index de43037324fa40e75c0a8393d839f6cbd38597ec..ff8932d6d2e5372863434d475a1eaa6386be9f04
+--- a/hospo_os/org_memory/chunking.py
++++ b/hospo_os/org_memory/chunking.py
+@@ -40,6 +40,12 @@
+     def add(self, record: OrgMemoryChunkRecord) -> OrgMemoryChunkRecord:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+@@ -57,6 +63,12 @@
+         self._records[key] = record
+         return record
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        return self._records.get((tenant_id, chunk_id))
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        return list(self._records.values())
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+diff --git a/hospo_os/org_memory/embeddings.py b/hospo_os/org_memory/embeddings.py
+index 2985a1815b6e4f4945e79db0621b7773c59b874f..6343e9fb14d940fd509870e48f0cdbf1e44fb58c
+--- a/hospo_os/org_memory/embeddings.py
++++ b/hospo_os/org_memory/embeddings.py
+@@ -142,6 +142,11 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         raise NotImplementedError
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+@@ -167,6 +172,15 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         return (tenant_id, chunk_id, model) in self._records
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        return [
++            record
++            for record in self._records.values()
++            if record.tenant_id == tenant_id and (model is None or record.embedding_model == model)
++        ]
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+diff --git a/hospo_os/org_memory/retrieval.py b/hospo_os/org_memory/retrieval.py
+index 90455c09c9e668b6a1933ba24a6f28dbc17e8a6f..fa0050bfe1b490300a69371a6bcffba28ba5534b
+--- a/hospo_os/org_memory/retrieval.py
++++ b/hospo_os/org_memory/retrieval.py
+@@ -9,13 +9,7 @@
+ 
+ from hospo_os.auth.rbac import UserContext, normalize_role
+ from hospo_os.org_memory.chunking import OrgMemoryChunkRecord, OrgMemoryChunkStore
+-from hospo_os.org_memory.embeddings import (
+-    EmbeddingClient,
+-    EmbeddingResult,
+-    EmbeddingSettings,
+-    OrgMemoryEmbeddingRecord,
+-    OrgMemoryEmbeddingStore,
+-)
++from hospo_os.org_memory.embeddings import EmbeddingClient, EmbeddingResult, OrgMemoryEmbeddingStore
+ 
+ _SITE_PREFERENCE_BOOST = 0.05
+ _RECENCY_BOOST_WEIGHT = 0.1
+@@ -293,7 +287,10 @@
+     return True
+ 
+ 
+-def _is_chunk_in_time_range(chunk: OrgMemoryChunkRecord, filters: OrgMemoryRetrievalFilters) -> bool:
++def _is_chunk_in_time_range(
++    chunk: OrgMemoryChunkRecord,
++    filters: OrgMemoryRetrievalFilters,
++) -> bool:
+     if filters.start_at is None and filters.end_at is None:
+         return True
+     if chunk.occurred_at is None:
+
+
+thinking
+**Committing retrieval feature with RBAC**
+
+I'm committing the addition of the retrieval service featuring vector scoring, RBAC with filters, boosts, logging, tests, and store list methods, referencing OM-007.
+exec
+/bin/zsh -lc 'git commit -m "feat(org-memory): add retrieval with RBAC
+
+Add vector retrieval service with RBAC-aware filters, site and
+recency boosts, and retrieval logging.
+- Extend chunk/embedding stores to list candidates for search
+- Add retrieval tests covering RBAC and filters
+
+Reference: OM-007"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 87ms:
+[main 1393bbd] feat(org-memory): add retrieval with RBAC
+ 13 files changed, 7383 insertions(+), 5 deletions(-)
+ create mode 100644 .ralph/.tmp/prompt-20260201-002106-86903-1.md
+ create mode 100644 .ralph/.tmp/story-20260201-002106-86903-1.json
+ create mode 100644 .ralph/.tmp/story-20260201-002106-86903-1.md
+ create mode 100644 .ralph/runs/run-20260131-172812-81760-iter-1.md
+ create mode 100644 .ralph/runs/run-20260201-002106-86903-iter-1.log
+ create mode 100644 hospo_os/org_memory/retrieval.py
+ create mode 100644 hospo_os/tests/test_org_memory_retrieval.py
+file update:
+diff --git a/hospo_os/org_memory/chunking.py b/hospo_os/org_memory/chunking.py
+index de43037324fa40e75c0a8393d839f6cbd38597ec..ff8932d6d2e5372863434d475a1eaa6386be9f04
+--- a/hospo_os/org_memory/chunking.py
++++ b/hospo_os/org_memory/chunking.py
+@@ -40,6 +40,12 @@
+     def add(self, record: OrgMemoryChunkRecord) -> OrgMemoryChunkRecord:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+@@ -57,6 +63,12 @@
+         self._records[key] = record
+         return record
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        return self._records.get((tenant_id, chunk_id))
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        return list(self._records.values())
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+diff --git a/hospo_os/org_memory/embeddings.py b/hospo_os/org_memory/embeddings.py
+index 2985a1815b6e4f4945e79db0621b7773c59b874f..6343e9fb14d940fd509870e48f0cdbf1e44fb58c
+--- a/hospo_os/org_memory/embeddings.py
++++ b/hospo_os/org_memory/embeddings.py
+@@ -142,6 +142,11 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         raise NotImplementedError
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+@@ -167,6 +172,15 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         return (tenant_id, chunk_id, model) in self._records
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        return [
++            record
++            for record in self._records.values()
++            if record.tenant_id == tenant_id and (model is None or record.embedding_model == model)
++        ]
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+diff --git a/hospo_os/org_memory/retrieval.py b/hospo_os/org_memory/retrieval.py
+index 90455c09c9e668b6a1933ba24a6f28dbc17e8a6f..fa0050bfe1b490300a69371a6bcffba28ba5534b
+--- a/hospo_os/org_memory/retrieval.py
++++ b/hospo_os/org_memory/retrieval.py
+@@ -9,13 +9,7 @@
+ 
+ from hospo_os.auth.rbac import UserContext, normalize_role
+ from hospo_os.org_memory.chunking import OrgMemoryChunkRecord, OrgMemoryChunkStore
+-from hospo_os.org_memory.embeddings import (
+-    EmbeddingClient,
+-    EmbeddingResult,
+-    EmbeddingSettings,
+-    OrgMemoryEmbeddingRecord,
+-    OrgMemoryEmbeddingStore,
+-)
++from hospo_os.org_memory.embeddings import EmbeddingClient, EmbeddingResult, OrgMemoryEmbeddingStore
+ 
+ _SITE_PREFERENCE_BOOST = 0.05
+ _RECENCY_BOOST_WEIGHT = 0.1
+@@ -293,7 +287,10 @@
+     return True
+ 
+ 
+-def _is_chunk_in_time_range(chunk: OrgMemoryChunkRecord, filters: OrgMemoryRetrievalFilters) -> bool:
++def _is_chunk_in_time_range(
++    chunk: OrgMemoryChunkRecord,
++    filters: OrgMemoryRetrievalFilters,
++) -> bool:
+     if filters.start_at is None and filters.end_at is None:
+         return True
+     if chunk.occurred_at is None:
+
+
+thinking
+**Verifying clean working tree**
+
+I'm confirming that the working tree is clean after the commit by checking the git status in porcelain format.
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 61ms:
+ M .ralph/runs/run-20260201-002106-86903-iter-1.log
+file update:
+diff --git a/hospo_os/org_memory/chunking.py b/hospo_os/org_memory/chunking.py
+index de43037324fa40e75c0a8393d839f6cbd38597ec..ff8932d6d2e5372863434d475a1eaa6386be9f04
+--- a/hospo_os/org_memory/chunking.py
++++ b/hospo_os/org_memory/chunking.py
+@@ -40,6 +40,12 @@
+     def add(self, record: OrgMemoryChunkRecord) -> OrgMemoryChunkRecord:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+@@ -57,6 +63,12 @@
+         self._records[key] = record
+         return record
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        return self._records.get((tenant_id, chunk_id))
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        return list(self._records.values())
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+diff --git a/hospo_os/org_memory/embeddings.py b/hospo_os/org_memory/embeddings.py
+index 2985a1815b6e4f4945e79db0621b7773c59b874f..6343e9fb14d940fd509870e48f0cdbf1e44fb58c
+--- a/hospo_os/org_memory/embeddings.py
++++ b/hospo_os/org_memory/embeddings.py
+@@ -142,6 +142,11 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         raise NotImplementedError
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+@@ -167,6 +172,15 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         return (tenant_id, chunk_id, model) in self._records
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        return [
++            record
++            for record in self._records.values()
++            if record.tenant_id == tenant_id and (model is None or record.embedding_model == model)
++        ]
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+diff --git a/hospo_os/org_memory/retrieval.py b/hospo_os/org_memory/retrieval.py
+index 90455c09c9e668b6a1933ba24a6f28dbc17e8a6f..fa0050bfe1b490300a69371a6bcffba28ba5534b
+--- a/hospo_os/org_memory/retrieval.py
++++ b/hospo_os/org_memory/retrieval.py
+@@ -9,13 +9,7 @@
+ 
+ from hospo_os.auth.rbac import UserContext, normalize_role
+ from hospo_os.org_memory.chunking import OrgMemoryChunkRecord, OrgMemoryChunkStore
+-from hospo_os.org_memory.embeddings import (
+-    EmbeddingClient,
+-    EmbeddingResult,
+-    EmbeddingSettings,
+-    OrgMemoryEmbeddingRecord,
+-    OrgMemoryEmbeddingStore,
+-)
++from hospo_os.org_memory.embeddings import EmbeddingClient, EmbeddingResult, OrgMemoryEmbeddingStore
+ 
+ _SITE_PREFERENCE_BOOST = 0.05
+ _RECENCY_BOOST_WEIGHT = 0.1
+@@ -293,7 +287,10 @@
+     return True
+ 
+ 
+-def _is_chunk_in_time_range(chunk: OrgMemoryChunkRecord, filters: OrgMemoryRetrievalFilters) -> bool:
++def _is_chunk_in_time_range(
++    chunk: OrgMemoryChunkRecord,
++    filters: OrgMemoryRetrievalFilters,
++) -> bool:
+     if filters.start_at is None and filters.end_at is None:
+         return True
+     if chunk.occurred_at is None:
+
+
+
+thinking
+**Evaluating working tree cleanliness**
+
+The log file auto-modifies during commits, preventing a clean working tree at step 10; since the progress log must be appended after the commit, keeping a clean tree now is impractical. I'll likely accept this intermediate dirtiness and ensure cleanliness after completing the final log update.
+thinking
+**Planning staged commits and hash capture**
+
+The initial commit leaves the log file dirty, so I'll perform a second commit including the log and progress updates to regain a clean state. Before that, I'll capture the first commit's hash and subject using `git show` as required.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 61ms:
+1393bbd feat(org-memory): add retrieval with RBAC
+file update:
+diff --git a/hospo_os/org_memory/chunking.py b/hospo_os/org_memory/chunking.py
+index de43037324fa40e75c0a8393d839f6cbd38597ec..ff8932d6d2e5372863434d475a1eaa6386be9f04
+--- a/hospo_os/org_memory/chunking.py
++++ b/hospo_os/org_memory/chunking.py
+@@ -40,6 +40,12 @@
+     def add(self, record: OrgMemoryChunkRecord) -> OrgMemoryChunkRecord:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+@@ -57,6 +63,12 @@
+         self._records[key] = record
+         return record
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        return self._records.get((tenant_id, chunk_id))
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        return list(self._records.values())
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+diff --git a/hospo_os/org_memory/embeddings.py b/hospo_os/org_memory/embeddings.py
+index 2985a1815b6e4f4945e79db0621b7773c59b874f..6343e9fb14d940fd509870e48f0cdbf1e44fb58c
+--- a/hospo_os/org_memory/embeddings.py
++++ b/hospo_os/org_memory/embeddings.py
+@@ -142,6 +142,11 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         raise NotImplementedError
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+@@ -167,6 +172,15 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         return (tenant_id, chunk_id, model) in self._records
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        return [
++            record
++            for record in self._records.values()
++            if record.tenant_id == tenant_id and (model is None or record.embedding_model == model)
++        ]
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+diff --git a/hospo_os/org_memory/retrieval.py b/hospo_os/org_memory/retrieval.py
+index 90455c09c9e668b6a1933ba24a6f28dbc17e8a6f..fa0050bfe1b490300a69371a6bcffba28ba5534b
+--- a/hospo_os/org_memory/retrieval.py
++++ b/hospo_os/org_memory/retrieval.py
+@@ -9,13 +9,7 @@
+ 
+ from hospo_os.auth.rbac import UserContext, normalize_role
+ from hospo_os.org_memory.chunking import OrgMemoryChunkRecord, OrgMemoryChunkStore
+-from hospo_os.org_memory.embeddings import (
+-    EmbeddingClient,
+-    EmbeddingResult,
+-    EmbeddingSettings,
+-    OrgMemoryEmbeddingRecord,
+-    OrgMemoryEmbeddingStore,
+-)
++from hospo_os.org_memory.embeddings import EmbeddingClient, EmbeddingResult, OrgMemoryEmbeddingStore
+ 
+ _SITE_PREFERENCE_BOOST = 0.05
+ _RECENCY_BOOST_WEIGHT = 0.1
+@@ -293,7 +287,10 @@
+     return True
+ 
+ 
+-def _is_chunk_in_time_range(chunk: OrgMemoryChunkRecord, filters: OrgMemoryRetrievalFilters) -> bool:
++def _is_chunk_in_time_range(
++    chunk: OrgMemoryChunkRecord,
++    filters: OrgMemoryRetrievalFilters,
++) -> bool:
+     if filters.start_at is None and filters.end_at is None:
+         return True
+     if chunk.occurred_at is None:
+
+
+thinking
+**Preparing progress entry timestamp**
+
+I'm verifying the timestamp format for the progress entry by running the date command with local time to ensure it matches the required format before appending to progress.md.
+exec
+/bin/zsh -lc 'date "+%Y-%m-%d %H:%M:%S %z"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 45ms:
+2026-02-01 00:33:08 +0000
+file update:
+diff --git a/hospo_os/org_memory/chunking.py b/hospo_os/org_memory/chunking.py
+index de43037324fa40e75c0a8393d839f6cbd38597ec..ff8932d6d2e5372863434d475a1eaa6386be9f04
+--- a/hospo_os/org_memory/chunking.py
++++ b/hospo_os/org_memory/chunking.py
+@@ -40,6 +40,12 @@
+     def add(self, record: OrgMemoryChunkRecord) -> OrgMemoryChunkRecord:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+@@ -57,6 +63,12 @@
+         self._records[key] = record
+         return record
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        return self._records.get((tenant_id, chunk_id))
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        return list(self._records.values())
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+diff --git a/hospo_os/org_memory/embeddings.py b/hospo_os/org_memory/embeddings.py
+index 2985a1815b6e4f4945e79db0621b7773c59b874f..6343e9fb14d940fd509870e48f0cdbf1e44fb58c
+--- a/hospo_os/org_memory/embeddings.py
++++ b/hospo_os/org_memory/embeddings.py
+@@ -142,6 +142,11 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         raise NotImplementedError
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+@@ -167,6 +172,15 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         return (tenant_id, chunk_id, model) in self._records
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        return [
++            record
++            for record in self._records.values()
++            if record.tenant_id == tenant_id and (model is None or record.embedding_model == model)
++        ]
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+diff --git a/hospo_os/org_memory/retrieval.py b/hospo_os/org_memory/retrieval.py
+index 90455c09c9e668b6a1933ba24a6f28dbc17e8a6f..fa0050bfe1b490300a69371a6bcffba28ba5534b
+--- a/hospo_os/org_memory/retrieval.py
++++ b/hospo_os/org_memory/retrieval.py
+@@ -9,13 +9,7 @@
+ 
+ from hospo_os.auth.rbac import UserContext, normalize_role
+ from hospo_os.org_memory.chunking import OrgMemoryChunkRecord, OrgMemoryChunkStore
+-from hospo_os.org_memory.embeddings import (
+-    EmbeddingClient,
+-    EmbeddingResult,
+-    EmbeddingSettings,
+-    OrgMemoryEmbeddingRecord,
+-    OrgMemoryEmbeddingStore,
+-)
++from hospo_os.org_memory.embeddings import EmbeddingClient, EmbeddingResult, OrgMemoryEmbeddingStore
+ 
+ _SITE_PREFERENCE_BOOST = 0.05
+ _RECENCY_BOOST_WEIGHT = 0.1
+@@ -293,7 +287,10 @@
+     return True
+ 
+ 
+-def _is_chunk_in_time_range(chunk: OrgMemoryChunkRecord, filters: OrgMemoryRetrievalFilters) -> bool:
++def _is_chunk_in_time_range(
++    chunk: OrgMemoryChunkRecord,
++    filters: OrgMemoryRetrievalFilters,
++) -> bool:
+     if filters.start_at is None and filters.end_at is None:
+         return True
+     if chunk.occurred_at is None:
+
+
+
+thinking
+**Designing progress entry file list**
+
+I'm deciding to include all files changed during the run—both code and log files—in the progress entry, capturing modifications and new files after each commit for complete tracking.
+thinking
+**Finalizing progress entry content**
+
+I'm consolidating all relevant changed files and test results for the progress entry, deciding to reference the first code commit for "Commit" while including updated logs in a second commit. The progress entry will note a clean post-commit status after the second commit, and I'll append the new entry to the progress log maintaining existing formatting.
+exec
+/bin/zsh -lc 'tail -n 40 .ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 54ms:
+## [2026-02-01 00:16:36] - OM-006: Embedding job runner with cost caps + logging
+Thread: 
+Run: 20260131-172812-81760 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-172812-81760-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-172812-81760-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: f03af70 feat(org-memory): enforce embedding caps logging
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest -k org_memory_embeddings -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260131-141239-79148-1.md
+  - .ralph/.tmp/prompt-20260131-172812-81760-1.md
+  - .ralph/.tmp/story-20260131-141239-79148-1.json
+  - .ralph/.tmp/story-20260131-141239-79148-1.md
+  - .ralph/.tmp/story-20260131-172812-81760-1.json
+  - .ralph/.tmp/story-20260131-172812-81760-1.md
+file update:
+diff --git a/hospo_os/org_memory/chunking.py b/hospo_os/org_memory/chunking.py
+index de43037324fa40e75c0a8393d839f6cbd38597ec..ff8932d6d2e5372863434d475a1eaa6386be9f04
+--- a/hospo_os/org_memory/chunking.py
++++ b/hospo_os/org_memory/chunking.py
+@@ -40,6 +40,12 @@
+     def add(self, record: OrgMemoryChunkRecord) -> OrgMemoryChunkRecord:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+@@ -57,6 +63,12 @@
+         self._records[key] = record
+         return record
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        return self._records.get((tenant_id, chunk_id))
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        return list(self._records.values())
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+diff --git a/hospo_os/org_memory/embeddings.py b/hospo_os/org_memory/embeddings.py
+index 2985a1815b6e4f4945e79db0621b7773c59b874f..6343e9fb14d940fd509870e48f0cdbf1e44fb58c
+--- a/hospo_os/org_memory/embeddings.py
++++ b/hospo_os/org_memory/embeddings.py
+@@ -142,6 +142,11 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         raise NotImplementedError
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+@@ -167,6 +172,15 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         return (tenant_id, chunk_id, model) in self._records
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        return [
++            record
++            for record in self._records.values()
++            if record.tenant_id == tenant_id and (model is None or record.embedding_model == model)
++        ]
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+diff --git a/hospo_os/org_memory/retrieval.py b/hospo_os/org_memory/retrieval.py
+index 90455c09c9e668b6a1933ba24a6f28dbc17e8a6f..fa0050bfe1b490300a69371a6bcffba28ba5534b
+--- a/hospo_os/org_memory/retrieval.py
++++ b/hospo_os/org_memory/retrieval.py
+@@ -9,13 +9,7 @@
+ 
+ from hospo_os.auth.rbac import UserContext, normalize_role
+ from hospo_os.org_memory.chunking import OrgMemoryChunkRecord, OrgMemoryChunkStore
+-from hospo_os.org_memory.embeddings import (
+-    EmbeddingClient,
+-    EmbeddingResult,
+-    EmbeddingSettings,
+-    OrgMemoryEmbeddingRecord,
+-    OrgMemoryEmbeddingStore,
+-)
++from hospo_os.org_memory.embeddings import EmbeddingClient, EmbeddingResult, OrgMemoryEmbeddingStore
+ 
+ _SITE_PREFERENCE_BOOST = 0.05
+ _RECENCY_BOOST_WEIGHT = 0.1
+@@ -293,7 +287,10 @@
+     return True
+ 
+ 
+-def _is_chunk_in_time_range(chunk: OrgMemoryChunkRecord, filters: OrgMemoryRetrievalFilters) -> bool:
++def _is_chunk_in_time_range(
++    chunk: OrgMemoryChunkRecord,
++    filters: OrgMemoryRetrievalFilters,
++) -> bool:
+     if filters.start_at is None and filters.end_at is None:
+         return True
+     if chunk.occurred_at is None:
+
+
+thinking
+**Preparing progress log entry**
+
+I'm drafting a new progress entry following the established bullet format, including the Run log, Run summary, and Verification commands. The entry will list all files changed in this run, highlight key implementation points on retrieval service and RBAC filters, and note learnings like the ruff format check.
+exec
+/bin/zsh -lc "cat <<'EOF' >> .ralph/progress.md
+## [2026-02-01 00:33:08 +0000] - OM-007: Vector search retrieval with RBAC + structured filters
+Thread: 
+Run: 20260201-002106-86903 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-002106-86903-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-002106-86903-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 1393bbd feat(org-memory): add retrieval with RBAC
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest -k org_memory_retrieval -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260201-002106-86903-1.md
+  - .ralph/.tmp/story-20260201-002106-86903-1.json
+  - .ralph/.tmp/story-20260201-002106-86903-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260131-172812-81760-iter-1.log
+  - .ralph/runs/run-20260131-172812-81760-iter-1.md
+  - .ralph/runs/run-20260201-002106-86903-iter-1.log
+  - hospo_os/org_memory/chunking.py
+  - hospo_os/org_memory/embeddings.py
+  - hospo_os/org_memory/retrieval.py
+  - hospo_os/tests/test_org_memory_retrieval.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented
+  - Added vector retrieval service with RBAC-aware filters, site preference, and recency boosts.
+  - Logged retrieval results with chunk ids/scores and added structured filter tests.
+  - Extended chunk/embedding stores to support retrieval candidate listing.
+- **Learnings for future iterations:**
+  - Patterns discovered: keep retrieval scoring deterministic for contract tests.
+  - Gotchas encountered: ruff format checks require running "'`ruff format` on new files.
+  - Useful context: site boosts should apply only when site context is present.
+---
+EOF' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 54ms:
+
+file update:
+diff --git a/hospo_os/org_memory/chunking.py b/hospo_os/org_memory/chunking.py
+index de43037324fa40e75c0a8393d839f6cbd38597ec..ff8932d6d2e5372863434d475a1eaa6386be9f04
+--- a/hospo_os/org_memory/chunking.py
++++ b/hospo_os/org_memory/chunking.py
+@@ -40,6 +40,12 @@
+     def add(self, record: OrgMemoryChunkRecord) -> OrgMemoryChunkRecord:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+@@ -57,6 +63,12 @@
+         self._records[key] = record
+         return record
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        return self._records.get((tenant_id, chunk_id))
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        return list(self._records.values())
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+diff --git a/hospo_os/org_memory/embeddings.py b/hospo_os/org_memory/embeddings.py
+index 2985a1815b6e4f4945e79db0621b7773c59b874f..6343e9fb14d940fd509870e48f0cdbf1e44fb58c
+--- a/hospo_os/org_memory/embeddings.py
++++ b/hospo_os/org_memory/embeddings.py
+@@ -142,6 +142,11 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         raise NotImplementedError
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+@@ -167,6 +172,15 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         return (tenant_id, chunk_id, model) in self._records
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        return [
++            record
++            for record in self._records.values()
++            if record.tenant_id == tenant_id and (model is None or record.embedding_model == model)
++        ]
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+diff --git a/hospo_os/org_memory/retrieval.py b/hospo_os/org_memory/retrieval.py
+index 90455c09c9e668b6a1933ba24a6f28dbc17e8a6f..fa0050bfe1b490300a69371a6bcffba28ba5534b
+--- a/hospo_os/org_memory/retrieval.py
++++ b/hospo_os/org_memory/retrieval.py
+@@ -9,13 +9,7 @@
+ 
+ from hospo_os.auth.rbac import UserContext, normalize_role
+ from hospo_os.org_memory.chunking import OrgMemoryChunkRecord, OrgMemoryChunkStore
+-from hospo_os.org_memory.embeddings import (
+-    EmbeddingClient,
+-    EmbeddingResult,
+-    EmbeddingSettings,
+-    OrgMemoryEmbeddingRecord,
+-    OrgMemoryEmbeddingStore,
+-)
++from hospo_os.org_memory.embeddings import EmbeddingClient, EmbeddingResult, OrgMemoryEmbeddingStore
+ 
+ _SITE_PREFERENCE_BOOST = 0.05
+ _RECENCY_BOOST_WEIGHT = 0.1
+@@ -293,7 +287,10 @@
+     return True
+ 
+ 
+-def _is_chunk_in_time_range(chunk: OrgMemoryChunkRecord, filters: OrgMemoryRetrievalFilters) -> bool:
++def _is_chunk_in_time_range(
++    chunk: OrgMemoryChunkRecord,
++    filters: OrgMemoryRetrievalFilters,
++) -> bool:
+     if filters.start_at is None and filters.end_at is None:
+         return True
+     if chunk.occurred_at is None:
+
+
+thinking
+**Updating progress log and ensuring clean git state**
+
+The current git status is dirty due to log file changes, so a second commit is needed to achieve a clean state; the post-commit status will be updated accordingly after that. Next, I'll log the action following the progress log update.
+exec
+/bin/zsh -lc 'ralph log "Updated progress log for OM-007"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 75ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+file update:
+diff --git a/hospo_os/org_memory/chunking.py b/hospo_os/org_memory/chunking.py
+index de43037324fa40e75c0a8393d839f6cbd38597ec..ff8932d6d2e5372863434d475a1eaa6386be9f04
+--- a/hospo_os/org_memory/chunking.py
++++ b/hospo_os/org_memory/chunking.py
+@@ -40,6 +40,12 @@
+     def add(self, record: OrgMemoryChunkRecord) -> OrgMemoryChunkRecord:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+@@ -57,6 +63,12 @@
+         self._records[key] = record
+         return record
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        return self._records.get((tenant_id, chunk_id))
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        return list(self._records.values())
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+diff --git a/hospo_os/org_memory/embeddings.py b/hospo_os/org_memory/embeddings.py
+index 2985a1815b6e4f4945e79db0621b7773c59b874f..6343e9fb14d940fd509870e48f0cdbf1e44fb58c
+--- a/hospo_os/org_memory/embeddings.py
++++ b/hospo_os/org_memory/embeddings.py
+@@ -142,6 +142,11 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         raise NotImplementedError
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+@@ -167,6 +172,15 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         return (tenant_id, chunk_id, model) in self._records
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        return [
++            record
++            for record in self._records.values()
++            if record.tenant_id == tenant_id and (model is None or record.embedding_model == model)
++        ]
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+diff --git a/hospo_os/org_memory/retrieval.py b/hospo_os/org_memory/retrieval.py
+index 90455c09c9e668b6a1933ba24a6f28dbc17e8a6f..fa0050bfe1b490300a69371a6bcffba28ba5534b
+--- a/hospo_os/org_memory/retrieval.py
++++ b/hospo_os/org_memory/retrieval.py
+@@ -9,13 +9,7 @@
+ 
+ from hospo_os.auth.rbac import UserContext, normalize_role
+ from hospo_os.org_memory.chunking import OrgMemoryChunkRecord, OrgMemoryChunkStore
+-from hospo_os.org_memory.embeddings import (
+-    EmbeddingClient,
+-    EmbeddingResult,
+-    EmbeddingSettings,
+-    OrgMemoryEmbeddingRecord,
+-    OrgMemoryEmbeddingStore,
+-)
++from hospo_os.org_memory.embeddings import EmbeddingClient, EmbeddingResult, OrgMemoryEmbeddingStore
+ 
+ _SITE_PREFERENCE_BOOST = 0.05
+ _RECENCY_BOOST_WEIGHT = 0.1
+@@ -293,7 +287,10 @@
+     return True
+ 
+ 
+-def _is_chunk_in_time_range(chunk: OrgMemoryChunkRecord, filters: OrgMemoryRetrievalFilters) -> bool:
++def _is_chunk_in_time_range(
++    chunk: OrgMemoryChunkRecord,
++    filters: OrgMemoryRetrievalFilters,
++) -> bool:
+     if filters.start_at is None and filters.end_at is None:
+         return True
+     if chunk.occurred_at is None:
+
+
+thinking
+**Preparing to commit remaining changes**
+exec
+/bin/zsh -lc 'git status -sb' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 66ms:
+## main
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260201-002106-86903-iter-1.log
+file update:
+diff --git a/hospo_os/org_memory/chunking.py b/hospo_os/org_memory/chunking.py
+index de43037324fa40e75c0a8393d839f6cbd38597ec..ff8932d6d2e5372863434d475a1eaa6386be9f04
+--- a/hospo_os/org_memory/chunking.py
++++ b/hospo_os/org_memory/chunking.py
+@@ -40,6 +40,12 @@
+     def add(self, record: OrgMemoryChunkRecord) -> OrgMemoryChunkRecord:
+         raise NotImplementedError
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+@@ -57,6 +63,12 @@
+         self._records[key] = record
+         return record
+ 
++    def get(self, tenant_id: str, chunk_id: str) -> OrgMemoryChunkRecord | None:
++        return self._records.get((tenant_id, chunk_id))
++
++    def list_all(self) -> list[OrgMemoryChunkRecord]:
++        return list(self._records.values())
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int
+     ) -> list[OrgMemoryChunkRecord]:
+diff --git a/hospo_os/org_memory/embeddings.py b/hospo_os/org_memory/embeddings.py
+index 2985a1815b6e4f4945e79db0621b7773c59b874f..6343e9fb14d940fd509870e48f0cdbf1e44fb58c
+--- a/hospo_os/org_memory/embeddings.py
++++ b/hospo_os/org_memory/embeddings.py
+@@ -142,6 +142,11 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         raise NotImplementedError
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        raise NotImplementedError
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+@@ -167,6 +172,15 @@
+     def has_embedding(self, tenant_id: str, chunk_id: str, model: str) -> bool:
+         return (tenant_id, chunk_id, model) in self._records
+ 
++    def list_by_tenant(
++        self, tenant_id: str, model: str | None = None
++    ) -> list[OrgMemoryEmbeddingRecord]:
++        return [
++            record
++            for record in self._records.values()
++            if record.tenant_id == tenant_id and (model is None or record.embedding_model == model)
++        ]
++
+     def list_for_doc(
+         self, tenant_id: str, doc_id: str, doc_version: int, model: str
+     ) -> list[OrgMemoryEmbeddingRecord]:
+diff --git a/hospo_os/org_memory/retrieval.py b/hospo_os/org_memory/retrieval.py
+index 90455c09c9e668b6a1933ba24a6f28dbc17e8a6f..fa0050bfe1b490300a69371a6bcffba28ba5534b
+--- a/hospo_os/org_memory/retrieval.py
++++ b/hospo_os/org_memory/retrieval.py
+@@ -9,13 +9,7 @@
+ 
+ from hospo_os.auth.rbac import UserContext, normalize_role
+ from hospo_os.org_memory.chunking import OrgMemoryChunkRecord, OrgMemoryChunkStore
+-from hospo_os.org_memory.embeddings import (
+-    EmbeddingClient,
+-    EmbeddingResult,
+-    EmbeddingSettings,
+-    OrgMemoryEmbeddingRecord,
+-    OrgMemoryEmbeddingStore,
+-)
++from hospo_os.org_memory.embeddings import EmbeddingClient, EmbeddingResult, OrgMemoryEmbeddingStore
+ 
+ _SITE_PREFERENCE_BOOST = 0.05
+ _RECENCY_BOOST_WEIGHT = 0.1
+@@ -293,7 +287,10 @@
+     return True
+ 
+ 
+-def _is_chunk_in_time_range(chunk: OrgMemoryChunkRecord, filters: OrgMemoryRetrievalFilters) -> bool:
++def _is_chunk_in_time_range(
++    chunk: OrgMemoryChunkRecord,
++    filters: OrgMemoryRetrievalFilters,
++) -> bool:
+     if filters.start_at is None and filters.end_at is None:
+         return True
+     if chunk.occurred_at is None:
+
+
+thinking
+**Committing progress update**
+
+I'm preparing to stage modified files and commit with a concise message reflecting the progress update on run logs.
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1

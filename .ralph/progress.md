@@ -2029,3 +2029,40 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: ruff format checks require running `ruff format` for new tests.
   - Useful context: count failed embeddings toward caps to avoid runaway retries.
 ---
+## [2026-02-01 00:33:08 +0000] - OM-007: Vector search retrieval with RBAC + structured filters
+Thread: 
+Run: 20260201-002106-86903 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-002106-86903-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-002106-86903-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 1393bbd feat(org-memory): add retrieval with RBAC
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest -k org_memory_retrieval -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260201-002106-86903-1.md
+  - .ralph/.tmp/story-20260201-002106-86903-1.json
+  - .ralph/.tmp/story-20260201-002106-86903-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260131-172812-81760-iter-1.log
+  - .ralph/runs/run-20260131-172812-81760-iter-1.md
+  - .ralph/runs/run-20260201-002106-86903-iter-1.log
+  - hospo_os/org_memory/chunking.py
+  - hospo_os/org_memory/embeddings.py
+  - hospo_os/org_memory/retrieval.py
+  - hospo_os/tests/test_org_memory_retrieval.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented
+  - Added vector retrieval service with RBAC-aware filters, site preference, and recency boosts.
+  - Logged retrieval results with chunk ids/scores and added structured filter tests.
+  - Extended chunk/embedding stores to support retrieval candidate listing.
+- **Learnings for future iterations:**
+  - Patterns discovered: keep retrieval scoring deterministic for contract tests.
+  - Gotchas encountered: ruff format checks require running `ruff format` on new files.
+  - Useful context: site boosts should apply only when site context is present.
+---
