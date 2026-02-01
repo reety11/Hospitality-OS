@@ -749,7 +749,19 @@ class TelegramWebhookHandler:
             }
 
         result: dict[str, Any] | None = None
-        if isinstance(data, str) and self._confirmation:
+        if isinstance(data, str) and self._org_memory:
+            result = self._org_memory.handle_callback(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                chat_id=chat_id,
+                message_id=message_id,
+                callback_data=data,
+            )
+        if (
+            isinstance(data, str)
+            and (result is None or result.get("status") == "ignored")
+            and self._confirmation
+        ):
             result = self._confirmation.handle_callback(
                 tenant_id=tenant_id,
                 actor_id=actor_id,
@@ -1340,6 +1352,7 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         gcs=gcs,
         config_provider=get_effective_org_memory_config,
         llm_client=None,
+        candidate_store=candidate_store,
     )
     return TelegramWebhookHandler(
         settings=settings,
