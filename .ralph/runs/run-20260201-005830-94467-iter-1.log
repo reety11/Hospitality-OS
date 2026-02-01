@@ -69687,4 +69687,5361 @@ thinking
 
 Checked for untracked dev-browser screenshot removal and accepted changes in run logs and error logs; preparing to stage all changes with `git add -A`.
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 98ms:
+
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 4d4c4429cd9a4525e3f0ce1fcec9643711056c69..a84f7807bf49e80815bfcfd140edf4697ceb593c
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -749,7 +749,19 @@
+             }
+ 
+         result: dict[str, Any] | None = None
+-        if isinstance(data, str) and self._confirmation:
++        if isinstance(data, str) and self._org_memory:
++            result = self._org_memory.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if (
++            isinstance(data, str)
++            and (result is None or result.get("status") == "ignored")
++            and self._confirmation
++        ):
+             result = self._confirmation.handle_callback(
+                 tenant_id=tenant_id,
+                 actor_id=actor_id,
+@@ -1340,6 +1352,7 @@
+         gcs=gcs,
+         config_provider=get_effective_org_memory_config,
+         llm_client=None,
++        candidate_store=candidate_store,
+     )
+     return TelegramWebhookHandler(
+         settings=settings,
+diff --git a/hospo_os/org_memory/answers.py b/hospo_os/org_memory/answers.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e7efb9f798231d63cbc543212dcac60cd0ced84
+--- /dev/null
++++ b/hospo_os/org_memory/answers.py
+@@ -0,0 +1,47 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from datetime import datetime
++from typing import Any
++
++
++@dataclass(frozen=True)
++class OrgMemoryAnswerRecord:
++    tenant_id: str
++    answer_id: str
++    query_id: str | None
++    site_id: str | None
++    user_id: str
++    channel: str
++    question_text: str
++    answer_text: str | None
++    status: str
++    evidence_summary: str | None
++    evidence_bundle: list[dict[str, Any]] | None
++    created_at: datetime
++    metadata: dict[str, Any] = field(default_factory=dict)
++
++
++class OrgMemoryAnswerStore:
++    def record(self, record: OrgMemoryAnswerRecord) -> None:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, answer_id: str) -> OrgMemoryAnswerRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryAnswerRecord]:
++        raise NotImplementedError
++
++
++class InMemoryOrgMemoryAnswerStore(OrgMemoryAnswerStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], OrgMemoryAnswerRecord] = {}
++
++    def record(self, record: OrgMemoryAnswerRecord) -> None:
++        self._records[(record.tenant_id, record.answer_id)] = record
++
++    def get(self, tenant_id: str, answer_id: str) -> OrgMemoryAnswerRecord | None:
++        return self._records.get((tenant_id, answer_id))
++
++    def list_all(self) -> list[OrgMemoryAnswerRecord]:
++        return list(self._records.values())
+diff --git a/hospo_os/org_memory/feedback.py b/hospo_os/org_memory/feedback.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d9c4e3dcb7182fcc534a53a6a8791f117864ffa9
+--- /dev/null
++++ b/hospo_os/org_memory/feedback.py
+@@ -0,0 +1,39 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from datetime import datetime
++from typing import Any
++
++
++@dataclass(frozen=True)
++class OrgMemoryFeedbackRecord:
++    tenant_id: str
++    feedback_id: str
++    answer_id: str
++    query_id: str | None
++    created_at: datetime
++    user_id: str
++    channel: str
++    feedback_type: str
++    is_helpful: bool | None
++    feedback_text: str | None
++    metadata: dict[str, Any] = field(default_factory=dict)
++
++
++class OrgMemoryFeedbackStore:
++    def record(self, record: OrgMemoryFeedbackRecord) -> None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryFeedbackRecord]:
++        raise NotImplementedError
++
++
++class InMemoryOrgMemoryFeedbackStore(OrgMemoryFeedbackStore):
++    def __init__(self) -> None:
++        self._records: list[OrgMemoryFeedbackRecord] = []
++
++    def record(self, record: OrgMemoryFeedbackRecord) -> None:
++        self._records.append(record)
++
++    def list_all(self) -> list[OrgMemoryFeedbackRecord]:
++        return list(self._records)
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a..c845acdc4f2ea4b47659dcb10d2171f5e65552b2
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -2,15 +2,27 @@
+ 
+ import json
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ from typing import Any, Callable, Iterable, Mapping
++from uuid import uuid4
+ 
++from hospo_os.action_hub.candidates import Candidate, CandidateStore, new_candidate_id
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import UserContext
+ from hospo_os.llm.gemini import LlmClient, LlmClientError
+ from hospo_os.llm.validator import LlmValidationError, validate_with_repair
++from hospo_os.org_memory.answers import (
++    InMemoryOrgMemoryAnswerStore,
++    OrgMemoryAnswerRecord,
++    OrgMemoryAnswerStore,
++)
+ from hospo_os.org_memory.documents import OrgMemoryDocumentStore, generate_org_memory_signed_url
++from hospo_os.org_memory.feedback import (
++    InMemoryOrgMemoryFeedbackStore,
++    OrgMemoryFeedbackRecord,
++    OrgMemoryFeedbackStore,
++)
+ from hospo_os.org_memory.retrieval import (
+     OrgMemoryRetrievalFilters,
+     OrgMemoryRetrievalService,
+@@ -23,6 +35,7 @@
+ DEFAULT_SIGNED_URL_TTL_SECONDS = 3600
+ DEFAULT_MAX_ANSWER_CHARS = 2200
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
++DEFAULT_FEEDBACK_CHANNEL = "telegram"
+ 
+ SCHEMA_PATH = (
+     Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+@@ -30,6 +43,7 @@
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+ FILTER_KEYS = {"site", "source", "from", "to"}
++ORG_MEMORY_CALLBACK_PREFIX = "org_memory"
+ 
+ SOURCE_FILTER_MAP = {
+     "uploaded_docs": "uploaded_doc",
+@@ -57,6 +71,12 @@
+     "forecast": "forecast_note",
+ }
+ 
++HELPFUL_ACTION = "helpful"
++UNHELPFUL_ACTION = "unhelpful"
++CREATE_GAP_ACTION = "create_gap"
++CREATE_TASK_ACTION = "create_task"
++ORG_MEMORY_CANCEL_ACTION = "cancel"
++
+ 
+ @dataclass(frozen=True)
+ class OrgMemoryAskCommand:
+@@ -107,6 +127,9 @@
+         schema: Mapping[str, Any] | None = None,
+         signed_url_ttl_seconds: int = DEFAULT_SIGNED_URL_TTL_SECONDS,
+         clock: OrgMemoryClock | None = None,
++        answer_store: OrgMemoryAnswerStore | None = None,
++        feedback_store: OrgMemoryFeedbackStore | None = None,
++        candidate_store: CandidateStore | None = None,
+     ) -> None:
+         self._telegram = telegram_client
+         self._identity_store = identity_store
+@@ -118,6 +141,9 @@
+         self._schema = dict(schema) if schema is not None else load_llm_answer_schema()
+         self._signed_url_ttl_seconds = signed_url_ttl_seconds
+         self._clock = clock or OrgMemoryClock()
++        self._answer_store = answer_store or InMemoryOrgMemoryAnswerStore()
++        self._feedback_store = feedback_store or InMemoryOrgMemoryFeedbackStore()
++        self._candidate_store = candidate_store
+ 
+     def handle_command(
+         self,
+@@ -194,43 +220,238 @@
+             config=config,
+             now=now,
+         )
++        answer_id = uuid4().hex
++        query_id = result.retrieval_id
+ 
+         max_sources = _safe_max_sources(config, len(result.results))
+         evidence = self._build_evidence(result.results, tenant_id, max_sources)
++        evidence_summary = _build_evidence_summary(evidence)
++        evidence_bundle = _build_evidence_bundle(evidence)
+         if not evidence:
+-            self._send_no_evidence(chat_id or actor_id)
+-            return {"status": "no_evidence", "evidence_count": 0}
++            self._answer_store.record(
++                OrgMemoryAnswerRecord(
++                    tenant_id=tenant_id,
++                    answer_id=answer_id,
++                    query_id=query_id,
++                    site_id=resolved_site_id,
++                    user_id=binding.hospo_user_id,
++                    channel=DEFAULT_FEEDBACK_CHANNEL,
++                    question_text=parsed.query,
++                    answer_text=None,
++                    status="no_evidence",
++                    evidence_summary=evidence_summary,
++                    evidence_bundle=evidence_bundle,
++                    created_at=now,
++                    metadata={"evidence_count": 0},
++                )
++            )
++            self._send_no_evidence(
++                chat_id or actor_id,
++                answer_id=answer_id,
++                config=config,
++            )
++            return {
++                "status": "no_evidence",
++                "evidence_count": 0,
++                "answer_id": answer_id,
++                "query_id": query_id,
++            }
+ 
+         answer = self._build_answer(parsed.query, evidence, config, binding.roles)
++        self._answer_store.record(
++            OrgMemoryAnswerRecord(
++                tenant_id=tenant_id,
++                answer_id=answer_id,
++                query_id=query_id,
++                site_id=resolved_site_id,
++                user_id=binding.hospo_user_id,
++                channel=DEFAULT_FEEDBACK_CHANNEL,
++                question_text=parsed.query,
++                answer_text=answer.text,
++                status="answered",
++                evidence_summary=evidence_summary,
++                evidence_bundle=evidence_bundle,
++                created_at=now,
++                metadata={
++                    "llm_used": answer.llm_used,
++                    "evidence_count": len(evidence),
++                },
++            )
++        )
++        reply_markup = _build_answer_buttons(answer_id, config)
+         self._telegram.send_message(
+             chat_id=chat_id or actor_id,
+             text=answer.text,
++            reply_markup=reply_markup,
+         )
+         return {
+             "status": "answered",
+             "llm_used": answer.llm_used,
+             "evidence_count": len(evidence),
++            "answer_id": answer_id,
++            "query_id": query_id,
+         }
+ 
+-    def _send_no_evidence(self, chat_id: str) -> None:
+-        buttons = [
+-            [
+-                TelegramInlineButton(
+-                    text="Create knowledge gap",
+-                    callback_data="org_memory:create_gap",
+-                ),
+-                TelegramInlineButton(
+-                    text="Create task",
+-                    callback_data="org_memory:create_task",
+-                ),
+-            ],
+-            [
+-                TelegramInlineButton(
+-                    text="Cancel",
+-                    callback_data="org_memory:cancel",
++    def handle_callback(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        message_id: str | None,
++        callback_data: str,
++    ) -> dict[str, Any] | None:
++        if not callback_data:
++            return None
++        parts = callback_data.split(":")
++        if len(parts) < 2 or parts[0] != ORG_MEMORY_CALLBACK_PREFIX:
++            return None
++        action = parts[1].strip()
++        answer_id = parts[2].strip() if len(parts) > 2 else ""
++        if action in {HELPFUL_ACTION, UNHELPFUL_ACTION}:
++            return self._handle_feedback_action(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                answer_id=answer_id,
++                action=action,
++            )
++        if action == CREATE_GAP_ACTION:
++            return self._handle_create_gap_action(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                answer_id=answer_id,
++            )
++        if action == ORG_MEMORY_CANCEL_ACTION:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Cancelled.")
++            return {"status": "cancelled"}
++        if action == CREATE_TASK_ACTION:
++            return {"status": "ignored"}
++        return {"status": "ignored"}
++
++    def _handle_feedback_action(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        answer_id: str,
++        action: str,
++    ) -> dict[str, Any]:
++        if not actor_id:
++            return {"status": "ignored", "reason": "missing_actor"}
++        if not answer_id:
++            return {"status": "invalid", "reason": "missing_answer_id"}
++        try:
++            binding = self._identity_store.require_binding(tenant_id, actor_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
++        answer = self._answer_store.get(tenant_id, answer_id)
++        if not answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Answer not found.")
++            return {"status": "not_found", "answer_id": answer_id}
++        now = self._clock.now()
++        is_helpful = action == HELPFUL_ACTION
++        feedback = OrgMemoryFeedbackRecord(
++            tenant_id=tenant_id,
++            feedback_id=uuid4().hex,
++            answer_id=answer_id,
++            query_id=answer.query_id,
++            created_at=now,
++            user_id=binding.hospo_user_id,
++            channel=DEFAULT_FEEDBACK_CHANNEL,
++            feedback_type=action,
++            is_helpful=is_helpful,
++            feedback_text=None,
++            metadata={
++                "answer_status": answer.status,
++                "site_id": answer.site_id,
++            },
++        )
++        self._feedback_store.record(feedback)
++        if chat_id or actor_id:
++            self._telegram.send_message(
++                chat_id=chat_id or actor_id,
++                text="Thanks for the feedback.",
++            )
++        return {
++            "status": "recorded",
++            "feedback_id": feedback.feedback_id,
++            "answer_id": answer_id,
++        }
++
++    def _handle_create_gap_action(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        answer_id: str,
++    ) -> dict[str, Any]:
++        if not actor_id:
++            return {"status": "ignored", "reason": "missing_actor"}
++        if not answer_id:
++            return {"status": "invalid", "reason": "missing_answer_id"}
++        if self._candidate_store is None:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap handoff is not available.",
++                )
++            return {"status": "disabled", "reason": "missing_candidate_store"}
++        try:
++            binding = self._identity_store.require_binding(tenant_id, actor_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
++        answer = self._answer_store.get(tenant_id, answer_id)
++        if not answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Answer not found.")
++            return {"status": "not_found", "answer_id": answer_id}
++        config = {}
++        if answer.site_id:
++            config = dict(self._config_provider(tenant_id, answer.site_id) or {})
++        settings = _knowledge_gap_settings(config)
++        if not settings.allow_create_candidate:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap handoff is disabled for this site.",
++                )
++            return {"status": "disabled", "reason": "knowledge_gap_disabled"}
++
++        existing = self._candidate_store.find_by_source(
++            tenant_id,
++            source_type="org_memory_knowledge_gap",
++            source_record_id=answer_id,
++        )
++        if existing:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap already logged.",
+                 )
+-            ],
+-        ]
++            return {"status": "exists", "candidate_id": existing.candidate_id}
++
++        now = self._clock.now()
++        candidate = _build_knowledge_gap_candidate(
++            tenant_id=tenant_id,
++            site_id=answer.site_id,
++            answer=answer,
++            created_by_provider_user_id=binding.hospo_user_id,
++            settings=settings,
++            created_at=now,
++        )
++        self._candidate_store.create(candidate)
++        if chat_id or actor_id:
++            self._telegram.send_message(chat_id=chat_id or actor_id, text="Knowledge gap created.")
++        return {"status": "created", "candidate_id": candidate.candidate_id}
++
++    def _send_no_evidence(self, chat_id: str, *, answer_id: str, config: Mapping[str, Any]) -> None:
++        buttons = _build_no_evidence_buttons(answer_id, config)
+         self._telegram.send_message(chat_id=chat_id, text=NO_EVIDENCE_TEXT, reply_markup=buttons)
+ 
+     def _build_evidence(
+@@ -345,6 +566,13 @@
+     max_answer_chars: int
+ 
+ 
++@dataclass(frozen=True)
++class KnowledgeGapSettings:
++    allow_create_candidate: bool
++    default_owner_role: str
++    default_due_date_days: int
++
++
+ def _answer_generation_settings(config: Mapping[str, Any]) -> AnswerGenerationSettings:
+     answer_gen = config.get("answer_generation", {})
+     answer_gen = answer_gen if isinstance(answer_gen, Mapping) else {}
+@@ -362,6 +590,33 @@
+     )
+ 
+ 
++def _knowledge_gap_settings(config: Mapping[str, Any]) -> KnowledgeGapSettings:
++    handoffs = config.get("handoffs", {})
++    if not isinstance(handoffs, Mapping):
++        handoffs = {}
++    gap = handoffs.get("knowledge_gap", {})
++    if not isinstance(gap, Mapping):
++        gap = {}
++    allow_create = bool(gap.get("allow_create_candidate", True))
++    default_owner_role = str(gap.get("default_owner_role") or "GM")
++    default_due_date_days = int(gap.get("default_due_date_days", 7))
++    return KnowledgeGapSettings(
++        allow_create_candidate=allow_create,
++        default_owner_role=default_owner_role,
++        default_due_date_days=default_due_date_days,
++    )
++
++
++def _allow_create_task_from_answer(config: Mapping[str, Any]) -> bool:
++    handoffs = config.get("handoffs", {})
++    if not isinstance(handoffs, Mapping):
++        return True
++    action_hub = handoffs.get("action_hub", {})
++    if not isinstance(action_hub, Mapping):
++        return True
++    return bool(action_hub.get("allow_create_task_from_answer", True))
++
++
+ def _safe_max_sources(config: Mapping[str, Any], fallback: int) -> int:
+     try:
+         settings = RetrievalSettings.from_config(config)
+@@ -370,6 +625,77 @@
+     return max(1, min(settings.max_sources, fallback))
+ 
+ 
++def _build_answer_buttons(
++    answer_id: str,
++    config: Mapping[str, Any],
++) -> list[list[TelegramInlineButton]]:
++    buttons: list[list[TelegramInlineButton]] = [
++        [
++            TelegramInlineButton(
++                text="Helpful",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{HELPFUL_ACTION}:{answer_id}",
++            ),
++            TelegramInlineButton(
++                text="Not helpful",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{UNHELPFUL_ACTION}:{answer_id}",
++            ),
++        ]
++    ]
++    handoff_row: list[TelegramInlineButton] = []
++    if _knowledge_gap_settings(config).allow_create_candidate:
++        handoff_row.append(
++            TelegramInlineButton(
++                text="Create knowledge gap",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_GAP_ACTION}:{answer_id}",
++            )
++        )
++    if _allow_create_task_from_answer(config):
++        handoff_row.append(
++            TelegramInlineButton(
++                text="Create task",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_TASK_ACTION}:{answer_id}",
++            )
++        )
++    if handoff_row:
++        buttons.append(handoff_row)
++    return buttons
++
++
++def _build_no_evidence_buttons(
++    answer_id: str,
++    config: Mapping[str, Any],
++) -> list[list[TelegramInlineButton]]:
++    buttons: list[list[TelegramInlineButton]] = []
++    row: list[TelegramInlineButton] = []
++    if _knowledge_gap_settings(config).allow_create_candidate:
++        row.append(
++            TelegramInlineButton(
++                text="Create knowledge gap",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_GAP_ACTION}:{answer_id}",
++            )
++        )
++    if _allow_create_task_from_answer(config):
++        row.append(
++            TelegramInlineButton(
++                text="Create task",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_TASK_ACTION}:{answer_id}",
++            )
++        )
++    if row:
++        buttons.append(row)
++    buttons.append(
++        [
++            TelegramInlineButton(
++                text="Cancel",
++                callback_data=(
++                    f"{ORG_MEMORY_CALLBACK_PREFIX}:{ORG_MEMORY_CANCEL_ACTION}:{answer_id}"
++                ),
++            )
++        ]
++    )
++    return buttons
++
++
+ def _resolve_site_id(
+     parsed_site_id: str | None,
+     fallback_site_id: str | None,
+@@ -475,6 +801,36 @@
+     return f"{trimmed}…"
+ 
+ 
++def _build_evidence_summary(
++    evidence: list[OrgMemoryEvidence],
++    *,
++    max_items: int = 3,
++) -> str:
++    if not evidence:
++        return "No evidence found."
++    lines: list[str] = []
++    for item in evidence[: max(1, max_items)]:
++        lines.append(f"- {item.title}: {item.excerpt}")
++    return "\n".join(lines)
++
++
++def _build_evidence_bundle(
++    evidence: list[OrgMemoryEvidence],
++) -> list[dict[str, Any]] | None:
++    if not evidence:
++        return None
++    return [
++        {
++            "chunk_id": item.chunk_id,
++            "source_type": item.source_type,
++            "source_id": item.source_id,
++            "title": item.title,
++            "excerpt": item.excerpt,
++        }
++        for item in evidence
++    ]
++
++
+ def _max_output_tokens(max_answer_chars: int) -> int:
+     estimate = max_answer_chars // 4
+     return max(200, min(DEFAULT_MAX_OUTPUT_TOKENS, estimate))
+@@ -656,6 +1012,82 @@
+         return None
+ 
+ 
++def _knowledge_gap_title(question_text: str) -> str:
++    cleaned = " ".join(question_text.strip().split())
++    if not cleaned:
++        return "Knowledge gap reported"
++    if len(cleaned) <= 120:
++        return f"Knowledge gap: {cleaned}"
++    return f"Knowledge gap: {cleaned[:117]}…"
++
++
++def _knowledge_gap_summary(question_text: str, evidence_summary: str | None) -> str:
++    lines = [f"Question: {question_text.strip()}"]
++    if evidence_summary:
++        lines.append("Evidence:")
++        lines.append(evidence_summary)
++    return "\n".join(lines)
++
++
++def _knowledge_gap_due_date(created_at: datetime, days: int) -> str | None:
++    if days <= 0:
++        return None
++    due_date = (created_at + timedelta(days=days)).date()
++    return due_date.isoformat()
++
++
++def _build_knowledge_gap_candidate(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    answer: OrgMemoryAnswerRecord,
++    created_by_provider_user_id: str | None,
++    settings: KnowledgeGapSettings,
++    created_at: datetime,
++) -> Candidate:
++    summary = _knowledge_gap_summary(answer.question_text, answer.evidence_summary)
++    due_date = _knowledge_gap_due_date(created_at, settings.default_due_date_days)
++    candidate_task_json: dict[str, Any] = {
++        "title": _knowledge_gap_title(answer.question_text),
++        "summary": summary,
++        "suggested_severity": "P2",
++        "suggested_assigned_role": settings.default_owner_role,
++        "suggested_due_date": due_date,
++        "confidence": 0.0,
++        "requires_operator_edit": True,
++        "source_text": answer.question_text,
++        "source": {
++            "source_type": "org_memory",
++            "source_record_id": answer.answer_id,
++        },
++        "evidence_excerpt": answer.evidence_summary,
++        "evidence_bundle": {
++            "source_record_ids": [answer.answer_id],
++            "confidence": 0.0,
++        },
++    }
++    return Candidate(
++        tenant_id=tenant_id,
++        candidate_id=new_candidate_id(),
++        site_id=site_id,
++        created_by_provider="org_memory",
++        created_by_provider_user_id=created_by_provider_user_id,
++        source_type="org_memory_knowledge_gap",
++        source_record_id=answer.answer_id,
++        candidate_task_json=candidate_task_json,
++        status="pending_triage",
++        created_at=created_at,
++        updated_at=created_at,
++        resolved_task_id=None,
++        dismissed_reason=None,
++        metadata={
++            "answer_id": answer.answer_id,
++            "query_id": answer.query_id,
++            "question_text": answer.question_text,
++        },
++    )
++
++
+ def _doc_gs_uri(source_type: str, record: Any | None) -> str | None:
+     if source_type != "uploaded_doc" or record is None:
+         return None
+diff --git a/hospo_os/tests/test_org_memory_feedback.py b/hospo_os/tests/test_org_memory_feedback.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..657dc982678507930fdf78b85ea68f79da43a2e2
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_feedback.py
+@@ -0,0 +1,329 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.action_hub.candidates import InMemoryCandidateStore
++from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
++from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
++from hospo_os.action_hub.telegram_inbound import TelegramWebhookHandler, TelegramWebhookSettings
++from hospo_os.audit_log import InMemoryAuditLogStore
++from hospo_os.auth.identity import IdentityStore
++from hospo_os.idempotency.store import IdempotencyStore
++from hospo_os.org_memory.answers import InMemoryOrgMemoryAnswerStore
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore, OrgMemoryChunkRecord
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    EmbeddingResult,
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++    OrgMemoryEmbeddingRecord,
++)
++from hospo_os.org_memory.feedback import InMemoryOrgMemoryFeedbackStore
++from hospo_os.org_memory.retrieval import OrgMemoryRetrievalService
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient
++
++
++def _telegram_update(update_id: int, message_id: int, text: str) -> dict:
++    return {
++        "update_id": update_id,
++        "message": {
++            "message_id": message_id,
++            "date": 1700000000,
++            "chat": {"id": 111, "type": "private"},
++            "from": {"id": 42, "is_bot": False, "first_name": "Alice"},
++            "text": text,
++        },
++    }
++
++
++def _callback_update(update_id: int, callback_id: str, data: str, message_id: int) -> dict:
++    return {
++        "update_id": update_id,
++        "callback_query": {
++            "id": callback_id,
++            "from": {"id": 42, "is_bot": False},
++            "message": {"message_id": message_id, "chat": {"id": 111, "type": "private"}},
++            "data": data,
++        },
++    }
++
++
++def _seed_identity(identity: IdentityStore) -> None:
++    identity.issue_invite(
++        token="invite-token",
++        tenant_id="tenant-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++        created_by="system",
++    )
++    identity.claim_invite("invite-token", "42", "hospo-1")
++
++
++def _chunk(chunk_id: str, text: str) -> OrgMemoryChunkRecord:
++    now = datetime(2026, 1, 10, tzinfo=timezone.utc)
++    return OrgMemoryChunkRecord(
++        tenant_id="tenant-1",
++        chunk_id=chunk_id,
++        doc_id="doc-1",
++        doc_version=1,
++        source_type="uploaded_doc",
++        source_id="doc-1",
++        site_id="site-1",
++        occurred_at=now,
++        chunk_index=0,
++        char_start=0,
++        char_end=len(text),
++        text_excerpt=text,
++        text_hash=f"hash-{chunk_id}",
++        language=None,
++        tags=None,
++        site_scope=("site-1",),
++        allowed_roles=("GM",),
++        created_at=now,
++    )
++
++
++def _embedding(chunk: OrgMemoryChunkRecord) -> OrgMemoryEmbeddingRecord:
++    now = datetime(2026, 1, 10, tzinfo=timezone.utc)
++    return OrgMemoryEmbeddingRecord(
++        tenant_id=chunk.tenant_id,
++        chunk_id=chunk.chunk_id,
++        embedding_model="test-model",
++        vector=(1.0, 0.0, 0.0),
++        vector_dim=3,
++        doc_id=chunk.doc_id,
++        doc_version=chunk.doc_version,
++        source_type=chunk.source_type,
++        source_id=chunk.source_id,
++        site_id=chunk.site_id,
++        status="ready",
++        error_message=None,
++        created_at=now,
++    )
++
++
++def _org_memory_config() -> dict[str, object]:
++    return {
++        "enabled": True,
++        "answer_generation": {
++            "enabled": True,
++            "llm_enabled": False,
++            "require_citations": True,
++            "deny_without_citations": True,
++            "max_answer_chars": 2200,
++        },
++        "retrieval": {
++            "vector_store": "bigquery_vector",
++            "top_k": 3,
++            "min_similarity": 0.2,
++            "max_sources": 3,
++            "recency_boost_days": 30,
++            "prefer_site_docs_over_tenant_docs": True,
++        },
++        "sources": {
++            "uploaded_docs": True,
++            "shift_reports": True,
++            "weekly_reviews": True,
++            "tasks": True,
++            "forecasts": False,
++            "finance_docs": False,
++        },
++        "handoffs": {
++            "action_hub": {
++                "allow_create_task_from_answer": True,
++                "require_dm_confirm": True,
++                "default_due_date_days": 2,
++            },
++            "knowledge_gap": {
++                "allow_create_candidate": True,
++                "default_owner_role": "GM",
++                "default_due_date_days": 7,
++            },
++        },
++    }
++
++
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTelegramClient,
++        IdentityStore,
++        InMemoryOrgMemoryChunkStore,
++        InMemoryOrgMemoryEmbeddingStore,
++        InMemoryOrgMemoryFeedbackStore,
++        InMemoryOrgMemoryAnswerStore,
++        InMemoryCandidateStore,
++    ]
++):
++    gcs = InMemoryGcsClient()
++    telegram = InMemoryTelegramClient()
++    identity = IdentityStore()
++    chunk_store = InMemoryOrgMemoryChunkStore()
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    embedding_client = InMemoryEmbeddingClient(
++        responses=[
++            EmbeddingResult(
++                vectors=[[1.0, 0.0, 0.0]],
++                model="test-model",
++                vector_dim=3,
++            )
++        ]
++    )
++    retrieval = OrgMemoryRetrievalService(
++        embedding_client=embedding_client,
++        embedding_store=embedding_store,
++        chunk_store=chunk_store,
++    )
++    documents = InMemoryOrgMemoryDocumentStore()
++    feedback_store = InMemoryOrgMemoryFeedbackStore()
++    answer_store = InMemoryOrgMemoryAnswerStore()
++    candidate_store = InMemoryCandidateStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram,
++        identity_store=identity,
++        retrieval_service=retrieval,
++        document_store=documents,
++        gcs=gcs,
++        config_provider=lambda _tenant_id, _site_id: _org_memory_config(),
++        llm_client=None,
++        answer_store=answer_store,
++        feedback_store=feedback_store,
++        candidate_store=candidate_store,
++    )
++    handler = TelegramWebhookHandler(
++        settings=TelegramWebhookSettings(
++            secret_token="secret",
++            raw_bucket="raw-bucket",
++            attachments_bucket="attachments-bucket",
++        ),
++        gcs=gcs,
++        idempotency=IdempotencyStore(),
++        source_messages=InMemorySourceMessageStore(),
++        identity_store=identity,
++        chat_bindings=InMemoryChatBindingStore(),
++        audit_log=InMemoryAuditLogStore(),
++        telegram_client=telegram,
++        org_memory_service=org_memory_service,
++    )
++    return (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        feedback_store,
++        answer_store,
++        candidate_store,
++    )
++
++
++def test_org_memory_feedback_buttons_and_storage() -> None:
++    (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        feedback_store,
++        _answer_store,
++        _candidate_store,
++    ) = _build_handler()
++    _seed_identity(identity)
++
++    chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
++    chunk_store.add(chunk)
++    embedding_store.add(_embedding(chunk))
++
++    update = _telegram_update(100, 200, "/ask Where is the SOP?")
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert message.reply_markup is not None
++    labels = [btn.text for row in message.reply_markup for btn in row]
++    assert labels == ["Helpful", "Not helpful", "Create knowledge gap", "Create task"]
++
++    helpful_btn = message.reply_markup[0][0]
++    callback_update = _callback_update(
++        101,
++        "cb-1",
++        helpful_btn.callback_data,
++        message_id=int(message.message_id),
++    )
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    feedback = feedback_store.list_all()
++    assert len(feedback) == 1
++    record = feedback[0]
++    assert record.answer_id == helpful_btn.callback_data.split(":")[-1]
++    assert record.is_helpful is True
++
++
++def test_org_memory_knowledge_gap_candidate_created() -> None:
++    (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        _feedback_store,
++        _answer_store,
++        candidate_store,
++    ) = _build_handler()
++    _seed_identity(identity)
++
++    chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
++    chunk_store.add(chunk)
++    embedding_store.add(_embedding(chunk))
++
++    update = _telegram_update(200, 300, "/ask Where is the SOP?")
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=update,
++        secret_token="secret",
++    )
++
++    message = telegram.list_sent()[0]
++    create_gap_btn = next(
++        btn
++        for row in (message.reply_markup or [])
++        for btn in row
++        if btn.text == "Create knowledge gap"
++    )
++    callback_update = _callback_update(
++        201,
++        "cb-2",
++        create_gap_btn.callback_data,
++        message_id=int(message.message_id),
++    )
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    candidates = candidate_store.list_all()
++    assert len(candidates) == 1
++    candidate = candidates[0]
++    assert candidate.source_type == "org_memory_knowledge_gap"
++    assert candidate.source_record_id == create_gap_btn.callback_data.split(":")[-1]
++    summary = candidate.candidate_task_json["summary"]
++    assert "Question:" in summary
++    assert "Where is the SOP?" in summary
++    assert "Evidence:" in summary
++    assert "Always sanitize" in summary
+
+
+thinking
+**Checking repository status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 68ms:
+M  .ralph/activity.log
+M  .ralph/errors.log
+M  .ralph/runs/run-20260201-003524-90364-iter-1.log
+A  .ralph/runs/run-20260201-003524-90364-iter-1.md
+AM .ralph/runs/run-20260201-005830-94467-iter-1.log
+M  hospo_os/action_hub/telegram_inbound.py
+A  hospo_os/org_memory/answers.py
+A  hospo_os/org_memory/feedback.py
+M  hospo_os/org_memory/telegram.py
+A  hospo_os/tests/test_org_memory_feedback.py
+M  ralph/prd_org_memory_v0.1.1_loop.json
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 4d4c4429cd9a4525e3f0ce1fcec9643711056c69..a84f7807bf49e80815bfcfd140edf4697ceb593c
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -749,7 +749,19 @@
+             }
+ 
+         result: dict[str, Any] | None = None
+-        if isinstance(data, str) and self._confirmation:
++        if isinstance(data, str) and self._org_memory:
++            result = self._org_memory.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if (
++            isinstance(data, str)
++            and (result is None or result.get("status") == "ignored")
++            and self._confirmation
++        ):
+             result = self._confirmation.handle_callback(
+                 tenant_id=tenant_id,
+                 actor_id=actor_id,
+@@ -1340,6 +1352,7 @@
+         gcs=gcs,
+         config_provider=get_effective_org_memory_config,
+         llm_client=None,
++        candidate_store=candidate_store,
+     )
+     return TelegramWebhookHandler(
+         settings=settings,
+diff --git a/hospo_os/org_memory/answers.py b/hospo_os/org_memory/answers.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e7efb9f798231d63cbc543212dcac60cd0ced84
+--- /dev/null
++++ b/hospo_os/org_memory/answers.py
+@@ -0,0 +1,47 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from datetime import datetime
++from typing import Any
++
++
++@dataclass(frozen=True)
++class OrgMemoryAnswerRecord:
++    tenant_id: str
++    answer_id: str
++    query_id: str | None
++    site_id: str | None
++    user_id: str
++    channel: str
++    question_text: str
++    answer_text: str | None
++    status: str
++    evidence_summary: str | None
++    evidence_bundle: list[dict[str, Any]] | None
++    created_at: datetime
++    metadata: dict[str, Any] = field(default_factory=dict)
++
++
++class OrgMemoryAnswerStore:
++    def record(self, record: OrgMemoryAnswerRecord) -> None:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, answer_id: str) -> OrgMemoryAnswerRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryAnswerRecord]:
++        raise NotImplementedError
++
++
++class InMemoryOrgMemoryAnswerStore(OrgMemoryAnswerStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], OrgMemoryAnswerRecord] = {}
++
++    def record(self, record: OrgMemoryAnswerRecord) -> None:
++        self._records[(record.tenant_id, record.answer_id)] = record
++
++    def get(self, tenant_id: str, answer_id: str) -> OrgMemoryAnswerRecord | None:
++        return self._records.get((tenant_id, answer_id))
++
++    def list_all(self) -> list[OrgMemoryAnswerRecord]:
++        return list(self._records.values())
+diff --git a/hospo_os/org_memory/feedback.py b/hospo_os/org_memory/feedback.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d9c4e3dcb7182fcc534a53a6a8791f117864ffa9
+--- /dev/null
++++ b/hospo_os/org_memory/feedback.py
+@@ -0,0 +1,39 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from datetime import datetime
++from typing import Any
++
++
++@dataclass(frozen=True)
++class OrgMemoryFeedbackRecord:
++    tenant_id: str
++    feedback_id: str
++    answer_id: str
++    query_id: str | None
++    created_at: datetime
++    user_id: str
++    channel: str
++    feedback_type: str
++    is_helpful: bool | None
++    feedback_text: str | None
++    metadata: dict[str, Any] = field(default_factory=dict)
++
++
++class OrgMemoryFeedbackStore:
++    def record(self, record: OrgMemoryFeedbackRecord) -> None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryFeedbackRecord]:
++        raise NotImplementedError
++
++
++class InMemoryOrgMemoryFeedbackStore(OrgMemoryFeedbackStore):
++    def __init__(self) -> None:
++        self._records: list[OrgMemoryFeedbackRecord] = []
++
++    def record(self, record: OrgMemoryFeedbackRecord) -> None:
++        self._records.append(record)
++
++    def list_all(self) -> list[OrgMemoryFeedbackRecord]:
++        return list(self._records)
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a..c845acdc4f2ea4b47659dcb10d2171f5e65552b2
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -2,15 +2,27 @@
+ 
+ import json
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ from typing import Any, Callable, Iterable, Mapping
++from uuid import uuid4
+ 
++from hospo_os.action_hub.candidates import Candidate, CandidateStore, new_candidate_id
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import UserContext
+ from hospo_os.llm.gemini import LlmClient, LlmClientError
+ from hospo_os.llm.validator import LlmValidationError, validate_with_repair
++from hospo_os.org_memory.answers import (
++    InMemoryOrgMemoryAnswerStore,
++    OrgMemoryAnswerRecord,
++    OrgMemoryAnswerStore,
++)
+ from hospo_os.org_memory.documents import OrgMemoryDocumentStore, generate_org_memory_signed_url
++from hospo_os.org_memory.feedback import (
++    InMemoryOrgMemoryFeedbackStore,
++    OrgMemoryFeedbackRecord,
++    OrgMemoryFeedbackStore,
++)
+ from hospo_os.org_memory.retrieval import (
+     OrgMemoryRetrievalFilters,
+     OrgMemoryRetrievalService,
+@@ -23,6 +35,7 @@
+ DEFAULT_SIGNED_URL_TTL_SECONDS = 3600
+ DEFAULT_MAX_ANSWER_CHARS = 2200
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
++DEFAULT_FEEDBACK_CHANNEL = "telegram"
+ 
+ SCHEMA_PATH = (
+     Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+@@ -30,6 +43,7 @@
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+ FILTER_KEYS = {"site", "source", "from", "to"}
++ORG_MEMORY_CALLBACK_PREFIX = "org_memory"
+ 
+ SOURCE_FILTER_MAP = {
+     "uploaded_docs": "uploaded_doc",
+@@ -57,6 +71,12 @@
+     "forecast": "forecast_note",
+ }
+ 
++HELPFUL_ACTION = "helpful"
++UNHELPFUL_ACTION = "unhelpful"
++CREATE_GAP_ACTION = "create_gap"
++CREATE_TASK_ACTION = "create_task"
++ORG_MEMORY_CANCEL_ACTION = "cancel"
++
+ 
+ @dataclass(frozen=True)
+ class OrgMemoryAskCommand:
+@@ -107,6 +127,9 @@
+         schema: Mapping[str, Any] | None = None,
+         signed_url_ttl_seconds: int = DEFAULT_SIGNED_URL_TTL_SECONDS,
+         clock: OrgMemoryClock | None = None,
++        answer_store: OrgMemoryAnswerStore | None = None,
++        feedback_store: OrgMemoryFeedbackStore | None = None,
++        candidate_store: CandidateStore | None = None,
+     ) -> None:
+         self._telegram = telegram_client
+         self._identity_store = identity_store
+@@ -118,6 +141,9 @@
+         self._schema = dict(schema) if schema is not None else load_llm_answer_schema()
+         self._signed_url_ttl_seconds = signed_url_ttl_seconds
+         self._clock = clock or OrgMemoryClock()
++        self._answer_store = answer_store or InMemoryOrgMemoryAnswerStore()
++        self._feedback_store = feedback_store or InMemoryOrgMemoryFeedbackStore()
++        self._candidate_store = candidate_store
+ 
+     def handle_command(
+         self,
+@@ -194,43 +220,238 @@
+             config=config,
+             now=now,
+         )
++        answer_id = uuid4().hex
++        query_id = result.retrieval_id
+ 
+         max_sources = _safe_max_sources(config, len(result.results))
+         evidence = self._build_evidence(result.results, tenant_id, max_sources)
++        evidence_summary = _build_evidence_summary(evidence)
++        evidence_bundle = _build_evidence_bundle(evidence)
+         if not evidence:
+-            self._send_no_evidence(chat_id or actor_id)
+-            return {"status": "no_evidence", "evidence_count": 0}
++            self._answer_store.record(
++                OrgMemoryAnswerRecord(
++                    tenant_id=tenant_id,
++                    answer_id=answer_id,
++                    query_id=query_id,
++                    site_id=resolved_site_id,
++                    user_id=binding.hospo_user_id,
++                    channel=DEFAULT_FEEDBACK_CHANNEL,
++                    question_text=parsed.query,
++                    answer_text=None,
++                    status="no_evidence",
++                    evidence_summary=evidence_summary,
++                    evidence_bundle=evidence_bundle,
++                    created_at=now,
++                    metadata={"evidence_count": 0},
++                )
++            )
++            self._send_no_evidence(
++                chat_id or actor_id,
++                answer_id=answer_id,
++                config=config,
++            )
++            return {
++                "status": "no_evidence",
++                "evidence_count": 0,
++                "answer_id": answer_id,
++                "query_id": query_id,
++            }
+ 
+         answer = self._build_answer(parsed.query, evidence, config, binding.roles)
++        self._answer_store.record(
++            OrgMemoryAnswerRecord(
++                tenant_id=tenant_id,
++                answer_id=answer_id,
++                query_id=query_id,
++                site_id=resolved_site_id,
++                user_id=binding.hospo_user_id,
++                channel=DEFAULT_FEEDBACK_CHANNEL,
++                question_text=parsed.query,
++                answer_text=answer.text,
++                status="answered",
++                evidence_summary=evidence_summary,
++                evidence_bundle=evidence_bundle,
++                created_at=now,
++                metadata={
++                    "llm_used": answer.llm_used,
++                    "evidence_count": len(evidence),
++                },
++            )
++        )
++        reply_markup = _build_answer_buttons(answer_id, config)
+         self._telegram.send_message(
+             chat_id=chat_id or actor_id,
+             text=answer.text,
++            reply_markup=reply_markup,
+         )
+         return {
+             "status": "answered",
+             "llm_used": answer.llm_used,
+             "evidence_count": len(evidence),
++            "answer_id": answer_id,
++            "query_id": query_id,
+         }
+ 
+-    def _send_no_evidence(self, chat_id: str) -> None:
+-        buttons = [
+-            [
+-                TelegramInlineButton(
+-                    text="Create knowledge gap",
+-                    callback_data="org_memory:create_gap",
+-                ),
+-                TelegramInlineButton(
+-                    text="Create task",
+-                    callback_data="org_memory:create_task",
+-                ),
+-            ],
+-            [
+-                TelegramInlineButton(
+-                    text="Cancel",
+-                    callback_data="org_memory:cancel",
++    def handle_callback(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        message_id: str | None,
++        callback_data: str,
++    ) -> dict[str, Any] | None:
++        if not callback_data:
++            return None
++        parts = callback_data.split(":")
++        if len(parts) < 2 or parts[0] != ORG_MEMORY_CALLBACK_PREFIX:
++            return None
++        action = parts[1].strip()
++        answer_id = parts[2].strip() if len(parts) > 2 else ""
++        if action in {HELPFUL_ACTION, UNHELPFUL_ACTION}:
++            return self._handle_feedback_action(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                answer_id=answer_id,
++                action=action,
++            )
++        if action == CREATE_GAP_ACTION:
++            return self._handle_create_gap_action(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                answer_id=answer_id,
++            )
++        if action == ORG_MEMORY_CANCEL_ACTION:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Cancelled.")
++            return {"status": "cancelled"}
++        if action == CREATE_TASK_ACTION:
++            return {"status": "ignored"}
++        return {"status": "ignored"}
++
++    def _handle_feedback_action(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        answer_id: str,
++        action: str,
++    ) -> dict[str, Any]:
++        if not actor_id:
++            return {"status": "ignored", "reason": "missing_actor"}
++        if not answer_id:
++            return {"status": "invalid", "reason": "missing_answer_id"}
++        try:
++            binding = self._identity_store.require_binding(tenant_id, actor_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
++        answer = self._answer_store.get(tenant_id, answer_id)
++        if not answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Answer not found.")
++            return {"status": "not_found", "answer_id": answer_id}
++        now = self._clock.now()
++        is_helpful = action == HELPFUL_ACTION
++        feedback = OrgMemoryFeedbackRecord(
++            tenant_id=tenant_id,
++            feedback_id=uuid4().hex,
++            answer_id=answer_id,
++            query_id=answer.query_id,
++            created_at=now,
++            user_id=binding.hospo_user_id,
++            channel=DEFAULT_FEEDBACK_CHANNEL,
++            feedback_type=action,
++            is_helpful=is_helpful,
++            feedback_text=None,
++            metadata={
++                "answer_status": answer.status,
++                "site_id": answer.site_id,
++            },
++        )
++        self._feedback_store.record(feedback)
++        if chat_id or actor_id:
++            self._telegram.send_message(
++                chat_id=chat_id or actor_id,
++                text="Thanks for the feedback.",
++            )
++        return {
++            "status": "recorded",
++            "feedback_id": feedback.feedback_id,
++            "answer_id": answer_id,
++        }
++
++    def _handle_create_gap_action(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        answer_id: str,
++    ) -> dict[str, Any]:
++        if not actor_id:
++            return {"status": "ignored", "reason": "missing_actor"}
++        if not answer_id:
++            return {"status": "invalid", "reason": "missing_answer_id"}
++        if self._candidate_store is None:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap handoff is not available.",
++                )
++            return {"status": "disabled", "reason": "missing_candidate_store"}
++        try:
++            binding = self._identity_store.require_binding(tenant_id, actor_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
++        answer = self._answer_store.get(tenant_id, answer_id)
++        if not answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Answer not found.")
++            return {"status": "not_found", "answer_id": answer_id}
++        config = {}
++        if answer.site_id:
++            config = dict(self._config_provider(tenant_id, answer.site_id) or {})
++        settings = _knowledge_gap_settings(config)
++        if not settings.allow_create_candidate:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap handoff is disabled for this site.",
++                )
++            return {"status": "disabled", "reason": "knowledge_gap_disabled"}
++
++        existing = self._candidate_store.find_by_source(
++            tenant_id,
++            source_type="org_memory_knowledge_gap",
++            source_record_id=answer_id,
++        )
++        if existing:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap already logged.",
+                 )
+-            ],
+-        ]
++            return {"status": "exists", "candidate_id": existing.candidate_id}
++
++        now = self._clock.now()
++        candidate = _build_knowledge_gap_candidate(
++            tenant_id=tenant_id,
++            site_id=answer.site_id,
++            answer=answer,
++            created_by_provider_user_id=binding.hospo_user_id,
++            settings=settings,
++            created_at=now,
++        )
++        self._candidate_store.create(candidate)
++        if chat_id or actor_id:
++            self._telegram.send_message(chat_id=chat_id or actor_id, text="Knowledge gap created.")
++        return {"status": "created", "candidate_id": candidate.candidate_id}
++
++    def _send_no_evidence(self, chat_id: str, *, answer_id: str, config: Mapping[str, Any]) -> None:
++        buttons = _build_no_evidence_buttons(answer_id, config)
+         self._telegram.send_message(chat_id=chat_id, text=NO_EVIDENCE_TEXT, reply_markup=buttons)
+ 
+     def _build_evidence(
+@@ -345,6 +566,13 @@
+     max_answer_chars: int
+ 
+ 
++@dataclass(frozen=True)
++class KnowledgeGapSettings:
++    allow_create_candidate: bool
++    default_owner_role: str
++    default_due_date_days: int
++
++
+ def _answer_generation_settings(config: Mapping[str, Any]) -> AnswerGenerationSettings:
+     answer_gen = config.get("answer_generation", {})
+     answer_gen = answer_gen if isinstance(answer_gen, Mapping) else {}
+@@ -362,6 +590,33 @@
+     )
+ 
+ 
++def _knowledge_gap_settings(config: Mapping[str, Any]) -> KnowledgeGapSettings:
++    handoffs = config.get("handoffs", {})
++    if not isinstance(handoffs, Mapping):
++        handoffs = {}
++    gap = handoffs.get("knowledge_gap", {})
++    if not isinstance(gap, Mapping):
++        gap = {}
++    allow_create = bool(gap.get("allow_create_candidate", True))
++    default_owner_role = str(gap.get("default_owner_role") or "GM")
++    default_due_date_days = int(gap.get("default_due_date_days", 7))
++    return KnowledgeGapSettings(
++        allow_create_candidate=allow_create,
++        default_owner_role=default_owner_role,
++        default_due_date_days=default_due_date_days,
++    )
++
++
++def _allow_create_task_from_answer(config: Mapping[str, Any]) -> bool:
++    handoffs = config.get("handoffs", {})
++    if not isinstance(handoffs, Mapping):
++        return True
++    action_hub = handoffs.get("action_hub", {})
++    if not isinstance(action_hub, Mapping):
++        return True
++    return bool(action_hub.get("allow_create_task_from_answer", True))
++
++
+ def _safe_max_sources(config: Mapping[str, Any], fallback: int) -> int:
+     try:
+         settings = RetrievalSettings.from_config(config)
+@@ -370,6 +625,77 @@
+     return max(1, min(settings.max_sources, fallback))
+ 
+ 
++def _build_answer_buttons(
++    answer_id: str,
++    config: Mapping[str, Any],
++) -> list[list[TelegramInlineButton]]:
++    buttons: list[list[TelegramInlineButton]] = [
++        [
++            TelegramInlineButton(
++                text="Helpful",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{HELPFUL_ACTION}:{answer_id}",
++            ),
++            TelegramInlineButton(
++                text="Not helpful",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{UNHELPFUL_ACTION}:{answer_id}",
++            ),
++        ]
++    ]
++    handoff_row: list[TelegramInlineButton] = []
++    if _knowledge_gap_settings(config).allow_create_candidate:
++        handoff_row.append(
++            TelegramInlineButton(
++                text="Create knowledge gap",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_GAP_ACTION}:{answer_id}",
++            )
++        )
++    if _allow_create_task_from_answer(config):
++        handoff_row.append(
++            TelegramInlineButton(
++                text="Create task",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_TASK_ACTION}:{answer_id}",
++            )
++        )
++    if handoff_row:
++        buttons.append(handoff_row)
++    return buttons
++
++
++def _build_no_evidence_buttons(
++    answer_id: str,
++    config: Mapping[str, Any],
++) -> list[list[TelegramInlineButton]]:
++    buttons: list[list[TelegramInlineButton]] = []
++    row: list[TelegramInlineButton] = []
++    if _knowledge_gap_settings(config).allow_create_candidate:
++        row.append(
++            TelegramInlineButton(
++                text="Create knowledge gap",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_GAP_ACTION}:{answer_id}",
++            )
++        )
++    if _allow_create_task_from_answer(config):
++        row.append(
++            TelegramInlineButton(
++                text="Create task",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_TASK_ACTION}:{answer_id}",
++            )
++        )
++    if row:
++        buttons.append(row)
++    buttons.append(
++        [
++            TelegramInlineButton(
++                text="Cancel",
++                callback_data=(
++                    f"{ORG_MEMORY_CALLBACK_PREFIX}:{ORG_MEMORY_CANCEL_ACTION}:{answer_id}"
++                ),
++            )
++        ]
++    )
++    return buttons
++
++
+ def _resolve_site_id(
+     parsed_site_id: str | None,
+     fallback_site_id: str | None,
+@@ -475,6 +801,36 @@
+     return f"{trimmed}…"
+ 
+ 
++def _build_evidence_summary(
++    evidence: list[OrgMemoryEvidence],
++    *,
++    max_items: int = 3,
++) -> str:
++    if not evidence:
++        return "No evidence found."
++    lines: list[str] = []
++    for item in evidence[: max(1, max_items)]:
++        lines.append(f"- {item.title}: {item.excerpt}")
++    return "\n".join(lines)
++
++
++def _build_evidence_bundle(
++    evidence: list[OrgMemoryEvidence],
++) -> list[dict[str, Any]] | None:
++    if not evidence:
++        return None
++    return [
++        {
++            "chunk_id": item.chunk_id,
++            "source_type": item.source_type,
++            "source_id": item.source_id,
++            "title": item.title,
++            "excerpt": item.excerpt,
++        }
++        for item in evidence
++    ]
++
++
+ def _max_output_tokens(max_answer_chars: int) -> int:
+     estimate = max_answer_chars // 4
+     return max(200, min(DEFAULT_MAX_OUTPUT_TOKENS, estimate))
+@@ -656,6 +1012,82 @@
+         return None
+ 
+ 
++def _knowledge_gap_title(question_text: str) -> str:
++    cleaned = " ".join(question_text.strip().split())
++    if not cleaned:
++        return "Knowledge gap reported"
++    if len(cleaned) <= 120:
++        return f"Knowledge gap: {cleaned}"
++    return f"Knowledge gap: {cleaned[:117]}…"
++
++
++def _knowledge_gap_summary(question_text: str, evidence_summary: str | None) -> str:
++    lines = [f"Question: {question_text.strip()}"]
++    if evidence_summary:
++        lines.append("Evidence:")
++        lines.append(evidence_summary)
++    return "\n".join(lines)
++
++
++def _knowledge_gap_due_date(created_at: datetime, days: int) -> str | None:
++    if days <= 0:
++        return None
++    due_date = (created_at + timedelta(days=days)).date()
++    return due_date.isoformat()
++
++
++def _build_knowledge_gap_candidate(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    answer: OrgMemoryAnswerRecord,
++    created_by_provider_user_id: str | None,
++    settings: KnowledgeGapSettings,
++    created_at: datetime,
++) -> Candidate:
++    summary = _knowledge_gap_summary(answer.question_text, answer.evidence_summary)
++    due_date = _knowledge_gap_due_date(created_at, settings.default_due_date_days)
++    candidate_task_json: dict[str, Any] = {
++        "title": _knowledge_gap_title(answer.question_text),
++        "summary": summary,
++        "suggested_severity": "P2",
++        "suggested_assigned_role": settings.default_owner_role,
++        "suggested_due_date": due_date,
++        "confidence": 0.0,
++        "requires_operator_edit": True,
++        "source_text": answer.question_text,
++        "source": {
++            "source_type": "org_memory",
++            "source_record_id": answer.answer_id,
++        },
++        "evidence_excerpt": answer.evidence_summary,
++        "evidence_bundle": {
++            "source_record_ids": [answer.answer_id],
++            "confidence": 0.0,
++        },
++    }
++    return Candidate(
++        tenant_id=tenant_id,
++        candidate_id=new_candidate_id(),
++        site_id=site_id,
++        created_by_provider="org_memory",
++        created_by_provider_user_id=created_by_provider_user_id,
++        source_type="org_memory_knowledge_gap",
++        source_record_id=answer.answer_id,
++        candidate_task_json=candidate_task_json,
++        status="pending_triage",
++        created_at=created_at,
++        updated_at=created_at,
++        resolved_task_id=None,
++        dismissed_reason=None,
++        metadata={
++            "answer_id": answer.answer_id,
++            "query_id": answer.query_id,
++            "question_text": answer.question_text,
++        },
++    )
++
++
+ def _doc_gs_uri(source_type: str, record: Any | None) -> str | None:
+     if source_type != "uploaded_doc" or record is None:
+         return None
+diff --git a/hospo_os/tests/test_org_memory_feedback.py b/hospo_os/tests/test_org_memory_feedback.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..657dc982678507930fdf78b85ea68f79da43a2e2
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_feedback.py
+@@ -0,0 +1,329 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.action_hub.candidates import InMemoryCandidateStore
++from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
++from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
++from hospo_os.action_hub.telegram_inbound import TelegramWebhookHandler, TelegramWebhookSettings
++from hospo_os.audit_log import InMemoryAuditLogStore
++from hospo_os.auth.identity import IdentityStore
++from hospo_os.idempotency.store import IdempotencyStore
++from hospo_os.org_memory.answers import InMemoryOrgMemoryAnswerStore
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore, OrgMemoryChunkRecord
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    EmbeddingResult,
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++    OrgMemoryEmbeddingRecord,
++)
++from hospo_os.org_memory.feedback import InMemoryOrgMemoryFeedbackStore
++from hospo_os.org_memory.retrieval import OrgMemoryRetrievalService
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient
++
++
++def _telegram_update(update_id: int, message_id: int, text: str) -> dict:
++    return {
++        "update_id": update_id,
++        "message": {
++            "message_id": message_id,
++            "date": 1700000000,
++            "chat": {"id": 111, "type": "private"},
++            "from": {"id": 42, "is_bot": False, "first_name": "Alice"},
++            "text": text,
++        },
++    }
++
++
++def _callback_update(update_id: int, callback_id: str, data: str, message_id: int) -> dict:
++    return {
++        "update_id": update_id,
++        "callback_query": {
++            "id": callback_id,
++            "from": {"id": 42, "is_bot": False},
++            "message": {"message_id": message_id, "chat": {"id": 111, "type": "private"}},
++            "data": data,
++        },
++    }
++
++
++def _seed_identity(identity: IdentityStore) -> None:
++    identity.issue_invite(
++        token="invite-token",
++        tenant_id="tenant-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++        created_by="system",
++    )
++    identity.claim_invite("invite-token", "42", "hospo-1")
++
++
++def _chunk(chunk_id: str, text: str) -> OrgMemoryChunkRecord:
++    now = datetime(2026, 1, 10, tzinfo=timezone.utc)
++    return OrgMemoryChunkRecord(
++        tenant_id="tenant-1",
++        chunk_id=chunk_id,
++        doc_id="doc-1",
++        doc_version=1,
++        source_type="uploaded_doc",
++        source_id="doc-1",
++        site_id="site-1",
++        occurred_at=now,
++        chunk_index=0,
++        char_start=0,
++        char_end=len(text),
++        text_excerpt=text,
++        text_hash=f"hash-{chunk_id}",
++        language=None,
++        tags=None,
++        site_scope=("site-1",),
++        allowed_roles=("GM",),
++        created_at=now,
++    )
++
++
++def _embedding(chunk: OrgMemoryChunkRecord) -> OrgMemoryEmbeddingRecord:
++    now = datetime(2026, 1, 10, tzinfo=timezone.utc)
++    return OrgMemoryEmbeddingRecord(
++        tenant_id=chunk.tenant_id,
++        chunk_id=chunk.chunk_id,
++        embedding_model="test-model",
++        vector=(1.0, 0.0, 0.0),
++        vector_dim=3,
++        doc_id=chunk.doc_id,
++        doc_version=chunk.doc_version,
++        source_type=chunk.source_type,
++        source_id=chunk.source_id,
++        site_id=chunk.site_id,
++        status="ready",
++        error_message=None,
++        created_at=now,
++    )
++
++
++def _org_memory_config() -> dict[str, object]:
++    return {
++        "enabled": True,
++        "answer_generation": {
++            "enabled": True,
++            "llm_enabled": False,
++            "require_citations": True,
++            "deny_without_citations": True,
++            "max_answer_chars": 2200,
++        },
++        "retrieval": {
++            "vector_store": "bigquery_vector",
++            "top_k": 3,
++            "min_similarity": 0.2,
++            "max_sources": 3,
++            "recency_boost_days": 30,
++            "prefer_site_docs_over_tenant_docs": True,
++        },
++        "sources": {
++            "uploaded_docs": True,
++            "shift_reports": True,
++            "weekly_reviews": True,
++            "tasks": True,
++            "forecasts": False,
++            "finance_docs": False,
++        },
++        "handoffs": {
++            "action_hub": {
++                "allow_create_task_from_answer": True,
++                "require_dm_confirm": True,
++                "default_due_date_days": 2,
++            },
++            "knowledge_gap": {
++                "allow_create_candidate": True,
++                "default_owner_role": "GM",
++                "default_due_date_days": 7,
++            },
++        },
++    }
++
++
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTelegramClient,
++        IdentityStore,
++        InMemoryOrgMemoryChunkStore,
++        InMemoryOrgMemoryEmbeddingStore,
++        InMemoryOrgMemoryFeedbackStore,
++        InMemoryOrgMemoryAnswerStore,
++        InMemoryCandidateStore,
++    ]
++):
++    gcs = InMemoryGcsClient()
++    telegram = InMemoryTelegramClient()
++    identity = IdentityStore()
++    chunk_store = InMemoryOrgMemoryChunkStore()
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    embedding_client = InMemoryEmbeddingClient(
++        responses=[
++            EmbeddingResult(
++                vectors=[[1.0, 0.0, 0.0]],
++                model="test-model",
++                vector_dim=3,
++            )
++        ]
++    )
++    retrieval = OrgMemoryRetrievalService(
++        embedding_client=embedding_client,
++        embedding_store=embedding_store,
++        chunk_store=chunk_store,
++    )
++    documents = InMemoryOrgMemoryDocumentStore()
++    feedback_store = InMemoryOrgMemoryFeedbackStore()
++    answer_store = InMemoryOrgMemoryAnswerStore()
++    candidate_store = InMemoryCandidateStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram,
++        identity_store=identity,
++        retrieval_service=retrieval,
++        document_store=documents,
++        gcs=gcs,
++        config_provider=lambda _tenant_id, _site_id: _org_memory_config(),
++        llm_client=None,
++        answer_store=answer_store,
++        feedback_store=feedback_store,
++        candidate_store=candidate_store,
++    )
++    handler = TelegramWebhookHandler(
++        settings=TelegramWebhookSettings(
++            secret_token="secret",
++            raw_bucket="raw-bucket",
++            attachments_bucket="attachments-bucket",
++        ),
++        gcs=gcs,
++        idempotency=IdempotencyStore(),
++        source_messages=InMemorySourceMessageStore(),
++        identity_store=identity,
++        chat_bindings=InMemoryChatBindingStore(),
++        audit_log=InMemoryAuditLogStore(),
++        telegram_client=telegram,
++        org_memory_service=org_memory_service,
++    )
++    return (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        feedback_store,
++        answer_store,
++        candidate_store,
++    )
++
++
++def test_org_memory_feedback_buttons_and_storage() -> None:
++    (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        feedback_store,
++        _answer_store,
++        _candidate_store,
++    ) = _build_handler()
++    _seed_identity(identity)
++
++    chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
++    chunk_store.add(chunk)
++    embedding_store.add(_embedding(chunk))
++
++    update = _telegram_update(100, 200, "/ask Where is the SOP?")
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert message.reply_markup is not None
++    labels = [btn.text for row in message.reply_markup for btn in row]
++    assert labels == ["Helpful", "Not helpful", "Create knowledge gap", "Create task"]
++
++    helpful_btn = message.reply_markup[0][0]
++    callback_update = _callback_update(
++        101,
++        "cb-1",
++        helpful_btn.callback_data,
++        message_id=int(message.message_id),
++    )
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    feedback = feedback_store.list_all()
++    assert len(feedback) == 1
++    record = feedback[0]
++    assert record.answer_id == helpful_btn.callback_data.split(":")[-1]
++    assert record.is_helpful is True
++
++
++def test_org_memory_knowledge_gap_candidate_created() -> None:
++    (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        _feedback_store,
++        _answer_store,
++        candidate_store,
++    ) = _build_handler()
++    _seed_identity(identity)
++
++    chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
++    chunk_store.add(chunk)
++    embedding_store.add(_embedding(chunk))
++
++    update = _telegram_update(200, 300, "/ask Where is the SOP?")
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=update,
++        secret_token="secret",
++    )
++
++    message = telegram.list_sent()[0]
++    create_gap_btn = next(
++        btn
++        for row in (message.reply_markup or [])
++        for btn in row
++        if btn.text == "Create knowledge gap"
++    )
++    callback_update = _callback_update(
++        201,
++        "cb-2",
++        create_gap_btn.callback_data,
++        message_id=int(message.message_id),
++    )
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    candidates = candidate_store.list_all()
++    assert len(candidates) == 1
++    candidate = candidates[0]
++    assert candidate.source_type == "org_memory_knowledge_gap"
++    assert candidate.source_record_id == create_gap_btn.callback_data.split(":")[-1]
++    summary = candidate.candidate_task_json["summary"]
++    assert "Question:" in summary
++    assert "Where is the SOP?" in summary
++    assert "Evidence:" in summary
++    assert "Always sanitize" in summary
+
+
+thinking
+**Committing feature with detailed message**
+
+I'm preparing a concise commit message for the org-memory feature including feedback and gap loop hooks along with a summary of key changes and tests run.
+exec
+/bin/zsh -lc 'git commit -m "feat(org-memory): add feedback and gap loop
+
+Store answer context for callbacks and log helpful/unhelpful feedback.
+Create knowledge gap Action Hub candidates with question + evidence summary.
+Add feedback/candidate tests and wire org_memory callbacks in Telegram handler."' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 99ms:
+[main 61dc9f3] feat(org-memory): add feedback and gap loop
+ 11 files changed, 71116 insertions(+), 27 deletions(-)
+ create mode 100644 .ralph/runs/run-20260201-003524-90364-iter-1.md
+ create mode 100644 .ralph/runs/run-20260201-005830-94467-iter-1.log
+ create mode 100644 hospo_os/org_memory/answers.py
+ create mode 100644 hospo_os/org_memory/feedback.py
+ create mode 100644 hospo_os/tests/test_org_memory_feedback.py
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 4d4c4429cd9a4525e3f0ce1fcec9643711056c69..a84f7807bf49e80815bfcfd140edf4697ceb593c
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -749,7 +749,19 @@
+             }
+ 
+         result: dict[str, Any] | None = None
+-        if isinstance(data, str) and self._confirmation:
++        if isinstance(data, str) and self._org_memory:
++            result = self._org_memory.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if (
++            isinstance(data, str)
++            and (result is None or result.get("status") == "ignored")
++            and self._confirmation
++        ):
+             result = self._confirmation.handle_callback(
+                 tenant_id=tenant_id,
+                 actor_id=actor_id,
+@@ -1340,6 +1352,7 @@
+         gcs=gcs,
+         config_provider=get_effective_org_memory_config,
+         llm_client=None,
++        candidate_store=candidate_store,
+     )
+     return TelegramWebhookHandler(
+         settings=settings,
+diff --git a/hospo_os/org_memory/answers.py b/hospo_os/org_memory/answers.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e7efb9f798231d63cbc543212dcac60cd0ced84
+--- /dev/null
++++ b/hospo_os/org_memory/answers.py
+@@ -0,0 +1,47 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from datetime import datetime
++from typing import Any
++
++
++@dataclass(frozen=True)
++class OrgMemoryAnswerRecord:
++    tenant_id: str
++    answer_id: str
++    query_id: str | None
++    site_id: str | None
++    user_id: str
++    channel: str
++    question_text: str
++    answer_text: str | None
++    status: str
++    evidence_summary: str | None
++    evidence_bundle: list[dict[str, Any]] | None
++    created_at: datetime
++    metadata: dict[str, Any] = field(default_factory=dict)
++
++
++class OrgMemoryAnswerStore:
++    def record(self, record: OrgMemoryAnswerRecord) -> None:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, answer_id: str) -> OrgMemoryAnswerRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryAnswerRecord]:
++        raise NotImplementedError
++
++
++class InMemoryOrgMemoryAnswerStore(OrgMemoryAnswerStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], OrgMemoryAnswerRecord] = {}
++
++    def record(self, record: OrgMemoryAnswerRecord) -> None:
++        self._records[(record.tenant_id, record.answer_id)] = record
++
++    def get(self, tenant_id: str, answer_id: str) -> OrgMemoryAnswerRecord | None:
++        return self._records.get((tenant_id, answer_id))
++
++    def list_all(self) -> list[OrgMemoryAnswerRecord]:
++        return list(self._records.values())
+diff --git a/hospo_os/org_memory/feedback.py b/hospo_os/org_memory/feedback.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d9c4e3dcb7182fcc534a53a6a8791f117864ffa9
+--- /dev/null
++++ b/hospo_os/org_memory/feedback.py
+@@ -0,0 +1,39 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from datetime import datetime
++from typing import Any
++
++
++@dataclass(frozen=True)
++class OrgMemoryFeedbackRecord:
++    tenant_id: str
++    feedback_id: str
++    answer_id: str
++    query_id: str | None
++    created_at: datetime
++    user_id: str
++    channel: str
++    feedback_type: str
++    is_helpful: bool | None
++    feedback_text: str | None
++    metadata: dict[str, Any] = field(default_factory=dict)
++
++
++class OrgMemoryFeedbackStore:
++    def record(self, record: OrgMemoryFeedbackRecord) -> None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryFeedbackRecord]:
++        raise NotImplementedError
++
++
++class InMemoryOrgMemoryFeedbackStore(OrgMemoryFeedbackStore):
++    def __init__(self) -> None:
++        self._records: list[OrgMemoryFeedbackRecord] = []
++
++    def record(self, record: OrgMemoryFeedbackRecord) -> None:
++        self._records.append(record)
++
++    def list_all(self) -> list[OrgMemoryFeedbackRecord]:
++        return list(self._records)
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a..c845acdc4f2ea4b47659dcb10d2171f5e65552b2
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -2,15 +2,27 @@
+ 
+ import json
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ from typing import Any, Callable, Iterable, Mapping
++from uuid import uuid4
+ 
++from hospo_os.action_hub.candidates import Candidate, CandidateStore, new_candidate_id
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import UserContext
+ from hospo_os.llm.gemini import LlmClient, LlmClientError
+ from hospo_os.llm.validator import LlmValidationError, validate_with_repair
++from hospo_os.org_memory.answers import (
++    InMemoryOrgMemoryAnswerStore,
++    OrgMemoryAnswerRecord,
++    OrgMemoryAnswerStore,
++)
+ from hospo_os.org_memory.documents import OrgMemoryDocumentStore, generate_org_memory_signed_url
++from hospo_os.org_memory.feedback import (
++    InMemoryOrgMemoryFeedbackStore,
++    OrgMemoryFeedbackRecord,
++    OrgMemoryFeedbackStore,
++)
+ from hospo_os.org_memory.retrieval import (
+     OrgMemoryRetrievalFilters,
+     OrgMemoryRetrievalService,
+@@ -23,6 +35,7 @@
+ DEFAULT_SIGNED_URL_TTL_SECONDS = 3600
+ DEFAULT_MAX_ANSWER_CHARS = 2200
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
++DEFAULT_FEEDBACK_CHANNEL = "telegram"
+ 
+ SCHEMA_PATH = (
+     Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+@@ -30,6 +43,7 @@
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+ FILTER_KEYS = {"site", "source", "from", "to"}
++ORG_MEMORY_CALLBACK_PREFIX = "org_memory"
+ 
+ SOURCE_FILTER_MAP = {
+     "uploaded_docs": "uploaded_doc",
+@@ -57,6 +71,12 @@
+     "forecast": "forecast_note",
+ }
+ 
++HELPFUL_ACTION = "helpful"
++UNHELPFUL_ACTION = "unhelpful"
++CREATE_GAP_ACTION = "create_gap"
++CREATE_TASK_ACTION = "create_task"
++ORG_MEMORY_CANCEL_ACTION = "cancel"
++
+ 
+ @dataclass(frozen=True)
+ class OrgMemoryAskCommand:
+@@ -107,6 +127,9 @@
+         schema: Mapping[str, Any] | None = None,
+         signed_url_ttl_seconds: int = DEFAULT_SIGNED_URL_TTL_SECONDS,
+         clock: OrgMemoryClock | None = None,
++        answer_store: OrgMemoryAnswerStore | None = None,
++        feedback_store: OrgMemoryFeedbackStore | None = None,
++        candidate_store: CandidateStore | None = None,
+     ) -> None:
+         self._telegram = telegram_client
+         self._identity_store = identity_store
+@@ -118,6 +141,9 @@
+         self._schema = dict(schema) if schema is not None else load_llm_answer_schema()
+         self._signed_url_ttl_seconds = signed_url_ttl_seconds
+         self._clock = clock or OrgMemoryClock()
++        self._answer_store = answer_store or InMemoryOrgMemoryAnswerStore()
++        self._feedback_store = feedback_store or InMemoryOrgMemoryFeedbackStore()
++        self._candidate_store = candidate_store
+ 
+     def handle_command(
+         self,
+@@ -194,43 +220,238 @@
+             config=config,
+             now=now,
+         )
++        answer_id = uuid4().hex
++        query_id = result.retrieval_id
+ 
+         max_sources = _safe_max_sources(config, len(result.results))
+         evidence = self._build_evidence(result.results, tenant_id, max_sources)
++        evidence_summary = _build_evidence_summary(evidence)
++        evidence_bundle = _build_evidence_bundle(evidence)
+         if not evidence:
+-            self._send_no_evidence(chat_id or actor_id)
+-            return {"status": "no_evidence", "evidence_count": 0}
++            self._answer_store.record(
++                OrgMemoryAnswerRecord(
++                    tenant_id=tenant_id,
++                    answer_id=answer_id,
++                    query_id=query_id,
++                    site_id=resolved_site_id,
++                    user_id=binding.hospo_user_id,
++                    channel=DEFAULT_FEEDBACK_CHANNEL,
++                    question_text=parsed.query,
++                    answer_text=None,
++                    status="no_evidence",
++                    evidence_summary=evidence_summary,
++                    evidence_bundle=evidence_bundle,
++                    created_at=now,
++                    metadata={"evidence_count": 0},
++                )
++            )
++            self._send_no_evidence(
++                chat_id or actor_id,
++                answer_id=answer_id,
++                config=config,
++            )
++            return {
++                "status": "no_evidence",
++                "evidence_count": 0,
++                "answer_id": answer_id,
++                "query_id": query_id,
++            }
+ 
+         answer = self._build_answer(parsed.query, evidence, config, binding.roles)
++        self._answer_store.record(
++            OrgMemoryAnswerRecord(
++                tenant_id=tenant_id,
++                answer_id=answer_id,
++                query_id=query_id,
++                site_id=resolved_site_id,
++                user_id=binding.hospo_user_id,
++                channel=DEFAULT_FEEDBACK_CHANNEL,
++                question_text=parsed.query,
++                answer_text=answer.text,
++                status="answered",
++                evidence_summary=evidence_summary,
++                evidence_bundle=evidence_bundle,
++                created_at=now,
++                metadata={
++                    "llm_used": answer.llm_used,
++                    "evidence_count": len(evidence),
++                },
++            )
++        )
++        reply_markup = _build_answer_buttons(answer_id, config)
+         self._telegram.send_message(
+             chat_id=chat_id or actor_id,
+             text=answer.text,
++            reply_markup=reply_markup,
+         )
+         return {
+             "status": "answered",
+             "llm_used": answer.llm_used,
+             "evidence_count": len(evidence),
++            "answer_id": answer_id,
++            "query_id": query_id,
+         }
+ 
+-    def _send_no_evidence(self, chat_id: str) -> None:
+-        buttons = [
+-            [
+-                TelegramInlineButton(
+-                    text="Create knowledge gap",
+-                    callback_data="org_memory:create_gap",
+-                ),
+-                TelegramInlineButton(
+-                    text="Create task",
+-                    callback_data="org_memory:create_task",
+-                ),
+-            ],
+-            [
+-                TelegramInlineButton(
+-                    text="Cancel",
+-                    callback_data="org_memory:cancel",
++    def handle_callback(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        message_id: str | None,
++        callback_data: str,
++    ) -> dict[str, Any] | None:
++        if not callback_data:
++            return None
++        parts = callback_data.split(":")
++        if len(parts) < 2 or parts[0] != ORG_MEMORY_CALLBACK_PREFIX:
++            return None
++        action = parts[1].strip()
++        answer_id = parts[2].strip() if len(parts) > 2 else ""
++        if action in {HELPFUL_ACTION, UNHELPFUL_ACTION}:
++            return self._handle_feedback_action(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                answer_id=answer_id,
++                action=action,
++            )
++        if action == CREATE_GAP_ACTION:
++            return self._handle_create_gap_action(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                answer_id=answer_id,
++            )
++        if action == ORG_MEMORY_CANCEL_ACTION:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Cancelled.")
++            return {"status": "cancelled"}
++        if action == CREATE_TASK_ACTION:
++            return {"status": "ignored"}
++        return {"status": "ignored"}
++
++    def _handle_feedback_action(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        answer_id: str,
++        action: str,
++    ) -> dict[str, Any]:
++        if not actor_id:
++            return {"status": "ignored", "reason": "missing_actor"}
++        if not answer_id:
++            return {"status": "invalid", "reason": "missing_answer_id"}
++        try:
++            binding = self._identity_store.require_binding(tenant_id, actor_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
++        answer = self._answer_store.get(tenant_id, answer_id)
++        if not answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Answer not found.")
++            return {"status": "not_found", "answer_id": answer_id}
++        now = self._clock.now()
++        is_helpful = action == HELPFUL_ACTION
++        feedback = OrgMemoryFeedbackRecord(
++            tenant_id=tenant_id,
++            feedback_id=uuid4().hex,
++            answer_id=answer_id,
++            query_id=answer.query_id,
++            created_at=now,
++            user_id=binding.hospo_user_id,
++            channel=DEFAULT_FEEDBACK_CHANNEL,
++            feedback_type=action,
++            is_helpful=is_helpful,
++            feedback_text=None,
++            metadata={
++                "answer_status": answer.status,
++                "site_id": answer.site_id,
++            },
++        )
++        self._feedback_store.record(feedback)
++        if chat_id or actor_id:
++            self._telegram.send_message(
++                chat_id=chat_id or actor_id,
++                text="Thanks for the feedback.",
++            )
++        return {
++            "status": "recorded",
++            "feedback_id": feedback.feedback_id,
++            "answer_id": answer_id,
++        }
++
++    def _handle_create_gap_action(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        answer_id: str,
++    ) -> dict[str, Any]:
++        if not actor_id:
++            return {"status": "ignored", "reason": "missing_actor"}
++        if not answer_id:
++            return {"status": "invalid", "reason": "missing_answer_id"}
++        if self._candidate_store is None:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap handoff is not available.",
++                )
++            return {"status": "disabled", "reason": "missing_candidate_store"}
++        try:
++            binding = self._identity_store.require_binding(tenant_id, actor_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
++        answer = self._answer_store.get(tenant_id, answer_id)
++        if not answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Answer not found.")
++            return {"status": "not_found", "answer_id": answer_id}
++        config = {}
++        if answer.site_id:
++            config = dict(self._config_provider(tenant_id, answer.site_id) or {})
++        settings = _knowledge_gap_settings(config)
++        if not settings.allow_create_candidate:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap handoff is disabled for this site.",
++                )
++            return {"status": "disabled", "reason": "knowledge_gap_disabled"}
++
++        existing = self._candidate_store.find_by_source(
++            tenant_id,
++            source_type="org_memory_knowledge_gap",
++            source_record_id=answer_id,
++        )
++        if existing:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap already logged.",
+                 )
+-            ],
+-        ]
++            return {"status": "exists", "candidate_id": existing.candidate_id}
++
++        now = self._clock.now()
++        candidate = _build_knowledge_gap_candidate(
++            tenant_id=tenant_id,
++            site_id=answer.site_id,
++            answer=answer,
++            created_by_provider_user_id=binding.hospo_user_id,
++            settings=settings,
++            created_at=now,
++        )
++        self._candidate_store.create(candidate)
++        if chat_id or actor_id:
++            self._telegram.send_message(chat_id=chat_id or actor_id, text="Knowledge gap created.")
++        return {"status": "created", "candidate_id": candidate.candidate_id}
++
++    def _send_no_evidence(self, chat_id: str, *, answer_id: str, config: Mapping[str, Any]) -> None:
++        buttons = _build_no_evidence_buttons(answer_id, config)
+         self._telegram.send_message(chat_id=chat_id, text=NO_EVIDENCE_TEXT, reply_markup=buttons)
+ 
+     def _build_evidence(
+@@ -345,6 +566,13 @@
+     max_answer_chars: int
+ 
+ 
++@dataclass(frozen=True)
++class KnowledgeGapSettings:
++    allow_create_candidate: bool
++    default_owner_role: str
++    default_due_date_days: int
++
++
+ def _answer_generation_settings(config: Mapping[str, Any]) -> AnswerGenerationSettings:
+     answer_gen = config.get("answer_generation", {})
+     answer_gen = answer_gen if isinstance(answer_gen, Mapping) else {}
+@@ -362,6 +590,33 @@
+     )
+ 
+ 
++def _knowledge_gap_settings(config: Mapping[str, Any]) -> KnowledgeGapSettings:
++    handoffs = config.get("handoffs", {})
++    if not isinstance(handoffs, Mapping):
++        handoffs = {}
++    gap = handoffs.get("knowledge_gap", {})
++    if not isinstance(gap, Mapping):
++        gap = {}
++    allow_create = bool(gap.get("allow_create_candidate", True))
++    default_owner_role = str(gap.get("default_owner_role") or "GM")
++    default_due_date_days = int(gap.get("default_due_date_days", 7))
++    return KnowledgeGapSettings(
++        allow_create_candidate=allow_create,
++        default_owner_role=default_owner_role,
++        default_due_date_days=default_due_date_days,
++    )
++
++
++def _allow_create_task_from_answer(config: Mapping[str, Any]) -> bool:
++    handoffs = config.get("handoffs", {})
++    if not isinstance(handoffs, Mapping):
++        return True
++    action_hub = handoffs.get("action_hub", {})
++    if not isinstance(action_hub, Mapping):
++        return True
++    return bool(action_hub.get("allow_create_task_from_answer", True))
++
++
+ def _safe_max_sources(config: Mapping[str, Any], fallback: int) -> int:
+     try:
+         settings = RetrievalSettings.from_config(config)
+@@ -370,6 +625,77 @@
+     return max(1, min(settings.max_sources, fallback))
+ 
+ 
++def _build_answer_buttons(
++    answer_id: str,
++    config: Mapping[str, Any],
++) -> list[list[TelegramInlineButton]]:
++    buttons: list[list[TelegramInlineButton]] = [
++        [
++            TelegramInlineButton(
++                text="Helpful",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{HELPFUL_ACTION}:{answer_id}",
++            ),
++            TelegramInlineButton(
++                text="Not helpful",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{UNHELPFUL_ACTION}:{answer_id}",
++            ),
++        ]
++    ]
++    handoff_row: list[TelegramInlineButton] = []
++    if _knowledge_gap_settings(config).allow_create_candidate:
++        handoff_row.append(
++            TelegramInlineButton(
++                text="Create knowledge gap",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_GAP_ACTION}:{answer_id}",
++            )
++        )
++    if _allow_create_task_from_answer(config):
++        handoff_row.append(
++            TelegramInlineButton(
++                text="Create task",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_TASK_ACTION}:{answer_id}",
++            )
++        )
++    if handoff_row:
++        buttons.append(handoff_row)
++    return buttons
++
++
++def _build_no_evidence_buttons(
++    answer_id: str,
++    config: Mapping[str, Any],
++) -> list[list[TelegramInlineButton]]:
++    buttons: list[list[TelegramInlineButton]] = []
++    row: list[TelegramInlineButton] = []
++    if _knowledge_gap_settings(config).allow_create_candidate:
++        row.append(
++            TelegramInlineButton(
++                text="Create knowledge gap",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_GAP_ACTION}:{answer_id}",
++            )
++        )
++    if _allow_create_task_from_answer(config):
++        row.append(
++            TelegramInlineButton(
++                text="Create task",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_TASK_ACTION}:{answer_id}",
++            )
++        )
++    if row:
++        buttons.append(row)
++    buttons.append(
++        [
++            TelegramInlineButton(
++                text="Cancel",
++                callback_data=(
++                    f"{ORG_MEMORY_CALLBACK_PREFIX}:{ORG_MEMORY_CANCEL_ACTION}:{answer_id}"
++                ),
++            )
++        ]
++    )
++    return buttons
++
++
+ def _resolve_site_id(
+     parsed_site_id: str | None,
+     fallback_site_id: str | None,
+@@ -475,6 +801,36 @@
+     return f"{trimmed}…"
+ 
+ 
++def _build_evidence_summary(
++    evidence: list[OrgMemoryEvidence],
++    *,
++    max_items: int = 3,
++) -> str:
++    if not evidence:
++        return "No evidence found."
++    lines: list[str] = []
++    for item in evidence[: max(1, max_items)]:
++        lines.append(f"- {item.title}: {item.excerpt}")
++    return "\n".join(lines)
++
++
++def _build_evidence_bundle(
++    evidence: list[OrgMemoryEvidence],
++) -> list[dict[str, Any]] | None:
++    if not evidence:
++        return None
++    return [
++        {
++            "chunk_id": item.chunk_id,
++            "source_type": item.source_type,
++            "source_id": item.source_id,
++            "title": item.title,
++            "excerpt": item.excerpt,
++        }
++        for item in evidence
++    ]
++
++
+ def _max_output_tokens(max_answer_chars: int) -> int:
+     estimate = max_answer_chars // 4
+     return max(200, min(DEFAULT_MAX_OUTPUT_TOKENS, estimate))
+@@ -656,6 +1012,82 @@
+         return None
+ 
+ 
++def _knowledge_gap_title(question_text: str) -> str:
++    cleaned = " ".join(question_text.strip().split())
++    if not cleaned:
++        return "Knowledge gap reported"
++    if len(cleaned) <= 120:
++        return f"Knowledge gap: {cleaned}"
++    return f"Knowledge gap: {cleaned[:117]}…"
++
++
++def _knowledge_gap_summary(question_text: str, evidence_summary: str | None) -> str:
++    lines = [f"Question: {question_text.strip()}"]
++    if evidence_summary:
++        lines.append("Evidence:")
++        lines.append(evidence_summary)
++    return "\n".join(lines)
++
++
++def _knowledge_gap_due_date(created_at: datetime, days: int) -> str | None:
++    if days <= 0:
++        return None
++    due_date = (created_at + timedelta(days=days)).date()
++    return due_date.isoformat()
++
++
++def _build_knowledge_gap_candidate(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    answer: OrgMemoryAnswerRecord,
++    created_by_provider_user_id: str | None,
++    settings: KnowledgeGapSettings,
++    created_at: datetime,
++) -> Candidate:
++    summary = _knowledge_gap_summary(answer.question_text, answer.evidence_summary)
++    due_date = _knowledge_gap_due_date(created_at, settings.default_due_date_days)
++    candidate_task_json: dict[str, Any] = {
++        "title": _knowledge_gap_title(answer.question_text),
++        "summary": summary,
++        "suggested_severity": "P2",
++        "suggested_assigned_role": settings.default_owner_role,
++        "suggested_due_date": due_date,
++        "confidence": 0.0,
++        "requires_operator_edit": True,
++        "source_text": answer.question_text,
++        "source": {
++            "source_type": "org_memory",
++            "source_record_id": answer.answer_id,
++        },
++        "evidence_excerpt": answer.evidence_summary,
++        "evidence_bundle": {
++            "source_record_ids": [answer.answer_id],
++            "confidence": 0.0,
++        },
++    }
++    return Candidate(
++        tenant_id=tenant_id,
++        candidate_id=new_candidate_id(),
++        site_id=site_id,
++        created_by_provider="org_memory",
++        created_by_provider_user_id=created_by_provider_user_id,
++        source_type="org_memory_knowledge_gap",
++        source_record_id=answer.answer_id,
++        candidate_task_json=candidate_task_json,
++        status="pending_triage",
++        created_at=created_at,
++        updated_at=created_at,
++        resolved_task_id=None,
++        dismissed_reason=None,
++        metadata={
++            "answer_id": answer.answer_id,
++            "query_id": answer.query_id,
++            "question_text": answer.question_text,
++        },
++    )
++
++
+ def _doc_gs_uri(source_type: str, record: Any | None) -> str | None:
+     if source_type != "uploaded_doc" or record is None:
+         return None
+diff --git a/hospo_os/tests/test_org_memory_feedback.py b/hospo_os/tests/test_org_memory_feedback.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..657dc982678507930fdf78b85ea68f79da43a2e2
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_feedback.py
+@@ -0,0 +1,329 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.action_hub.candidates import InMemoryCandidateStore
++from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
++from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
++from hospo_os.action_hub.telegram_inbound import TelegramWebhookHandler, TelegramWebhookSettings
++from hospo_os.audit_log import InMemoryAuditLogStore
++from hospo_os.auth.identity import IdentityStore
++from hospo_os.idempotency.store import IdempotencyStore
++from hospo_os.org_memory.answers import InMemoryOrgMemoryAnswerStore
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore, OrgMemoryChunkRecord
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    EmbeddingResult,
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++    OrgMemoryEmbeddingRecord,
++)
++from hospo_os.org_memory.feedback import InMemoryOrgMemoryFeedbackStore
++from hospo_os.org_memory.retrieval import OrgMemoryRetrievalService
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient
++
++
++def _telegram_update(update_id: int, message_id: int, text: str) -> dict:
++    return {
++        "update_id": update_id,
++        "message": {
++            "message_id": message_id,
++            "date": 1700000000,
++            "chat": {"id": 111, "type": "private"},
++            "from": {"id": 42, "is_bot": False, "first_name": "Alice"},
++            "text": text,
++        },
++    }
++
++
++def _callback_update(update_id: int, callback_id: str, data: str, message_id: int) -> dict:
++    return {
++        "update_id": update_id,
++        "callback_query": {
++            "id": callback_id,
++            "from": {"id": 42, "is_bot": False},
++            "message": {"message_id": message_id, "chat": {"id": 111, "type": "private"}},
++            "data": data,
++        },
++    }
++
++
++def _seed_identity(identity: IdentityStore) -> None:
++    identity.issue_invite(
++        token="invite-token",
++        tenant_id="tenant-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++        created_by="system",
++    )
++    identity.claim_invite("invite-token", "42", "hospo-1")
++
++
++def _chunk(chunk_id: str, text: str) -> OrgMemoryChunkRecord:
++    now = datetime(2026, 1, 10, tzinfo=timezone.utc)
++    return OrgMemoryChunkRecord(
++        tenant_id="tenant-1",
++        chunk_id=chunk_id,
++        doc_id="doc-1",
++        doc_version=1,
++        source_type="uploaded_doc",
++        source_id="doc-1",
++        site_id="site-1",
++        occurred_at=now,
++        chunk_index=0,
++        char_start=0,
++        char_end=len(text),
++        text_excerpt=text,
++        text_hash=f"hash-{chunk_id}",
++        language=None,
++        tags=None,
++        site_scope=("site-1",),
++        allowed_roles=("GM",),
++        created_at=now,
++    )
++
++
++def _embedding(chunk: OrgMemoryChunkRecord) -> OrgMemoryEmbeddingRecord:
++    now = datetime(2026, 1, 10, tzinfo=timezone.utc)
++    return OrgMemoryEmbeddingRecord(
++        tenant_id=chunk.tenant_id,
++        chunk_id=chunk.chunk_id,
++        embedding_model="test-model",
++        vector=(1.0, 0.0, 0.0),
++        vector_dim=3,
++        doc_id=chunk.doc_id,
++        doc_version=chunk.doc_version,
++        source_type=chunk.source_type,
++        source_id=chunk.source_id,
++        site_id=chunk.site_id,
++        status="ready",
++        error_message=None,
++        created_at=now,
++    )
++
++
++def _org_memory_config() -> dict[str, object]:
++    return {
++        "enabled": True,
++        "answer_generation": {
++            "enabled": True,
++            "llm_enabled": False,
++            "require_citations": True,
++            "deny_without_citations": True,
++            "max_answer_chars": 2200,
++        },
++        "retrieval": {
++            "vector_store": "bigquery_vector",
++            "top_k": 3,
++            "min_similarity": 0.2,
++            "max_sources": 3,
++            "recency_boost_days": 30,
++            "prefer_site_docs_over_tenant_docs": True,
++        },
++        "sources": {
++            "uploaded_docs": True,
++            "shift_reports": True,
++            "weekly_reviews": True,
++            "tasks": True,
++            "forecasts": False,
++            "finance_docs": False,
++        },
++        "handoffs": {
++            "action_hub": {
++                "allow_create_task_from_answer": True,
++                "require_dm_confirm": True,
++                "default_due_date_days": 2,
++            },
++            "knowledge_gap": {
++                "allow_create_candidate": True,
++                "default_owner_role": "GM",
++                "default_due_date_days": 7,
++            },
++        },
++    }
++
++
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTelegramClient,
++        IdentityStore,
++        InMemoryOrgMemoryChunkStore,
++        InMemoryOrgMemoryEmbeddingStore,
++        InMemoryOrgMemoryFeedbackStore,
++        InMemoryOrgMemoryAnswerStore,
++        InMemoryCandidateStore,
++    ]
++):
++    gcs = InMemoryGcsClient()
++    telegram = InMemoryTelegramClient()
++    identity = IdentityStore()
++    chunk_store = InMemoryOrgMemoryChunkStore()
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    embedding_client = InMemoryEmbeddingClient(
++        responses=[
++            EmbeddingResult(
++                vectors=[[1.0, 0.0, 0.0]],
++                model="test-model",
++                vector_dim=3,
++            )
++        ]
++    )
++    retrieval = OrgMemoryRetrievalService(
++        embedding_client=embedding_client,
++        embedding_store=embedding_store,
++        chunk_store=chunk_store,
++    )
++    documents = InMemoryOrgMemoryDocumentStore()
++    feedback_store = InMemoryOrgMemoryFeedbackStore()
++    answer_store = InMemoryOrgMemoryAnswerStore()
++    candidate_store = InMemoryCandidateStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram,
++        identity_store=identity,
++        retrieval_service=retrieval,
++        document_store=documents,
++        gcs=gcs,
++        config_provider=lambda _tenant_id, _site_id: _org_memory_config(),
++        llm_client=None,
++        answer_store=answer_store,
++        feedback_store=feedback_store,
++        candidate_store=candidate_store,
++    )
++    handler = TelegramWebhookHandler(
++        settings=TelegramWebhookSettings(
++            secret_token="secret",
++            raw_bucket="raw-bucket",
++            attachments_bucket="attachments-bucket",
++        ),
++        gcs=gcs,
++        idempotency=IdempotencyStore(),
++        source_messages=InMemorySourceMessageStore(),
++        identity_store=identity,
++        chat_bindings=InMemoryChatBindingStore(),
++        audit_log=InMemoryAuditLogStore(),
++        telegram_client=telegram,
++        org_memory_service=org_memory_service,
++    )
++    return (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        feedback_store,
++        answer_store,
++        candidate_store,
++    )
++
++
++def test_org_memory_feedback_buttons_and_storage() -> None:
++    (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        feedback_store,
++        _answer_store,
++        _candidate_store,
++    ) = _build_handler()
++    _seed_identity(identity)
++
++    chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
++    chunk_store.add(chunk)
++    embedding_store.add(_embedding(chunk))
++
++    update = _telegram_update(100, 200, "/ask Where is the SOP?")
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert message.reply_markup is not None
++    labels = [btn.text for row in message.reply_markup for btn in row]
++    assert labels == ["Helpful", "Not helpful", "Create knowledge gap", "Create task"]
++
++    helpful_btn = message.reply_markup[0][0]
++    callback_update = _callback_update(
++        101,
++        "cb-1",
++        helpful_btn.callback_data,
++        message_id=int(message.message_id),
++    )
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    feedback = feedback_store.list_all()
++    assert len(feedback) == 1
++    record = feedback[0]
++    assert record.answer_id == helpful_btn.callback_data.split(":")[-1]
++    assert record.is_helpful is True
++
++
++def test_org_memory_knowledge_gap_candidate_created() -> None:
++    (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        _feedback_store,
++        _answer_store,
++        candidate_store,
++    ) = _build_handler()
++    _seed_identity(identity)
++
++    chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
++    chunk_store.add(chunk)
++    embedding_store.add(_embedding(chunk))
++
++    update = _telegram_update(200, 300, "/ask Where is the SOP?")
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=update,
++        secret_token="secret",
++    )
++
++    message = telegram.list_sent()[0]
++    create_gap_btn = next(
++        btn
++        for row in (message.reply_markup or [])
++        for btn in row
++        if btn.text == "Create knowledge gap"
++    )
++    callback_update = _callback_update(
++        201,
++        "cb-2",
++        create_gap_btn.callback_data,
++        message_id=int(message.message_id),
++    )
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    candidates = candidate_store.list_all()
++    assert len(candidates) == 1
++    candidate = candidates[0]
++    assert candidate.source_type == "org_memory_knowledge_gap"
++    assert candidate.source_record_id == create_gap_btn.callback_data.split(":")[-1]
++    summary = candidate.candidate_task_json["summary"]
++    assert "Question:" in summary
++    assert "Where is the SOP?" in summary
++    assert "Evidence:" in summary
++    assert "Always sanitize" in summary
+
+
+thinking
+**Verifying clean git status**
+
+I'm confirming that the git status is clean after a large commit with many insertions by checking the porcelain output to ensure no uncommitted changes remain.
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 57ms:
+ M .ralph/runs/run-20260201-005830-94467-iter-1.log
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 4d4c4429cd9a4525e3f0ce1fcec9643711056c69..a84f7807bf49e80815bfcfd140edf4697ceb593c
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -749,7 +749,19 @@
+             }
+ 
+         result: dict[str, Any] | None = None
+-        if isinstance(data, str) and self._confirmation:
++        if isinstance(data, str) and self._org_memory:
++            result = self._org_memory.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if (
++            isinstance(data, str)
++            and (result is None or result.get("status") == "ignored")
++            and self._confirmation
++        ):
+             result = self._confirmation.handle_callback(
+                 tenant_id=tenant_id,
+                 actor_id=actor_id,
+@@ -1340,6 +1352,7 @@
+         gcs=gcs,
+         config_provider=get_effective_org_memory_config,
+         llm_client=None,
++        candidate_store=candidate_store,
+     )
+     return TelegramWebhookHandler(
+         settings=settings,
+diff --git a/hospo_os/org_memory/answers.py b/hospo_os/org_memory/answers.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e7efb9f798231d63cbc543212dcac60cd0ced84
+--- /dev/null
++++ b/hospo_os/org_memory/answers.py
+@@ -0,0 +1,47 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from datetime import datetime
++from typing import Any
++
++
++@dataclass(frozen=True)
++class OrgMemoryAnswerRecord:
++    tenant_id: str
++    answer_id: str
++    query_id: str | None
++    site_id: str | None
++    user_id: str
++    channel: str
++    question_text: str
++    answer_text: str | None
++    status: str
++    evidence_summary: str | None
++    evidence_bundle: list[dict[str, Any]] | None
++    created_at: datetime
++    metadata: dict[str, Any] = field(default_factory=dict)
++
++
++class OrgMemoryAnswerStore:
++    def record(self, record: OrgMemoryAnswerRecord) -> None:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, answer_id: str) -> OrgMemoryAnswerRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryAnswerRecord]:
++        raise NotImplementedError
++
++
++class InMemoryOrgMemoryAnswerStore(OrgMemoryAnswerStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], OrgMemoryAnswerRecord] = {}
++
++    def record(self, record: OrgMemoryAnswerRecord) -> None:
++        self._records[(record.tenant_id, record.answer_id)] = record
++
++    def get(self, tenant_id: str, answer_id: str) -> OrgMemoryAnswerRecord | None:
++        return self._records.get((tenant_id, answer_id))
++
++    def list_all(self) -> list[OrgMemoryAnswerRecord]:
++        return list(self._records.values())
+diff --git a/hospo_os/org_memory/feedback.py b/hospo_os/org_memory/feedback.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d9c4e3dcb7182fcc534a53a6a8791f117864ffa9
+--- /dev/null
++++ b/hospo_os/org_memory/feedback.py
+@@ -0,0 +1,39 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from datetime import datetime
++from typing import Any
++
++
++@dataclass(frozen=True)
++class OrgMemoryFeedbackRecord:
++    tenant_id: str
++    feedback_id: str
++    answer_id: str
++    query_id: str | None
++    created_at: datetime
++    user_id: str
++    channel: str
++    feedback_type: str
++    is_helpful: bool | None
++    feedback_text: str | None
++    metadata: dict[str, Any] = field(default_factory=dict)
++
++
++class OrgMemoryFeedbackStore:
++    def record(self, record: OrgMemoryFeedbackRecord) -> None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryFeedbackRecord]:
++        raise NotImplementedError
++
++
++class InMemoryOrgMemoryFeedbackStore(OrgMemoryFeedbackStore):
++    def __init__(self) -> None:
++        self._records: list[OrgMemoryFeedbackRecord] = []
++
++    def record(self, record: OrgMemoryFeedbackRecord) -> None:
++        self._records.append(record)
++
++    def list_all(self) -> list[OrgMemoryFeedbackRecord]:
++        return list(self._records)
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a..c845acdc4f2ea4b47659dcb10d2171f5e65552b2
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -2,15 +2,27 @@
+ 
+ import json
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ from typing import Any, Callable, Iterable, Mapping
++from uuid import uuid4
+ 
++from hospo_os.action_hub.candidates import Candidate, CandidateStore, new_candidate_id
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import UserContext
+ from hospo_os.llm.gemini import LlmClient, LlmClientError
+ from hospo_os.llm.validator import LlmValidationError, validate_with_repair
++from hospo_os.org_memory.answers import (
++    InMemoryOrgMemoryAnswerStore,
++    OrgMemoryAnswerRecord,
++    OrgMemoryAnswerStore,
++)
+ from hospo_os.org_memory.documents import OrgMemoryDocumentStore, generate_org_memory_signed_url
++from hospo_os.org_memory.feedback import (
++    InMemoryOrgMemoryFeedbackStore,
++    OrgMemoryFeedbackRecord,
++    OrgMemoryFeedbackStore,
++)
+ from hospo_os.org_memory.retrieval import (
+     OrgMemoryRetrievalFilters,
+     OrgMemoryRetrievalService,
+@@ -23,6 +35,7 @@
+ DEFAULT_SIGNED_URL_TTL_SECONDS = 3600
+ DEFAULT_MAX_ANSWER_CHARS = 2200
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
++DEFAULT_FEEDBACK_CHANNEL = "telegram"
+ 
+ SCHEMA_PATH = (
+     Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+@@ -30,6 +43,7 @@
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+ FILTER_KEYS = {"site", "source", "from", "to"}
++ORG_MEMORY_CALLBACK_PREFIX = "org_memory"
+ 
+ SOURCE_FILTER_MAP = {
+     "uploaded_docs": "uploaded_doc",
+@@ -57,6 +71,12 @@
+     "forecast": "forecast_note",
+ }
+ 
++HELPFUL_ACTION = "helpful"
++UNHELPFUL_ACTION = "unhelpful"
++CREATE_GAP_ACTION = "create_gap"
++CREATE_TASK_ACTION = "create_task"
++ORG_MEMORY_CANCEL_ACTION = "cancel"
++
+ 
+ @dataclass(frozen=True)
+ class OrgMemoryAskCommand:
+@@ -107,6 +127,9 @@
+         schema: Mapping[str, Any] | None = None,
+         signed_url_ttl_seconds: int = DEFAULT_SIGNED_URL_TTL_SECONDS,
+         clock: OrgMemoryClock | None = None,
++        answer_store: OrgMemoryAnswerStore | None = None,
++        feedback_store: OrgMemoryFeedbackStore | None = None,
++        candidate_store: CandidateStore | None = None,
+     ) -> None:
+         self._telegram = telegram_client
+         self._identity_store = identity_store
+@@ -118,6 +141,9 @@
+         self._schema = dict(schema) if schema is not None else load_llm_answer_schema()
+         self._signed_url_ttl_seconds = signed_url_ttl_seconds
+         self._clock = clock or OrgMemoryClock()
++        self._answer_store = answer_store or InMemoryOrgMemoryAnswerStore()
++        self._feedback_store = feedback_store or InMemoryOrgMemoryFeedbackStore()
++        self._candidate_store = candidate_store
+ 
+     def handle_command(
+         self,
+@@ -194,43 +220,238 @@
+             config=config,
+             now=now,
+         )
++        answer_id = uuid4().hex
++        query_id = result.retrieval_id
+ 
+         max_sources = _safe_max_sources(config, len(result.results))
+         evidence = self._build_evidence(result.results, tenant_id, max_sources)
++        evidence_summary = _build_evidence_summary(evidence)
++        evidence_bundle = _build_evidence_bundle(evidence)
+         if not evidence:
+-            self._send_no_evidence(chat_id or actor_id)
+-            return {"status": "no_evidence", "evidence_count": 0}
++            self._answer_store.record(
++                OrgMemoryAnswerRecord(
++                    tenant_id=tenant_id,
++                    answer_id=answer_id,
++                    query_id=query_id,
++                    site_id=resolved_site_id,
++                    user_id=binding.hospo_user_id,
++                    channel=DEFAULT_FEEDBACK_CHANNEL,
++                    question_text=parsed.query,
++                    answer_text=None,
++                    status="no_evidence",
++                    evidence_summary=evidence_summary,
++                    evidence_bundle=evidence_bundle,
++                    created_at=now,
++                    metadata={"evidence_count": 0},
++                )
++            )
++            self._send_no_evidence(
++                chat_id or actor_id,
++                answer_id=answer_id,
++                config=config,
++            )
++            return {
++                "status": "no_evidence",
++                "evidence_count": 0,
++                "answer_id": answer_id,
++                "query_id": query_id,
++            }
+ 
+         answer = self._build_answer(parsed.query, evidence, config, binding.roles)
++        self._answer_store.record(
++            OrgMemoryAnswerRecord(
++                tenant_id=tenant_id,
++                answer_id=answer_id,
++                query_id=query_id,
++                site_id=resolved_site_id,
++                user_id=binding.hospo_user_id,
++                channel=DEFAULT_FEEDBACK_CHANNEL,
++                question_text=parsed.query,
++                answer_text=answer.text,
++                status="answered",
++                evidence_summary=evidence_summary,
++                evidence_bundle=evidence_bundle,
++                created_at=now,
++                metadata={
++                    "llm_used": answer.llm_used,
++                    "evidence_count": len(evidence),
++                },
++            )
++        )
++        reply_markup = _build_answer_buttons(answer_id, config)
+         self._telegram.send_message(
+             chat_id=chat_id or actor_id,
+             text=answer.text,
++            reply_markup=reply_markup,
+         )
+         return {
+             "status": "answered",
+             "llm_used": answer.llm_used,
+             "evidence_count": len(evidence),
++            "answer_id": answer_id,
++            "query_id": query_id,
+         }
+ 
+-    def _send_no_evidence(self, chat_id: str) -> None:
+-        buttons = [
+-            [
+-                TelegramInlineButton(
+-                    text="Create knowledge gap",
+-                    callback_data="org_memory:create_gap",
+-                ),
+-                TelegramInlineButton(
+-                    text="Create task",
+-                    callback_data="org_memory:create_task",
+-                ),
+-            ],
+-            [
+-                TelegramInlineButton(
+-                    text="Cancel",
+-                    callback_data="org_memory:cancel",
++    def handle_callback(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        message_id: str | None,
++        callback_data: str,
++    ) -> dict[str, Any] | None:
++        if not callback_data:
++            return None
++        parts = callback_data.split(":")
++        if len(parts) < 2 or parts[0] != ORG_MEMORY_CALLBACK_PREFIX:
++            return None
++        action = parts[1].strip()
++        answer_id = parts[2].strip() if len(parts) > 2 else ""
++        if action in {HELPFUL_ACTION, UNHELPFUL_ACTION}:
++            return self._handle_feedback_action(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                answer_id=answer_id,
++                action=action,
++            )
++        if action == CREATE_GAP_ACTION:
++            return self._handle_create_gap_action(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                answer_id=answer_id,
++            )
++        if action == ORG_MEMORY_CANCEL_ACTION:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Cancelled.")
++            return {"status": "cancelled"}
++        if action == CREATE_TASK_ACTION:
++            return {"status": "ignored"}
++        return {"status": "ignored"}
++
++    def _handle_feedback_action(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        answer_id: str,
++        action: str,
++    ) -> dict[str, Any]:
++        if not actor_id:
++            return {"status": "ignored", "reason": "missing_actor"}
++        if not answer_id:
++            return {"status": "invalid", "reason": "missing_answer_id"}
++        try:
++            binding = self._identity_store.require_binding(tenant_id, actor_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
++        answer = self._answer_store.get(tenant_id, answer_id)
++        if not answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Answer not found.")
++            return {"status": "not_found", "answer_id": answer_id}
++        now = self._clock.now()
++        is_helpful = action == HELPFUL_ACTION
++        feedback = OrgMemoryFeedbackRecord(
++            tenant_id=tenant_id,
++            feedback_id=uuid4().hex,
++            answer_id=answer_id,
++            query_id=answer.query_id,
++            created_at=now,
++            user_id=binding.hospo_user_id,
++            channel=DEFAULT_FEEDBACK_CHANNEL,
++            feedback_type=action,
++            is_helpful=is_helpful,
++            feedback_text=None,
++            metadata={
++                "answer_status": answer.status,
++                "site_id": answer.site_id,
++            },
++        )
++        self._feedback_store.record(feedback)
++        if chat_id or actor_id:
++            self._telegram.send_message(
++                chat_id=chat_id or actor_id,
++                text="Thanks for the feedback.",
++            )
++        return {
++            "status": "recorded",
++            "feedback_id": feedback.feedback_id,
++            "answer_id": answer_id,
++        }
++
++    def _handle_create_gap_action(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        answer_id: str,
++    ) -> dict[str, Any]:
++        if not actor_id:
++            return {"status": "ignored", "reason": "missing_actor"}
++        if not answer_id:
++            return {"status": "invalid", "reason": "missing_answer_id"}
++        if self._candidate_store is None:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap handoff is not available.",
++                )
++            return {"status": "disabled", "reason": "missing_candidate_store"}
++        try:
++            binding = self._identity_store.require_binding(tenant_id, actor_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
++        answer = self._answer_store.get(tenant_id, answer_id)
++        if not answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Answer not found.")
++            return {"status": "not_found", "answer_id": answer_id}
++        config = {}
++        if answer.site_id:
++            config = dict(self._config_provider(tenant_id, answer.site_id) or {})
++        settings = _knowledge_gap_settings(config)
++        if not settings.allow_create_candidate:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap handoff is disabled for this site.",
++                )
++            return {"status": "disabled", "reason": "knowledge_gap_disabled"}
++
++        existing = self._candidate_store.find_by_source(
++            tenant_id,
++            source_type="org_memory_knowledge_gap",
++            source_record_id=answer_id,
++        )
++        if existing:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap already logged.",
+                 )
+-            ],
+-        ]
++            return {"status": "exists", "candidate_id": existing.candidate_id}
++
++        now = self._clock.now()
++        candidate = _build_knowledge_gap_candidate(
++            tenant_id=tenant_id,
++            site_id=answer.site_id,
++            answer=answer,
++            created_by_provider_user_id=binding.hospo_user_id,
++            settings=settings,
++            created_at=now,
++        )
++        self._candidate_store.create(candidate)
++        if chat_id or actor_id:
++            self._telegram.send_message(chat_id=chat_id or actor_id, text="Knowledge gap created.")
++        return {"status": "created", "candidate_id": candidate.candidate_id}
++
++    def _send_no_evidence(self, chat_id: str, *, answer_id: str, config: Mapping[str, Any]) -> None:
++        buttons = _build_no_evidence_buttons(answer_id, config)
+         self._telegram.send_message(chat_id=chat_id, text=NO_EVIDENCE_TEXT, reply_markup=buttons)
+ 
+     def _build_evidence(
+@@ -345,6 +566,13 @@
+     max_answer_chars: int
+ 
+ 
++@dataclass(frozen=True)
++class KnowledgeGapSettings:
++    allow_create_candidate: bool
++    default_owner_role: str
++    default_due_date_days: int
++
++
+ def _answer_generation_settings(config: Mapping[str, Any]) -> AnswerGenerationSettings:
+     answer_gen = config.get("answer_generation", {})
+     answer_gen = answer_gen if isinstance(answer_gen, Mapping) else {}
+@@ -362,6 +590,33 @@
+     )
+ 
+ 
++def _knowledge_gap_settings(config: Mapping[str, Any]) -> KnowledgeGapSettings:
++    handoffs = config.get("handoffs", {})
++    if not isinstance(handoffs, Mapping):
++        handoffs = {}
++    gap = handoffs.get("knowledge_gap", {})
++    if not isinstance(gap, Mapping):
++        gap = {}
++    allow_create = bool(gap.get("allow_create_candidate", True))
++    default_owner_role = str(gap.get("default_owner_role") or "GM")
++    default_due_date_days = int(gap.get("default_due_date_days", 7))
++    return KnowledgeGapSettings(
++        allow_create_candidate=allow_create,
++        default_owner_role=default_owner_role,
++        default_due_date_days=default_due_date_days,
++    )
++
++
++def _allow_create_task_from_answer(config: Mapping[str, Any]) -> bool:
++    handoffs = config.get("handoffs", {})
++    if not isinstance(handoffs, Mapping):
++        return True
++    action_hub = handoffs.get("action_hub", {})
++    if not isinstance(action_hub, Mapping):
++        return True
++    return bool(action_hub.get("allow_create_task_from_answer", True))
++
++
+ def _safe_max_sources(config: Mapping[str, Any], fallback: int) -> int:
+     try:
+         settings = RetrievalSettings.from_config(config)
+@@ -370,6 +625,77 @@
+     return max(1, min(settings.max_sources, fallback))
+ 
+ 
++def _build_answer_buttons(
++    answer_id: str,
++    config: Mapping[str, Any],
++) -> list[list[TelegramInlineButton]]:
++    buttons: list[list[TelegramInlineButton]] = [
++        [
++            TelegramInlineButton(
++                text="Helpful",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{HELPFUL_ACTION}:{answer_id}",
++            ),
++            TelegramInlineButton(
++                text="Not helpful",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{UNHELPFUL_ACTION}:{answer_id}",
++            ),
++        ]
++    ]
++    handoff_row: list[TelegramInlineButton] = []
++    if _knowledge_gap_settings(config).allow_create_candidate:
++        handoff_row.append(
++            TelegramInlineButton(
++                text="Create knowledge gap",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_GAP_ACTION}:{answer_id}",
++            )
++        )
++    if _allow_create_task_from_answer(config):
++        handoff_row.append(
++            TelegramInlineButton(
++                text="Create task",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_TASK_ACTION}:{answer_id}",
++            )
++        )
++    if handoff_row:
++        buttons.append(handoff_row)
++    return buttons
++
++
++def _build_no_evidence_buttons(
++    answer_id: str,
++    config: Mapping[str, Any],
++) -> list[list[TelegramInlineButton]]:
++    buttons: list[list[TelegramInlineButton]] = []
++    row: list[TelegramInlineButton] = []
++    if _knowledge_gap_settings(config).allow_create_candidate:
++        row.append(
++            TelegramInlineButton(
++                text="Create knowledge gap",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_GAP_ACTION}:{answer_id}",
++            )
++        )
++    if _allow_create_task_from_answer(config):
++        row.append(
++            TelegramInlineButton(
++                text="Create task",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_TASK_ACTION}:{answer_id}",
++            )
++        )
++    if row:
++        buttons.append(row)
++    buttons.append(
++        [
++            TelegramInlineButton(
++                text="Cancel",
++                callback_data=(
++                    f"{ORG_MEMORY_CALLBACK_PREFIX}:{ORG_MEMORY_CANCEL_ACTION}:{answer_id}"
++                ),
++            )
++        ]
++    )
++    return buttons
++
++
+ def _resolve_site_id(
+     parsed_site_id: str | None,
+     fallback_site_id: str | None,
+@@ -475,6 +801,36 @@
+     return f"{trimmed}…"
+ 
+ 
++def _build_evidence_summary(
++    evidence: list[OrgMemoryEvidence],
++    *,
++    max_items: int = 3,
++) -> str:
++    if not evidence:
++        return "No evidence found."
++    lines: list[str] = []
++    for item in evidence[: max(1, max_items)]:
++        lines.append(f"- {item.title}: {item.excerpt}")
++    return "\n".join(lines)
++
++
++def _build_evidence_bundle(
++    evidence: list[OrgMemoryEvidence],
++) -> list[dict[str, Any]] | None:
++    if not evidence:
++        return None
++    return [
++        {
++            "chunk_id": item.chunk_id,
++            "source_type": item.source_type,
++            "source_id": item.source_id,
++            "title": item.title,
++            "excerpt": item.excerpt,
++        }
++        for item in evidence
++    ]
++
++
+ def _max_output_tokens(max_answer_chars: int) -> int:
+     estimate = max_answer_chars // 4
+     return max(200, min(DEFAULT_MAX_OUTPUT_TOKENS, estimate))
+@@ -656,6 +1012,82 @@
+         return None
+ 
+ 
++def _knowledge_gap_title(question_text: str) -> str:
++    cleaned = " ".join(question_text.strip().split())
++    if not cleaned:
++        return "Knowledge gap reported"
++    if len(cleaned) <= 120:
++        return f"Knowledge gap: {cleaned}"
++    return f"Knowledge gap: {cleaned[:117]}…"
++
++
++def _knowledge_gap_summary(question_text: str, evidence_summary: str | None) -> str:
++    lines = [f"Question: {question_text.strip()}"]
++    if evidence_summary:
++        lines.append("Evidence:")
++        lines.append(evidence_summary)
++    return "\n".join(lines)
++
++
++def _knowledge_gap_due_date(created_at: datetime, days: int) -> str | None:
++    if days <= 0:
++        return None
++    due_date = (created_at + timedelta(days=days)).date()
++    return due_date.isoformat()
++
++
++def _build_knowledge_gap_candidate(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    answer: OrgMemoryAnswerRecord,
++    created_by_provider_user_id: str | None,
++    settings: KnowledgeGapSettings,
++    created_at: datetime,
++) -> Candidate:
++    summary = _knowledge_gap_summary(answer.question_text, answer.evidence_summary)
++    due_date = _knowledge_gap_due_date(created_at, settings.default_due_date_days)
++    candidate_task_json: dict[str, Any] = {
++        "title": _knowledge_gap_title(answer.question_text),
++        "summary": summary,
++        "suggested_severity": "P2",
++        "suggested_assigned_role": settings.default_owner_role,
++        "suggested_due_date": due_date,
++        "confidence": 0.0,
++        "requires_operator_edit": True,
++        "source_text": answer.question_text,
++        "source": {
++            "source_type": "org_memory",
++            "source_record_id": answer.answer_id,
++        },
++        "evidence_excerpt": answer.evidence_summary,
++        "evidence_bundle": {
++            "source_record_ids": [answer.answer_id],
++            "confidence": 0.0,
++        },
++    }
++    return Candidate(
++        tenant_id=tenant_id,
++        candidate_id=new_candidate_id(),
++        site_id=site_id,
++        created_by_provider="org_memory",
++        created_by_provider_user_id=created_by_provider_user_id,
++        source_type="org_memory_knowledge_gap",
++        source_record_id=answer.answer_id,
++        candidate_task_json=candidate_task_json,
++        status="pending_triage",
++        created_at=created_at,
++        updated_at=created_at,
++        resolved_task_id=None,
++        dismissed_reason=None,
++        metadata={
++            "answer_id": answer.answer_id,
++            "query_id": answer.query_id,
++            "question_text": answer.question_text,
++        },
++    )
++
++
+ def _doc_gs_uri(source_type: str, record: Any | None) -> str | None:
+     if source_type != "uploaded_doc" or record is None:
+         return None
+diff --git a/hospo_os/tests/test_org_memory_feedback.py b/hospo_os/tests/test_org_memory_feedback.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..657dc982678507930fdf78b85ea68f79da43a2e2
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_feedback.py
+@@ -0,0 +1,329 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.action_hub.candidates import InMemoryCandidateStore
++from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
++from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
++from hospo_os.action_hub.telegram_inbound import TelegramWebhookHandler, TelegramWebhookSettings
++from hospo_os.audit_log import InMemoryAuditLogStore
++from hospo_os.auth.identity import IdentityStore
++from hospo_os.idempotency.store import IdempotencyStore
++from hospo_os.org_memory.answers import InMemoryOrgMemoryAnswerStore
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore, OrgMemoryChunkRecord
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    EmbeddingResult,
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++    OrgMemoryEmbeddingRecord,
++)
++from hospo_os.org_memory.feedback import InMemoryOrgMemoryFeedbackStore
++from hospo_os.org_memory.retrieval import OrgMemoryRetrievalService
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient
++
++
++def _telegram_update(update_id: int, message_id: int, text: str) -> dict:
++    return {
++        "update_id": update_id,
++        "message": {
++            "message_id": message_id,
++            "date": 1700000000,
++            "chat": {"id": 111, "type": "private"},
++            "from": {"id": 42, "is_bot": False, "first_name": "Alice"},
++            "text": text,
++        },
++    }
++
++
++def _callback_update(update_id: int, callback_id: str, data: str, message_id: int) -> dict:
++    return {
++        "update_id": update_id,
++        "callback_query": {
++            "id": callback_id,
++            "from": {"id": 42, "is_bot": False},
++            "message": {"message_id": message_id, "chat": {"id": 111, "type": "private"}},
++            "data": data,
++        },
++    }
++
++
++def _seed_identity(identity: IdentityStore) -> None:
++    identity.issue_invite(
++        token="invite-token",
++        tenant_id="tenant-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++        created_by="system",
++    )
++    identity.claim_invite("invite-token", "42", "hospo-1")
++
++
++def _chunk(chunk_id: str, text: str) -> OrgMemoryChunkRecord:
++    now = datetime(2026, 1, 10, tzinfo=timezone.utc)
++    return OrgMemoryChunkRecord(
++        tenant_id="tenant-1",
++        chunk_id=chunk_id,
++        doc_id="doc-1",
++        doc_version=1,
++        source_type="uploaded_doc",
++        source_id="doc-1",
++        site_id="site-1",
++        occurred_at=now,
++        chunk_index=0,
++        char_start=0,
++        char_end=len(text),
++        text_excerpt=text,
++        text_hash=f"hash-{chunk_id}",
++        language=None,
++        tags=None,
++        site_scope=("site-1",),
++        allowed_roles=("GM",),
++        created_at=now,
++    )
++
++
++def _embedding(chunk: OrgMemoryChunkRecord) -> OrgMemoryEmbeddingRecord:
++    now = datetime(2026, 1, 10, tzinfo=timezone.utc)
++    return OrgMemoryEmbeddingRecord(
++        tenant_id=chunk.tenant_id,
++        chunk_id=chunk.chunk_id,
++        embedding_model="test-model",
++        vector=(1.0, 0.0, 0.0),
++        vector_dim=3,
++        doc_id=chunk.doc_id,
++        doc_version=chunk.doc_version,
++        source_type=chunk.source_type,
++        source_id=chunk.source_id,
++        site_id=chunk.site_id,
++        status="ready",
++        error_message=None,
++        created_at=now,
++    )
++
++
++def _org_memory_config() -> dict[str, object]:
++    return {
++        "enabled": True,
++        "answer_generation": {
++            "enabled": True,
++            "llm_enabled": False,
++            "require_citations": True,
++            "deny_without_citations": True,
++            "max_answer_chars": 2200,
++        },
++        "retrieval": {
++            "vector_store": "bigquery_vector",
++            "top_k": 3,
++            "min_similarity": 0.2,
++            "max_sources": 3,
++            "recency_boost_days": 30,
++            "prefer_site_docs_over_tenant_docs": True,
++        },
++        "sources": {
++            "uploaded_docs": True,
++            "shift_reports": True,
++            "weekly_reviews": True,
++            "tasks": True,
++            "forecasts": False,
++            "finance_docs": False,
++        },
++        "handoffs": {
++            "action_hub": {
++                "allow_create_task_from_answer": True,
++                "require_dm_confirm": True,
++                "default_due_date_days": 2,
++            },
++            "knowledge_gap": {
++                "allow_create_candidate": True,
++                "default_owner_role": "GM",
++                "default_due_date_days": 7,
++            },
++        },
++    }
++
++
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTelegramClient,
++        IdentityStore,
++        InMemoryOrgMemoryChunkStore,
++        InMemoryOrgMemoryEmbeddingStore,
++        InMemoryOrgMemoryFeedbackStore,
++        InMemoryOrgMemoryAnswerStore,
++        InMemoryCandidateStore,
++    ]
++):
++    gcs = InMemoryGcsClient()
++    telegram = InMemoryTelegramClient()
++    identity = IdentityStore()
++    chunk_store = InMemoryOrgMemoryChunkStore()
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    embedding_client = InMemoryEmbeddingClient(
++        responses=[
++            EmbeddingResult(
++                vectors=[[1.0, 0.0, 0.0]],
++                model="test-model",
++                vector_dim=3,
++            )
++        ]
++    )
++    retrieval = OrgMemoryRetrievalService(
++        embedding_client=embedding_client,
++        embedding_store=embedding_store,
++        chunk_store=chunk_store,
++    )
++    documents = InMemoryOrgMemoryDocumentStore()
++    feedback_store = InMemoryOrgMemoryFeedbackStore()
++    answer_store = InMemoryOrgMemoryAnswerStore()
++    candidate_store = InMemoryCandidateStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram,
++        identity_store=identity,
++        retrieval_service=retrieval,
++        document_store=documents,
++        gcs=gcs,
++        config_provider=lambda _tenant_id, _site_id: _org_memory_config(),
++        llm_client=None,
++        answer_store=answer_store,
++        feedback_store=feedback_store,
++        candidate_store=candidate_store,
++    )
++    handler = TelegramWebhookHandler(
++        settings=TelegramWebhookSettings(
++            secret_token="secret",
++            raw_bucket="raw-bucket",
++            attachments_bucket="attachments-bucket",
++        ),
++        gcs=gcs,
++        idempotency=IdempotencyStore(),
++        source_messages=InMemorySourceMessageStore(),
++        identity_store=identity,
++        chat_bindings=InMemoryChatBindingStore(),
++        audit_log=InMemoryAuditLogStore(),
++        telegram_client=telegram,
++        org_memory_service=org_memory_service,
++    )
++    return (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        feedback_store,
++        answer_store,
++        candidate_store,
++    )
++
++
++def test_org_memory_feedback_buttons_and_storage() -> None:
++    (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        feedback_store,
++        _answer_store,
++        _candidate_store,
++    ) = _build_handler()
++    _seed_identity(identity)
++
++    chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
++    chunk_store.add(chunk)
++    embedding_store.add(_embedding(chunk))
++
++    update = _telegram_update(100, 200, "/ask Where is the SOP?")
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert message.reply_markup is not None
++    labels = [btn.text for row in message.reply_markup for btn in row]
++    assert labels == ["Helpful", "Not helpful", "Create knowledge gap", "Create task"]
++
++    helpful_btn = message.reply_markup[0][0]
++    callback_update = _callback_update(
++        101,
++        "cb-1",
++        helpful_btn.callback_data,
++        message_id=int(message.message_id),
++    )
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    feedback = feedback_store.list_all()
++    assert len(feedback) == 1
++    record = feedback[0]
++    assert record.answer_id == helpful_btn.callback_data.split(":")[-1]
++    assert record.is_helpful is True
++
++
++def test_org_memory_knowledge_gap_candidate_created() -> None:
++    (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        _feedback_store,
++        _answer_store,
++        candidate_store,
++    ) = _build_handler()
++    _seed_identity(identity)
++
++    chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
++    chunk_store.add(chunk)
++    embedding_store.add(_embedding(chunk))
++
++    update = _telegram_update(200, 300, "/ask Where is the SOP?")
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=update,
++        secret_token="secret",
++    )
++
++    message = telegram.list_sent()[0]
++    create_gap_btn = next(
++        btn
++        for row in (message.reply_markup or [])
++        for btn in row
++        if btn.text == "Create knowledge gap"
++    )
++    callback_update = _callback_update(
++        201,
++        "cb-2",
++        create_gap_btn.callback_data,
++        message_id=int(message.message_id),
++    )
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    candidates = candidate_store.list_all()
++    assert len(candidates) == 1
++    candidate = candidates[0]
++    assert candidate.source_type == "org_memory_knowledge_gap"
++    assert candidate.source_record_id == create_gap_btn.callback_data.split(":")[-1]
++    summary = candidate.candidate_task_json["summary"]
++    assert "Question:" in summary
++    assert "Where is the SOP?" in summary
++    assert "Evidence:" in summary
++    assert "Always sanitize" in summary
+
+
+
+thinking
+**Handling post-commit run log update**
+
+The run log is modified after committing, so to keep a clean tree and include all changes, I'll stage the update and create a new commit—avoiding amending since it's not requested.
+thinking
+**Verifying changes before committing**
+
+I'll inspect the diff of the updated files to confirm what's changed before creating the new conventional commit.
+exec
+/bin/zsh -lc 'git diff -- .ralph/runs/run-20260201-005830-94467-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 77ms:
+diff --git a/.ralph/runs/run-20260201-005830-94467-iter-1.log b/.ralph/runs/run-20260201-005830-94467-iter-1.log
+index 3186aad..84034a1 100644
+--- a/.ralph/runs/run-20260201-005830-94467-iter-1.log
++++ b/.ralph/runs/run-20260201-005830-94467-iter-1.log
+@@ -69687,4 +69687,4279 @@ thinking
+ 
+ Checked for untracked dev-browser screenshot removal and accepted changes in run logs and error logs; preparing to stage all changes with `git add -A`.
+ exec
+-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+\ No newline at end of file
++/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 98ms:
++
++file update:
++diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
++index 4d4c4429cd9a4525e3f0ce1fcec9643711056c69..a84f7807bf49e80815bfcfd140edf4697ceb593c
++--- a/hospo_os/action_hub/telegram_inbound.py
+++++ b/hospo_os/action_hub/telegram_inbound.py
++@@ -749,7 +749,19 @@
++             }
++ 
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 4d4c4429cd9a4525e3f0ce1fcec9643711056c69..a84f7807bf49e80815bfcfd140edf4697ceb593c
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -749,7 +749,19 @@
+             }
+ 
+         result: dict[str, Any] | None = None
+-        if isinstance(data, str) and self._confirmation:
++        if isinstance(data, str) and self._org_memory:
++            result = self._org_memory.handle_callback(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                message_id=message_id,
++                callback_data=data,
++            )
++        if (
++            isinstance(data, str)
++            and (result is None or result.get("status") == "ignored")
++            and self._confirmation
++        ):
+             result = self._confirmation.handle_callback(
+                 tenant_id=tenant_id,
+                 actor_id=actor_id,
+@@ -1340,6 +1352,7 @@
+         gcs=gcs,
+         config_provider=get_effective_org_memory_config,
+         llm_client=None,
++        candidate_store=candidate_store,
+     )
+     return TelegramWebhookHandler(
+         settings=settings,
+diff --git a/hospo_os/org_memory/answers.py b/hospo_os/org_memory/answers.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e7efb9f798231d63cbc543212dcac60cd0ced84
+--- /dev/null
++++ b/hospo_os/org_memory/answers.py
+@@ -0,0 +1,47 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from datetime import datetime
++from typing import Any
++
++
++@dataclass(frozen=True)
++class OrgMemoryAnswerRecord:
++    tenant_id: str
++    answer_id: str
++    query_id: str | None
++    site_id: str | None
++    user_id: str
++    channel: str
++    question_text: str
++    answer_text: str | None
++    status: str
++    evidence_summary: str | None
++    evidence_bundle: list[dict[str, Any]] | None
++    created_at: datetime
++    metadata: dict[str, Any] = field(default_factory=dict)
++
++
++class OrgMemoryAnswerStore:
++    def record(self, record: OrgMemoryAnswerRecord) -> None:
++        raise NotImplementedError
++
++    def get(self, tenant_id: str, answer_id: str) -> OrgMemoryAnswerRecord | None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryAnswerRecord]:
++        raise NotImplementedError
++
++
++class InMemoryOrgMemoryAnswerStore(OrgMemoryAnswerStore):
++    def __init__(self) -> None:
++        self._records: dict[tuple[str, str], OrgMemoryAnswerRecord] = {}
++
++    def record(self, record: OrgMemoryAnswerRecord) -> None:
++        self._records[(record.tenant_id, record.answer_id)] = record
++
++    def get(self, tenant_id: str, answer_id: str) -> OrgMemoryAnswerRecord | None:
++        return self._records.get((tenant_id, answer_id))
++
++    def list_all(self) -> list[OrgMemoryAnswerRecord]:
++        return list(self._records.values())
+diff --git a/hospo_os/org_memory/feedback.py b/hospo_os/org_memory/feedback.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d9c4e3dcb7182fcc534a53a6a8791f117864ffa9
+--- /dev/null
++++ b/hospo_os/org_memory/feedback.py
+@@ -0,0 +1,39 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from datetime import datetime
++from typing import Any
++
++
++@dataclass(frozen=True)
++class OrgMemoryFeedbackRecord:
++    tenant_id: str
++    feedback_id: str
++    answer_id: str
++    query_id: str | None
++    created_at: datetime
++    user_id: str
++    channel: str
++    feedback_type: str
++    is_helpful: bool | None
++    feedback_text: str | None
++    metadata: dict[str, Any] = field(default_factory=dict)
++
++
++class OrgMemoryFeedbackStore:
++    def record(self, record: OrgMemoryFeedbackRecord) -> None:
++        raise NotImplementedError
++
++    def list_all(self) -> list[OrgMemoryFeedbackRecord]:
++        raise NotImplementedError
++
++
++class InMemoryOrgMemoryFeedbackStore(OrgMemoryFeedbackStore):
++    def __init__(self) -> None:
++        self._records: list[OrgMemoryFeedbackRecord] = []
++
++    def record(self, record: OrgMemoryFeedbackRecord) -> None:
++        self._records.append(record)
++
++    def list_all(self) -> list[OrgMemoryFeedbackRecord]:
++        return list(self._records)
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a..c845acdc4f2ea4b47659dcb10d2171f5e65552b2
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -2,15 +2,27 @@
+ 
+ import json
+ from dataclasses import dataclass
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ from typing import Any, Callable, Iterable, Mapping
++from uuid import uuid4
+ 
++from hospo_os.action_hub.candidates import Candidate, CandidateStore, new_candidate_id
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import UserContext
+ from hospo_os.llm.gemini import LlmClient, LlmClientError
+ from hospo_os.llm.validator import LlmValidationError, validate_with_repair
++from hospo_os.org_memory.answers import (
++    InMemoryOrgMemoryAnswerStore,
++    OrgMemoryAnswerRecord,
++    OrgMemoryAnswerStore,
++)
+ from hospo_os.org_memory.documents import OrgMemoryDocumentStore, generate_org_memory_signed_url
++from hospo_os.org_memory.feedback import (
++    InMemoryOrgMemoryFeedbackStore,
++    OrgMemoryFeedbackRecord,
++    OrgMemoryFeedbackStore,
++)
+ from hospo_os.org_memory.retrieval import (
+     OrgMemoryRetrievalFilters,
+     OrgMemoryRetrievalService,
+@@ -23,6 +35,7 @@
+ DEFAULT_SIGNED_URL_TTL_SECONDS = 3600
+ DEFAULT_MAX_ANSWER_CHARS = 2200
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
++DEFAULT_FEEDBACK_CHANNEL = "telegram"
+ 
+ SCHEMA_PATH = (
+     Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+@@ -30,6 +43,7 @@
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+ FILTER_KEYS = {"site", "source", "from", "to"}
++ORG_MEMORY_CALLBACK_PREFIX = "org_memory"
+ 
+ SOURCE_FILTER_MAP = {
+     "uploaded_docs": "uploaded_doc",
+@@ -57,6 +71,12 @@
+     "forecast": "forecast_note",
+ }
+ 
++HELPFUL_ACTION = "helpful"
++UNHELPFUL_ACTION = "unhelpful"
++CREATE_GAP_ACTION = "create_gap"
++CREATE_TASK_ACTION = "create_task"
++ORG_MEMORY_CANCEL_ACTION = "cancel"
++
+ 
+ @dataclass(frozen=True)
+ class OrgMemoryAskCommand:
+@@ -107,6 +127,9 @@
+         schema: Mapping[str, Any] | None = None,
+         signed_url_ttl_seconds: int = DEFAULT_SIGNED_URL_TTL_SECONDS,
+         clock: OrgMemoryClock | None = None,
++        answer_store: OrgMemoryAnswerStore | None = None,
++        feedback_store: OrgMemoryFeedbackStore | None = None,
++        candidate_store: CandidateStore | None = None,
+     ) -> None:
+         self._telegram = telegram_client
+         self._identity_store = identity_store
+@@ -118,6 +141,9 @@
+         self._schema = dict(schema) if schema is not None else load_llm_answer_schema()
+         self._signed_url_ttl_seconds = signed_url_ttl_seconds
+         self._clock = clock or OrgMemoryClock()
++        self._answer_store = answer_store or InMemoryOrgMemoryAnswerStore()
++        self._feedback_store = feedback_store or InMemoryOrgMemoryFeedbackStore()
++        self._candidate_store = candidate_store
+ 
+     def handle_command(
+         self,
+@@ -194,43 +220,238 @@
+             config=config,
+             now=now,
+         )
++        answer_id = uuid4().hex
++        query_id = result.retrieval_id
+ 
+         max_sources = _safe_max_sources(config, len(result.results))
+         evidence = self._build_evidence(result.results, tenant_id, max_sources)
++        evidence_summary = _build_evidence_summary(evidence)
++        evidence_bundle = _build_evidence_bundle(evidence)
+         if not evidence:
+-            self._send_no_evidence(chat_id or actor_id)
+-            return {"status": "no_evidence", "evidence_count": 0}
++            self._answer_store.record(
++                OrgMemoryAnswerRecord(
++                    tenant_id=tenant_id,
++                    answer_id=answer_id,
++                    query_id=query_id,
++                    site_id=resolved_site_id,
++                    user_id=binding.hospo_user_id,
++                    channel=DEFAULT_FEEDBACK_CHANNEL,
++                    question_text=parsed.query,
++                    answer_text=None,
++                    status="no_evidence",
++                    evidence_summary=evidence_summary,
++                    evidence_bundle=evidence_bundle,
++                    created_at=now,
++                    metadata={"evidence_count": 0},
++                )
++            )
++            self._send_no_evidence(
++                chat_id or actor_id,
++                answer_id=answer_id,
++                config=config,
++            )
++            return {
++                "status": "no_evidence",
++                "evidence_count": 0,
++                "answer_id": answer_id,
++                "query_id": query_id,
++            }
+ 
+         answer = self._build_answer(parsed.query, evidence, config, binding.roles)
++        self._answer_store.record(
++            OrgMemoryAnswerRecord(
++                tenant_id=tenant_id,
++                answer_id=answer_id,
++                query_id=query_id,
++                site_id=resolved_site_id,
++                user_id=binding.hospo_user_id,
++                channel=DEFAULT_FEEDBACK_CHANNEL,
++                question_text=parsed.query,
++                answer_text=answer.text,
++                status="answered",
++                evidence_summary=evidence_summary,
++                evidence_bundle=evidence_bundle,
++                created_at=now,
++                metadata={
++                    "llm_used": answer.llm_used,
++                    "evidence_count": len(evidence),
++                },
++            )
++        )
++        reply_markup = _build_answer_buttons(answer_id, config)
+         self._telegram.send_message(
+             chat_id=chat_id or actor_id,
+             text=answer.text,
++            reply_markup=reply_markup,
+         )
+         return {
+             "status": "answered",
+             "llm_used": answer.llm_used,
+             "evidence_count": len(evidence),
++            "answer_id": answer_id,
++            "query_id": query_id,
+         }
+ 
+-    def _send_no_evidence(self, chat_id: str) -> None:
+-        buttons = [
+-            [
+-                TelegramInlineButton(
+-                    text="Create knowledge gap",
+-                    callback_data="org_memory:create_gap",
+-                ),
+-                TelegramInlineButton(
+-                    text="Create task",
+-                    callback_data="org_memory:create_task",
+-                ),
+-            ],
+-            [
+-                TelegramInlineButton(
+-                    text="Cancel",
+-                    callback_data="org_memory:cancel",
++    def handle_callback(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        message_id: str | None,
++        callback_data: str,
++    ) -> dict[str, Any] | None:
++        if not callback_data:
++            return None
++        parts = callback_data.split(":")
++        if len(parts) < 2 or parts[0] != ORG_MEMORY_CALLBACK_PREFIX:
++            return None
++        action = parts[1].strip()
++        answer_id = parts[2].strip() if len(parts) > 2 else ""
++        if action in {HELPFUL_ACTION, UNHELPFUL_ACTION}:
++            return self._handle_feedback_action(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                answer_id=answer_id,
++                action=action,
++            )
++        if action == CREATE_GAP_ACTION:
++            return self._handle_create_gap_action(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                answer_id=answer_id,
++            )
++        if action == ORG_MEMORY_CANCEL_ACTION:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Cancelled.")
++            return {"status": "cancelled"}
++        if action == CREATE_TASK_ACTION:
++            return {"status": "ignored"}
++        return {"status": "ignored"}
++
++    def _handle_feedback_action(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        answer_id: str,
++        action: str,
++    ) -> dict[str, Any]:
++        if not actor_id:
++            return {"status": "ignored", "reason": "missing_actor"}
++        if not answer_id:
++            return {"status": "invalid", "reason": "missing_answer_id"}
++        try:
++            binding = self._identity_store.require_binding(tenant_id, actor_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
++        answer = self._answer_store.get(tenant_id, answer_id)
++        if not answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Answer not found.")
++            return {"status": "not_found", "answer_id": answer_id}
++        now = self._clock.now()
++        is_helpful = action == HELPFUL_ACTION
++        feedback = OrgMemoryFeedbackRecord(
++            tenant_id=tenant_id,
++            feedback_id=uuid4().hex,
++            answer_id=answer_id,
++            query_id=answer.query_id,
++            created_at=now,
++            user_id=binding.hospo_user_id,
++            channel=DEFAULT_FEEDBACK_CHANNEL,
++            feedback_type=action,
++            is_helpful=is_helpful,
++            feedback_text=None,
++            metadata={
++                "answer_status": answer.status,
++                "site_id": answer.site_id,
++            },
++        )
++        self._feedback_store.record(feedback)
++        if chat_id or actor_id:
++            self._telegram.send_message(
++                chat_id=chat_id or actor_id,
++                text="Thanks for the feedback.",
++            )
++        return {
++            "status": "recorded",
++            "feedback_id": feedback.feedback_id,
++            "answer_id": answer_id,
++        }
++
++    def _handle_create_gap_action(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        answer_id: str,
++    ) -> dict[str, Any]:
++        if not actor_id:
++            return {"status": "ignored", "reason": "missing_actor"}
++        if not answer_id:
++            return {"status": "invalid", "reason": "missing_answer_id"}
++        if self._candidate_store is None:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap handoff is not available.",
++                )
++            return {"status": "disabled", "reason": "missing_candidate_store"}
++        try:
++            binding = self._identity_store.require_binding(tenant_id, actor_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
++        answer = self._answer_store.get(tenant_id, answer_id)
++        if not answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Answer not found.")
++            return {"status": "not_found", "answer_id": answer_id}
++        config = {}
++        if answer.site_id:
++            config = dict(self._config_provider(tenant_id, answer.site_id) or {})
++        settings = _knowledge_gap_settings(config)
++        if not settings.allow_create_candidate:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap handoff is disabled for this site.",
++                )
++            return {"status": "disabled", "reason": "knowledge_gap_disabled"}
++
++        existing = self._candidate_store.find_by_source(
++            tenant_id,
++            source_type="org_memory_knowledge_gap",
++            source_record_id=answer_id,
++        )
++        if existing:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Knowledge gap already logged.",
+                 )
+-            ],
+-        ]
++            return {"status": "exists", "candidate_id": existing.candidate_id}
++
++        now = self._clock.now()
++        candidate = _build_knowledge_gap_candidate(
++            tenant_id=tenant_id,
++            site_id=answer.site_id,
++            answer=answer,
++            created_by_provider_user_id=binding.hospo_user_id,
++            settings=settings,
++            created_at=now,
++        )
++        self._candidate_store.create(candidate)
++        if chat_id or actor_id:
++            self._telegram.send_message(chat_id=chat_id or actor_id, text="Knowledge gap created.")
++        return {"status": "created", "candidate_id": candidate.candidate_id}
++
++    def _send_no_evidence(self, chat_id: str, *, answer_id: str, config: Mapping[str, Any]) -> None:
++        buttons = _build_no_evidence_buttons(answer_id, config)
+         self._telegram.send_message(chat_id=chat_id, text=NO_EVIDENCE_TEXT, reply_markup=buttons)
+ 
+     def _build_evidence(
+@@ -345,6 +566,13 @@
+     max_answer_chars: int
+ 
+ 
++@dataclass(frozen=True)
++class KnowledgeGapSettings:
++    allow_create_candidate: bool
++    default_owner_role: str
++    default_due_date_days: int
++
++
+ def _answer_generation_settings(config: Mapping[str, Any]) -> AnswerGenerationSettings:
+     answer_gen = config.get("answer_generation", {})
+     answer_gen = answer_gen if isinstance(answer_gen, Mapping) else {}
+@@ -362,6 +590,33 @@
+     )
+ 
+ 
++def _knowledge_gap_settings(config: Mapping[str, Any]) -> KnowledgeGapSettings:
++    handoffs = config.get("handoffs", {})
++    if not isinstance(handoffs, Mapping):
++        handoffs = {}
++    gap = handoffs.get("knowledge_gap", {})
++    if not isinstance(gap, Mapping):
++        gap = {}
++    allow_create = bool(gap.get("allow_create_candidate", True))
++    default_owner_role = str(gap.get("default_owner_role") or "GM")
++    default_due_date_days = int(gap.get("default_due_date_days", 7))
++    return KnowledgeGapSettings(
++        allow_create_candidate=allow_create,
++        default_owner_role=default_owner_role,
++        default_due_date_days=default_due_date_days,
++    )
++
++
++def _allow_create_task_from_answer(config: Mapping[str, Any]) -> bool:
++    handoffs = config.get("handoffs", {})
++    if not isinstance(handoffs, Mapping):
++        return True
++    action_hub = handoffs.get("action_hub", {})
++    if not isinstance(action_hub, Mapping):
++        return True
++    return bool(action_hub.get("allow_create_task_from_answer", True))
++
++
+ def _safe_max_sources(config: Mapping[str, Any], fallback: int) -> int:
+     try:
+         settings = RetrievalSettings.from_config(config)
+@@ -370,6 +625,77 @@
+     return max(1, min(settings.max_sources, fallback))
+ 
+ 
++def _build_answer_buttons(
++    answer_id: str,
++    config: Mapping[str, Any],
++) -> list[list[TelegramInlineButton]]:
++    buttons: list[list[TelegramInlineButton]] = [
++        [
++            TelegramInlineButton(
++                text="Helpful",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{HELPFUL_ACTION}:{answer_id}",
++            ),
++            TelegramInlineButton(
++                text="Not helpful",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{UNHELPFUL_ACTION}:{answer_id}",
++            ),
++        ]
++    ]
++    handoff_row: list[TelegramInlineButton] = []
++    if _knowledge_gap_settings(config).allow_create_candidate:
++        handoff_row.append(
++            TelegramInlineButton(
++                text="Create knowledge gap",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_GAP_ACTION}:{answer_id}",
++            )
++        )
++    if _allow_create_task_from_answer(config):
++        handoff_row.append(
++            TelegramInlineButton(
++                text="Create task",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_TASK_ACTION}:{answer_id}",
++            )
++        )
++    if handoff_row:
++        buttons.append(handoff_row)
++    return buttons
++
++
++def _build_no_evidence_buttons(
++    answer_id: str,
++    config: Mapping[str, Any],
++) -> list[list[TelegramInlineButton]]:
++    buttons: list[list[TelegramInlineButton]] = []
++    row: list[TelegramInlineButton] = []
++    if _knowledge_gap_settings(config).allow_create_candidate:
++        row.append(
++            TelegramInlineButton(
++                text="Create knowledge gap",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_GAP_ACTION}:{answer_id}",
++            )
++        )
++    if _allow_create_task_from_answer(config):
++        row.append(
++            TelegramInlineButton(
++                text="Create task",
++                callback_data=f"{ORG_MEMORY_CALLBACK_PREFIX}:{CREATE_TASK_ACTION}:{answer_id}",
++            )
++        )
++    if row:
++        buttons.append(row)
++    buttons.append(
++        [
++            TelegramInlineButton(
++                text="Cancel",
++                callback_data=(
++                    f"{ORG_MEMORY_CALLBACK_PREFIX}:{ORG_MEMORY_CANCEL_ACTION}:{answer_id}"
++                ),
++            )
++        ]
++    )
++    return buttons
++
++
+ def _resolve_site_id(
+     parsed_site_id: str | None,
+     fallback_site_id: str | None,
+@@ -475,6 +801,36 @@
+     return f"{trimmed}…"
+ 
+ 
++def _build_evidence_summary(
++    evidence: list[OrgMemoryEvidence],
++    *,
++    max_items: int = 3,
++) -> str:
++    if not evidence:
++        return "No evidence found."
++    lines: list[str] = []
++    for item in evidence[: max(1, max_items)]:
++        lines.append(f"- {item.title}: {item.excerpt}")
++    return "\n".join(lines)
++
++
++def _build_evidence_bundle(
++    evidence: list[OrgMemoryEvidence],
++) -> list[dict[str, Any]] | None:
++    if not evidence:
++        return None
++    return [
++        {
++            "chunk_id": item.chunk_id,
++            "source_type": item.source_type,
++            "source_id": item.source_id,
++            "title": item.title,
++            "excerpt": item.excerpt,
++        }
++        for item in evidence
++    ]
++
++
+ def _max_output_tokens(max_answer_chars: int) -> int:
+     estimate = max_answer_chars // 4
+     return max(200, min(DEFAULT_MAX_OUTPUT_TOKENS, estimate))
+@@ -656,6 +1012,82 @@
+         return None
+ 
+ 
++def _knowledge_gap_title(question_text: str) -> str:
++    cleaned = " ".join(question_text.strip().split())
++    if not cleaned:
++        return "Knowledge gap reported"
++    if len(cleaned) <= 120:
++        return f"Knowledge gap: {cleaned}"
++    return f"Knowledge gap: {cleaned[:117]}…"
++
++
++def _knowledge_gap_summary(question_text: str, evidence_summary: str | None) -> str:
++    lines = [f"Question: {question_text.strip()}"]
++    if evidence_summary:
++        lines.append("Evidence:")
++        lines.append(evidence_summary)
++    return "\n".join(lines)
++
++
++def _knowledge_gap_due_date(created_at: datetime, days: int) -> str | None:
++    if days <= 0:
++        return None
++    due_date = (created_at + timedelta(days=days)).date()
++    return due_date.isoformat()
++
++
++def _build_knowledge_gap_candidate(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    answer: OrgMemoryAnswerRecord,
++    created_by_provider_user_id: str | None,
++    settings: KnowledgeGapSettings,
++    created_at: datetime,
++) -> Candidate:
++    summary = _knowledge_gap_summary(answer.question_text, answer.evidence_summary)
++    due_date = _knowledge_gap_due_date(created_at, settings.default_due_date_days)
++    candidate_task_json: dict[str, Any] = {
++        "title": _knowledge_gap_title(answer.question_text),
++        "summary": summary,
++        "suggested_severity": "P2",
++        "suggested_assigned_role": settings.default_owner_role,
++        "suggested_due_date": due_date,
++        "confidence": 0.0,
++        "requires_operator_edit": True,
++        "source_text": answer.question_text,
++        "source": {
++            "source_type": "org_memory",
++            "source_record_id": answer.answer_id,
++        },
++        "evidence_excerpt": answer.evidence_summary,
++        "evidence_bundle": {
++            "source_record_ids": [answer.answer_id],
++            "confidence": 0.0,
++        },
++    }
++    return Candidate(
++        tenant_id=tenant_id,
++        candidate_id=new_candidate_id(),
++        site_id=site_id,
++        created_by_provider="org_memory",
++        created_by_provider_user_id=created_by_provider_user_id,
++        source_type="org_memory_knowledge_gap",
++        source_record_id=answer.answer_id,
++        candidate_task_json=candidate_task_json,
++        status="pending_triage",
++        created_at=created_at,
++        updated_at=created_at,
++        resolved_task_id=None,
++        dismissed_reason=None,
++        metadata={
++            "answer_id": answer.answer_id,
++            "query_id": answer.query_id,
++            "question_text": answer.question_text,
++        },
++    )
++
++
+ def _doc_gs_uri(source_type: str, record: Any | None) -> str | None:
+     if source_type != "uploaded_doc" or record is None:
+         return None
+diff --git a/hospo_os/tests/test_org_memory_feedback.py b/hospo_os/tests/test_org_memory_feedback.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..657dc982678507930fdf78b85ea68f79da43a2e2
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_feedback.py
+@@ -0,0 +1,329 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.action_hub.candidates import InMemoryCandidateStore
++from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
++from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
++from hospo_os.action_hub.telegram_inbound import TelegramWebhookHandler, TelegramWebhookSettings
++from hospo_os.audit_log import InMemoryAuditLogStore
++from hospo_os.auth.identity import IdentityStore
++from hospo_os.idempotency.store import IdempotencyStore
++from hospo_os.org_memory.answers import InMemoryOrgMemoryAnswerStore
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore, OrgMemoryChunkRecord
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    EmbeddingResult,
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++    OrgMemoryEmbeddingRecord,
++)
++from hospo_os.org_memory.feedback import InMemoryOrgMemoryFeedbackStore
++from hospo_os.org_memory.retrieval import OrgMemoryRetrievalService
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
++from hospo_os.storage.gcs import InMemoryGcsClient
++from hospo_os.telegram.client import InMemoryTelegramClient
++
++
++def _telegram_update(update_id: int, message_id: int, text: str) -> dict:
++    return {
++        "update_id": update_id,
++        "message": {
++            "message_id": message_id,
++            "date": 1700000000,
++            "chat": {"id": 111, "type": "private"},
++            "from": {"id": 42, "is_bot": False, "first_name": "Alice"},
++            "text": text,
++        },
++    }
++
++
++def _callback_update(update_id: int, callback_id: str, data: str, message_id: int) -> dict:
++    return {
++        "update_id": update_id,
++        "callback_query": {
++            "id": callback_id,
++            "from": {"id": 42, "is_bot": False},
++            "message": {"message_id": message_id, "chat": {"id": 111, "type": "private"}},
++            "data": data,
++        },
++    }
++
++
++def _seed_identity(identity: IdentityStore) -> None:
++    identity.issue_invite(
++        token="invite-token",
++        tenant_id="tenant-1",
++        roles=("GM",),
++        site_ids=("site-1",),
++        created_by="system",
++    )
++    identity.claim_invite("invite-token", "42", "hospo-1")
++
++
++def _chunk(chunk_id: str, text: str) -> OrgMemoryChunkRecord:
++    now = datetime(2026, 1, 10, tzinfo=timezone.utc)
++    return OrgMemoryChunkRecord(
++        tenant_id="tenant-1",
++        chunk_id=chunk_id,
++        doc_id="doc-1",
++        doc_version=1,
++        source_type="uploaded_doc",
++        source_id="doc-1",
++        site_id="site-1",
++        occurred_at=now,
++        chunk_index=0,
++        char_start=0,
++        char_end=len(text),
++        text_excerpt=text,
++        text_hash=f"hash-{chunk_id}",
++        language=None,
++        tags=None,
++        site_scope=("site-1",),
++        allowed_roles=("GM",),
++        created_at=now,
++    )
++
++
++def _embedding(chunk: OrgMemoryChunkRecord) -> OrgMemoryEmbeddingRecord:
++    now = datetime(2026, 1, 10, tzinfo=timezone.utc)
++    return OrgMemoryEmbeddingRecord(
++        tenant_id=chunk.tenant_id,
++        chunk_id=chunk.chunk_id,
++        embedding_model="test-model",
++        vector=(1.0, 0.0, 0.0),
++        vector_dim=3,
++        doc_id=chunk.doc_id,
++        doc_version=chunk.doc_version,
++        source_type=chunk.source_type,
++        source_id=chunk.source_id,
++        site_id=chunk.site_id,
++        status="ready",
++        error_message=None,
++        created_at=now,
++    )
++
++
++def _org_memory_config() -> dict[str, object]:
++    return {
++        "enabled": True,
++        "answer_generation": {
++            "enabled": True,
++            "llm_enabled": False,
++            "require_citations": True,
++            "deny_without_citations": True,
++            "max_answer_chars": 2200,
++        },
++        "retrieval": {
++            "vector_store": "bigquery_vector",
++            "top_k": 3,
++            "min_similarity": 0.2,
++            "max_sources": 3,
++            "recency_boost_days": 30,
++            "prefer_site_docs_over_tenant_docs": True,
++        },
++        "sources": {
++            "uploaded_docs": True,
++            "shift_reports": True,
++            "weekly_reviews": True,
++            "tasks": True,
++            "forecasts": False,
++            "finance_docs": False,
++        },
++        "handoffs": {
++            "action_hub": {
++                "allow_create_task_from_answer": True,
++                "require_dm_confirm": True,
++                "default_due_date_days": 2,
++            },
++            "knowledge_gap": {
++                "allow_create_candidate": True,
++                "default_owner_role": "GM",
++                "default_due_date_days": 7,
++            },
++        },
++    }
++
++
++def _build_handler() -> (
++    tuple[
++        TelegramWebhookHandler,
++        InMemoryTelegramClient,
++        IdentityStore,
++        InMemoryOrgMemoryChunkStore,
++        InMemoryOrgMemoryEmbeddingStore,
++        InMemoryOrgMemoryFeedbackStore,
++        InMemoryOrgMemoryAnswerStore,
++        InMemoryCandidateStore,
++    ]
++):
++    gcs = InMemoryGcsClient()
++    telegram = InMemoryTelegramClient()
++    identity = IdentityStore()
++    chunk_store = InMemoryOrgMemoryChunkStore()
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    embedding_client = InMemoryEmbeddingClient(
++        responses=[
++            EmbeddingResult(
++                vectors=[[1.0, 0.0, 0.0]],
++                model="test-model",
++                vector_dim=3,
++            )
++        ]
++    )
++    retrieval = OrgMemoryRetrievalService(
++        embedding_client=embedding_client,
++        embedding_store=embedding_store,
++        chunk_store=chunk_store,
++    )
++    documents = InMemoryOrgMemoryDocumentStore()
++    feedback_store = InMemoryOrgMemoryFeedbackStore()
++    answer_store = InMemoryOrgMemoryAnswerStore()
++    candidate_store = InMemoryCandidateStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram,
++        identity_store=identity,
++        retrieval_service=retrieval,
++        document_store=documents,
++        gcs=gcs,
++        config_provider=lambda _tenant_id, _site_id: _org_memory_config(),
++        llm_client=None,
++        answer_store=answer_store,
++        feedback_store=feedback_store,
++        candidate_store=candidate_store,
++    )
++    handler = TelegramWebhookHandler(
++        settings=TelegramWebhookSettings(
++            secret_token="secret",
++            raw_bucket="raw-bucket",
++            attachments_bucket="attachments-bucket",
++        ),
++        gcs=gcs,
++        idempotency=IdempotencyStore(),
++        source_messages=InMemorySourceMessageStore(),
++        identity_store=identity,
++        chat_bindings=InMemoryChatBindingStore(),
++        audit_log=InMemoryAuditLogStore(),
++        telegram_client=telegram,
++        org_memory_service=org_memory_service,
++    )
++    return (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        feedback_store,
++        answer_store,
++        candidate_store,
++    )
++
++
++def test_org_memory_feedback_buttons_and_storage() -> None:
++    (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        feedback_store,
++        _answer_store,
++        _candidate_store,
++    ) = _build_handler()
++    _seed_identity(identity)
++
++    chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
++    chunk_store.add(chunk)
++    embedding_store.add(_embedding(chunk))
++
++    update = _telegram_update(100, 200, "/ask Where is the SOP?")
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=update,
++        secret_token="secret",
++    )
++
++    sent = telegram.list_sent()
++    assert len(sent) == 1
++    message = sent[0]
++    assert message.reply_markup is not None
++    labels = [btn.text for row in message.reply_markup for btn in row]
++    assert labels == ["Helpful", "Not helpful", "Create knowledge gap", "Create task"]
++
++    helpful_btn = message.reply_markup[0][0]
++    callback_update = _callback_update(
++        101,
++        "cb-1",
++        helpful_btn.callback_data,
++        message_id=int(message.message_id),
++    )
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    feedback = feedback_store.list_all()
++    assert len(feedback) == 1
++    record = feedback[0]
++    assert record.answer_id == helpful_btn.callback_data.split(":")[-1]
++    assert record.is_helpful is True
++
++
++def test_org_memory_knowledge_gap_candidate_created() -> None:
++    (
++        handler,
++        telegram,
++        identity,
++        chunk_store,
++        embedding_store,
++        _feedback_store,
++        _answer_store,
++        candidate_store,
++    ) = _build_handler()
++    _seed_identity(identity)
++
++    chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
++    chunk_store.add(chunk)
++    embedding_store.add(_embedding(chunk))
++
++    update = _telegram_update(200, 300, "/ask Where is the SOP?")
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=update,
++        secret_token="secret",
++    )
++
++    message = telegram.list_sent()[0]
++    create_gap_btn = next(
++        btn
++        for row in (message.reply_markup or [])
++        for btn in row
++        if btn.text == "Create knowledge gap"
++    )
++    callback_update = _callback_update(
++        201,
++        "cb-2",
++        create_gap_btn.callback_data,
++        message_id=int(message.message_id),
++    )
++    handler.handle_update(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        update=callback_update,
++        secret_token="secret",
++    )
++
++    candidates = candidate_store.list_all()
++    assert len(candidates) == 1
++    candidate = candidates[0]
++    assert candidate.source_type == "org_memory_knowledge_gap"
++    assert candidate.source_record_id == create_gap_btn.callback_data.split(":")[-1]
++    summary = candidate.candidate_task_json["summary"]
++    assert "Question:" in summary
++    assert "Where is the SOP?" in summary
++    assert "Evidence:" in summary
++    assert "Always sanitize" in summary
+
+
+thinking
+**Committing updated run log**
+
+I'm staging the new run log file and committing it with a message to keep the repo clean and reflect recent actions automatically.
+exec
+/bin/zsh -lc 'git add .ralph/runs/run-20260201-005830-94467-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
