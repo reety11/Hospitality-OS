@@ -2230,4 +2230,109 @@ thinking
 
 I'll run one last shell command that stages all changes, commits run log updates with a clear message, then outputs the latest commit hash and subject, and finally checks for a clean working tree—all inside that single call to capture run log updates pre-commit and avoid further modifications afterward.
 exec
-/bin/zsh -lc 'git add -A && git commit -m "chore(ralph): sync run log" -m "Record final run log updates." && git show -s --format="%h %s" HEAD && git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A && git commit -m "chore(ralph): sync run log" -m "Record final run log updates." && git show -s --format="%h %s" HEAD && git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 130ms:
+[main eb7891d] chore(ralph): sync run log
+ 1 file changed, 105 insertions(+), 1 deletion(-)
+eb7891d chore(ralph): sync run log
+file update:
+diff --git a/hospo_os/virtual_controller/bq.py b/hospo_os/virtual_controller/bq.py
+index 03124fea2c54af044b3f8f75b09f83de027b7fcf..0ed36955f81a728f53bce6ae568b84dac4f42c0b
+--- a/hospo_os/virtual_controller/bq.py
++++ b/hospo_os/virtual_controller/bq.py
+@@ -339,8 +339,12 @@
+ 
+ 
+ def virtual_controller_table_ddls(dataset: str) -> dict[str, str]:
+-    return {name: create_table_ddl(table, dataset) for name, table in VIRTUAL_CONTROLLER_TABLES.items()}
++    return {
++        name: create_table_ddl(table, dataset) for name, table in VIRTUAL_CONTROLLER_TABLES.items()
++    }
+ 
+ 
+ def virtual_controller_merge_statements(dataset: str) -> dict[str, str]:
+-    return {name: merge_statement(table, dataset) for name, table in VIRTUAL_CONTROLLER_TABLES.items()}
++    return {
++        name: merge_statement(table, dataset) for name, table in VIRTUAL_CONTROLLER_TABLES.items()
++    }
+
+
+
+thinking
+**Confirming final progress log consistency**
+
+The progress log shows a clean post-commit status and includes the main code commit; updating it with the last two commits isn't necessary, so no further logging or shell commands are needed.
+thinking
+**Summary**
+
+- Added canonical BigQuery table definitions and DDL helpers in `hospo_os/virtual_controller/bq.py`.  
+- Added contract tests validating required fields, dataset naming, and merge key usage in `hospo_os/tests/test_virtual_controller_bq_contracts.py`.  
+- Logged run metadata and progress updates in `.ralph` directory.  
+
+**Tests**  
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`  
+- `./scripts/validate.sh`  
+
+**Review**  
+- Security: Only schema and DDL definitions introduced, no handling of sensitive inputs or secrets.  
+- Performance: Added partitions and clustering configurations without introducing runtime loops.  
+- Regression: All tests passed; existing functionality remains unchanged.  
+
+**Commit**  
+- Latest commit: `eb7891d chore(ralph): sync run log` (captured via `git show -s --format="%h %s" HEAD`).  
+- Post-commit working tree status: clean.  
+
+<promise>COMPLETE</promise>
+codex
+Added canonical Virtual Controller BigQuery table definitions and DDL helpers in `hospo_os/virtual_controller/bq.py`, plus contract tests in `hospo_os/tests/test_virtual_controller_bq_contracts.py`. Logged run metadata updates in `.ralph/activity.log`, `.ralph/progress.md`, and `.ralph/runs/run-20260201-030026-31360-iter-1.log`.
+
+**Tests**
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+**Review**
+- Security: schema/DDL-only changes; no new inputs, secrets, or external calls.
+- Performance: partitions/clusters added; no new runtime hot paths.
+- Regression: existing behavior untouched; tests pass.
+
+**Commit**
+- `eb7891d chore(ralph): sync run log`
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/hospo_os/virtual_controller/bq.py b/hospo_os/virtual_controller/bq.py
+index 03124fea2c54af044b3f8f75b09f83de027b7fcf..0ed36955f81a728f53bce6ae568b84dac4f42c0b
+--- a/hospo_os/virtual_controller/bq.py
++++ b/hospo_os/virtual_controller/bq.py
+@@ -339,8 +339,12 @@
+ 
+ 
+ def virtual_controller_table_ddls(dataset: str) -> dict[str, str]:
+-    return {name: create_table_ddl(table, dataset) for name, table in VIRTUAL_CONTROLLER_TABLES.items()}
++    return {
++        name: create_table_ddl(table, dataset) for name, table in VIRTUAL_CONTROLLER_TABLES.items()
++    }
+ 
+ 
+ def virtual_controller_merge_statements(dataset: str) -> dict[str, str]:
+-    return {name: merge_statement(table, dataset) for name, table in VIRTUAL_CONTROLLER_TABLES.items()}
++    return {
++        name: merge_statement(table, dataset) for name, table in VIRTUAL_CONTROLLER_TABLES.items()
++    }
+
+tokens used
+126,490
+Added canonical Virtual Controller BigQuery table definitions and DDL helpers in `hospo_os/virtual_controller/bq.py`, plus contract tests in `hospo_os/tests/test_virtual_controller_bq_contracts.py`. Logged run metadata updates in `.ralph/activity.log`, `.ralph/progress.md`, and `.ralph/runs/run-20260201-030026-31360-iter-1.log`.
+
+**Tests**
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+**Review**
+- Security: schema/DDL-only changes; no new inputs, secrets, or external calls.
+- Performance: partitions/clusters added; no new runtime hot paths.
+- Regression: existing behavior untouched; tests pass.
+
+**Commit**
+- `eb7891d chore(ralph): sync run log`
+
+<promise>COMPLETE</promise>
