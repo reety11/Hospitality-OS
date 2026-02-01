@@ -23355,4 +23355,3457 @@ thinking
 
 Determined to follow step order strictly by making a first commit for all code, fixtures, and logs, then appending and committing the progress log separately in a second commit referencing the first commit’s hash to satisfy the requirement that all run changes be committed.
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 112ms:
+
+file update:
+diff --git a/docs/schemas/alert.schema.json b/docs/schemas/alert.schema.json
+index e955f7833dbcc3dcb98e38bc9043a8777f8cfaec..53d5d3b7315c353a9e7fbff1711a33f2265c3439
+--- a/docs/schemas/alert.schema.json
++++ b/docs/schemas/alert.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "alert_id",
+     "tenant_id",
+     "site_id",
+@@ -15,6 +16,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "alert_id": {
+       "type": "string"
+     },
+@@ -61,4 +67,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/event_envelope.schema.json b/docs/schemas/event_envelope.schema.json
+index e79b4466452e1bcf527534314145ef6f95a519cd..db63dd7d120cab3ecf1f659f4d9d52dea25619b2
+--- a/docs/schemas/event_envelope.schema.json
++++ b/docs/schemas/event_envelope.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "event_id",
+     "event_type",
+     "occurred_at",
+@@ -16,6 +17,11 @@
+     "payload"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "event_id": {
+       "type": "string"
+     },
+@@ -63,4 +69,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/evidence_bundle.schema.json b/docs/schemas/evidence_bundle.schema.json
+index d2d8f2ce0f87e4e8eff56a96adab55d4845fd449..eda7396dd0470b38ca6f2cb3d96c4e4e347019b4
+--- a/docs/schemas/evidence_bundle.schema.json
++++ b/docs/schemas/evidence_bundle.schema.json
+@@ -5,12 +5,18 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "evidence_links",
+     "computed_impact_gbp",
+     "confidence",
+     "recommended_next_step"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "evidence_links": {
+       "type": "array",
+       "items": {
+@@ -108,4 +114,4 @@
+       }
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_header.schema.json b/docs/schemas/invoice_header.schema.json
+index 144d908eab7e39cb8024143047e3def644af89cf..0b0217503a6b9c1c49d49911d487c797eb72bd79
+--- a/docs/schemas/invoice_header.schema.json
++++ b/docs/schemas/invoice_header.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "invoice_id",
+     "tenant_id",
+     "document_id",
+@@ -20,6 +21,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "invoice_id": {
+       "type": "string"
+     },
+@@ -80,4 +86,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_line.schema.json b/docs/schemas/invoice_line.schema.json
+index d6bda8a74b7206020057fe3edbe89f9847b17bf1..7af1601930e20c8a1e49deabec498afd3f72f871
+--- a/docs/schemas/invoice_line.schema.json
++++ b/docs/schemas/invoice_line.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "invoice_id",
+     "line_id",
+@@ -12,6 +13,11 @@
+     "line_total_gbp"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -66,4 +72,4 @@
+       "maximum": 1
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/site_config.schema.json b/docs/schemas/site_config.schema.json
+index bc5cb3f8d5d1c6dc25b5c068b997800aee57f40e..ebec2c9ef1ce8aa84c3cdb47f977a0a35cd4dd9f
+--- a/docs/schemas/site_config.schema.json
++++ b/docs/schemas/site_config.schema.json
+@@ -5,11 +5,17 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "site_id",
+     "service_windows",
+     "covers_source_priority"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "site_id": {
+       "type": "string"
+     },
+@@ -72,4 +78,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/statement_invoice_ref.schema.json b/docs/schemas/statement_invoice_ref.schema.json
+index 08dd1e1d830306402b4e280144268d1d95a99f38..d7324cebfd11c6b41e77122b5715e43ae3abece4
+--- a/docs/schemas/statement_invoice_ref.schema.json
++++ b/docs/schemas/statement_invoice_ref.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "statement_document_id",
+     "supplier_key",
+@@ -13,6 +14,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -47,4 +53,4 @@
+       "type": "string"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/task.schema.json b/docs/schemas/task.schema.json
+index bd437fa7d061d9ada52da80d908fe291a6ae1e22..0cc3da572c93a8ae8a596923f30ba34206728c9b
+--- a/docs/schemas/task.schema.json
++++ b/docs/schemas/task.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "task_id",
+     "tenant_id",
+     "site_id",
+@@ -17,6 +18,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "task_id": {
+       "type": "string"
+     },
+@@ -92,4 +98,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/tenant_config.schema.json b/docs/schemas/tenant_config.schema.json
+index 3f026998fca2c83d72a86b4e95025dfb5fe26678..923941f556ee81fe062ee0b07e7039aa3a8e37c1
+--- a/docs/schemas/tenant_config.schema.json
++++ b/docs/schemas/tenant_config.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "config_version",
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+@@ -12,6 +13,11 @@
+     "notification_policy"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "config_version": {
+       "type": "string"
+     },
+@@ -129,4 +135,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/hospo_os/tests/fixtures/virtual_controller/alert.json b/hospo_os/tests/fixtures/virtual_controller/alert.json
+index 46ac82db7f450f18a5d35305797030e38cae0dcd..052283227fac762d2f78fd10b2009762865b3591
+--- a/hospo_os/tests/fixtures/virtual_controller/alert.json
++++ b/hospo_os/tests/fixtures/virtual_controller/alert.json
+@@ -7,7 +7,7 @@
+   "title": "Overhead spike detected",
+   "summary": "Weekly cleaning supplies spend up 45% vs baseline.",
+   "severity": "P2",
+-  "created_at": "2026-02-01T08:30:00+00:00",
++  "created_at": "2026-02-01T08:30:00Z",
+   "linked_task_id": "task_001",
+   "evidence_bundle": {
+     "schema_version": "0.1",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+index 506caf0261b8901f6e614c9c97d3c6de9c6dfd1c..8ac88bdd2b54edd751656b3650cf92d0a38fa3ed
+--- a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
++++ b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+@@ -2,8 +2,8 @@
+   "schema_version": "0.1",
+   "event_id": "evt_0001",
+   "event_type": "invoice.received",
+-  "occurred_at": "2026-01-31T10:00:00+00:00",
+-  "received_at": "2026-01-31T10:00:05+00:00",
++  "occurred_at": "2026-01-31T10:00:00Z",
++  "received_at": "2026-01-31T10:00:05Z",
+   "tenant_id": "tenant_001",
+   "site_id": "site_001",
+   "source_system": "email_ingest",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+index 03d8b857335c4374f611e482203da0fe058fa7c0..69b5a8e30df45a9c010ed190d1b2f11e43043dc9
+--- a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
++++ b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+@@ -10,7 +10,7 @@
+   "discrepancy_qty": 2.0,
+   "unit_cost_estimate_gbp": 4.5,
+   "estimated_credit_value_gbp": 9.0,
+-  "occurred_at": "2026-01-30T15:30:00+00:00",
++  "occurred_at": "2026-01-30T15:30:00Z",
+   "source_record_id": "grn_record_456",
+   "source_system": "inventory_connector"
+ }
+diff --git a/hospo_os/tests/fixtures/virtual_controller/task.json b/hospo_os/tests/fixtures/virtual_controller/task.json
+index 3ca5d2043e6d3ca3287a0571e9f32489d82c7c0d..f3fd7c99f55e89a333b5e495551d5484e3deb8cb
+--- a/hospo_os/tests/fixtures/virtual_controller/task.json
++++ b/hospo_os/tests/fixtures/virtual_controller/task.json
+@@ -9,9 +9,9 @@
+   "severity": "P1",
+   "status": "open",
+   "assigned_role": "GM",
+-  "due_at": "2026-02-02T12:00:00+00:00",
+-  "created_at": "2026-02-01T09:00:00+00:00",
+-  "updated_at": "2026-02-01T09:15:00+00:00",
++  "due_at": "2026-02-02T12:00:00Z",
++  "created_at": "2026-02-01T09:00:00Z",
++  "updated_at": "2026-02-01T09:15:00Z",
+   "approval_required": true,
+   "approver_roles": [
+     "Owner"
+diff --git a/hospo_os/tests/test_virtual_controller_schemas.py b/hospo_os/tests/test_virtual_controller_schemas.py
+index 1816971bd055654bf776a34535909ccebe177f21..42d3e04bf77b2ca64bfbf1d2dd6363adb50dbffd
+--- a/hospo_os/tests/test_virtual_controller_schemas.py
++++ b/hospo_os/tests/test_virtual_controller_schemas.py
+@@ -12,8 +12,8 @@
+ from hospo_os.config.loader import resolve_schema
+ from hospo_os.virtual_controller.schemas import (
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+diff --git a/hospo_os/virtual_controller/__init__.py b/hospo_os/virtual_controller/__init__.py
+index cc1a15d02f389ab89ff12dd17f9baafaf7b18dae..7c8f7e873d2b3b54ffdf1c376fb8ea40529447ed
+--- a/hospo_os/virtual_controller/__init__.py
++++ b/hospo_os/virtual_controller/__init__.py
+@@ -2,8 +2,8 @@
+ 
+ from .schemas import (  # noqa: F401
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+
+
+thinking
+**Committing schema and model additions**
+
+I'm committing with a concise message highlighting new Pydantic models, JSON schema updates including schema versioning and GRN schema, plus fixtures and tests, referencing story VC-002.
+exec
+/bin/zsh -lc 'git commit -m "$(cat <<'"'EOF'
+feat(schemas): add VC schema models
+
+Add Pydantic models for VC event/task/finance schemas.
+Update JSON schemas with schema_version fields and add GRN discrepancy schema.
+Add fixtures and round-trip tests for schema validation.
+
+Reference: VC-002
+EOF
+)\"" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 134ms:
+[main d3379dd] feat(schemas): add VC schema models
+ 32 files changed, 24384 insertions(+), 14 deletions(-)
+ create mode 100644 .ralph/.tmp/prompt-20260201-024010-21064-1.md
+ create mode 100644 .ralph/.tmp/story-20260201-024010-21064-1.json
+ create mode 100644 .ralph/.tmp/story-20260201-024010-21064-1.md
+ create mode 100644 .ralph/runs/run-20260201-022839-18955-iter-1.md
+ create mode 100644 .ralph/runs/run-20260201-024010-21064-iter-1.log
+ create mode 100644 docs/schemas/grn_discrepancy.schema.json
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/alert.json
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/evidence_bundle.json
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/invoice_header.json
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/invoice_line.json
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/site_config.json
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/statement_invoice_ref.json
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/task.json
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/tenant_config.json
+ create mode 100644 hospo_os/tests/test_virtual_controller_schemas.py
+ create mode 100644 hospo_os/virtual_controller/__init__.py
+file update:
+diff --git a/docs/schemas/alert.schema.json b/docs/schemas/alert.schema.json
+index e955f7833dbcc3dcb98e38bc9043a8777f8cfaec..53d5d3b7315c353a9e7fbff1711a33f2265c3439
+--- a/docs/schemas/alert.schema.json
++++ b/docs/schemas/alert.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "alert_id",
+     "tenant_id",
+     "site_id",
+@@ -15,6 +16,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "alert_id": {
+       "type": "string"
+     },
+@@ -61,4 +67,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/event_envelope.schema.json b/docs/schemas/event_envelope.schema.json
+index e79b4466452e1bcf527534314145ef6f95a519cd..db63dd7d120cab3ecf1f659f4d9d52dea25619b2
+--- a/docs/schemas/event_envelope.schema.json
++++ b/docs/schemas/event_envelope.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "event_id",
+     "event_type",
+     "occurred_at",
+@@ -16,6 +17,11 @@
+     "payload"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "event_id": {
+       "type": "string"
+     },
+@@ -63,4 +69,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/evidence_bundle.schema.json b/docs/schemas/evidence_bundle.schema.json
+index d2d8f2ce0f87e4e8eff56a96adab55d4845fd449..eda7396dd0470b38ca6f2cb3d96c4e4e347019b4
+--- a/docs/schemas/evidence_bundle.schema.json
++++ b/docs/schemas/evidence_bundle.schema.json
+@@ -5,12 +5,18 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "evidence_links",
+     "computed_impact_gbp",
+     "confidence",
+     "recommended_next_step"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "evidence_links": {
+       "type": "array",
+       "items": {
+@@ -108,4 +114,4 @@
+       }
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_header.schema.json b/docs/schemas/invoice_header.schema.json
+index 144d908eab7e39cb8024143047e3def644af89cf..0b0217503a6b9c1c49d49911d487c797eb72bd79
+--- a/docs/schemas/invoice_header.schema.json
++++ b/docs/schemas/invoice_header.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "invoice_id",
+     "tenant_id",
+     "document_id",
+@@ -20,6 +21,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "invoice_id": {
+       "type": "string"
+     },
+@@ -80,4 +86,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_line.schema.json b/docs/schemas/invoice_line.schema.json
+index d6bda8a74b7206020057fe3edbe89f9847b17bf1..7af1601930e20c8a1e49deabec498afd3f72f871
+--- a/docs/schemas/invoice_line.schema.json
++++ b/docs/schemas/invoice_line.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "invoice_id",
+     "line_id",
+@@ -12,6 +13,11 @@
+     "line_total_gbp"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -66,4 +72,4 @@
+       "maximum": 1
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/site_config.schema.json b/docs/schemas/site_config.schema.json
+index bc5cb3f8d5d1c6dc25b5c068b997800aee57f40e..ebec2c9ef1ce8aa84c3cdb47f977a0a35cd4dd9f
+--- a/docs/schemas/site_config.schema.json
++++ b/docs/schemas/site_config.schema.json
+@@ -5,11 +5,17 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "site_id",
+     "service_windows",
+     "covers_source_priority"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "site_id": {
+       "type": "string"
+     },
+@@ -72,4 +78,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/statement_invoice_ref.schema.json b/docs/schemas/statement_invoice_ref.schema.json
+index 08dd1e1d830306402b4e280144268d1d95a99f38..d7324cebfd11c6b41e77122b5715e43ae3abece4
+--- a/docs/schemas/statement_invoice_ref.schema.json
++++ b/docs/schemas/statement_invoice_ref.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "statement_document_id",
+     "supplier_key",
+@@ -13,6 +14,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -47,4 +53,4 @@
+       "type": "string"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/task.schema.json b/docs/schemas/task.schema.json
+index bd437fa7d061d9ada52da80d908fe291a6ae1e22..0cc3da572c93a8ae8a596923f30ba34206728c9b
+--- a/docs/schemas/task.schema.json
++++ b/docs/schemas/task.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "task_id",
+     "tenant_id",
+     "site_id",
+@@ -17,6 +18,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "task_id": {
+       "type": "string"
+     },
+@@ -92,4 +98,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/tenant_config.schema.json b/docs/schemas/tenant_config.schema.json
+index 3f026998fca2c83d72a86b4e95025dfb5fe26678..923941f556ee81fe062ee0b07e7039aa3a8e37c1
+--- a/docs/schemas/tenant_config.schema.json
++++ b/docs/schemas/tenant_config.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "config_version",
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+@@ -12,6 +13,11 @@
+     "notification_policy"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "config_version": {
+       "type": "string"
+     },
+@@ -129,4 +135,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/hospo_os/tests/fixtures/virtual_controller/alert.json b/hospo_os/tests/fixtures/virtual_controller/alert.json
+index 46ac82db7f450f18a5d35305797030e38cae0dcd..052283227fac762d2f78fd10b2009762865b3591
+--- a/hospo_os/tests/fixtures/virtual_controller/alert.json
++++ b/hospo_os/tests/fixtures/virtual_controller/alert.json
+@@ -7,7 +7,7 @@
+   "title": "Overhead spike detected",
+   "summary": "Weekly cleaning supplies spend up 45% vs baseline.",
+   "severity": "P2",
+-  "created_at": "2026-02-01T08:30:00+00:00",
++  "created_at": "2026-02-01T08:30:00Z",
+   "linked_task_id": "task_001",
+   "evidence_bundle": {
+     "schema_version": "0.1",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+index 506caf0261b8901f6e614c9c97d3c6de9c6dfd1c..8ac88bdd2b54edd751656b3650cf92d0a38fa3ed
+--- a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
++++ b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+@@ -2,8 +2,8 @@
+   "schema_version": "0.1",
+   "event_id": "evt_0001",
+   "event_type": "invoice.received",
+-  "occurred_at": "2026-01-31T10:00:00+00:00",
+-  "received_at": "2026-01-31T10:00:05+00:00",
++  "occurred_at": "2026-01-31T10:00:00Z",
++  "received_at": "2026-01-31T10:00:05Z",
+   "tenant_id": "tenant_001",
+   "site_id": "site_001",
+   "source_system": "email_ingest",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+index 03d8b857335c4374f611e482203da0fe058fa7c0..69b5a8e30df45a9c010ed190d1b2f11e43043dc9
+--- a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
++++ b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+@@ -10,7 +10,7 @@
+   "discrepancy_qty": 2.0,
+   "unit_cost_estimate_gbp": 4.5,
+   "estimated_credit_value_gbp": 9.0,
+-  "occurred_at": "2026-01-30T15:30:00+00:00",
++  "occurred_at": "2026-01-30T15:30:00Z",
+   "source_record_id": "grn_record_456",
+   "source_system": "inventory_connector"
+ }
+diff --git a/hospo_os/tests/fixtures/virtual_controller/task.json b/hospo_os/tests/fixtures/virtual_controller/task.json
+index 3ca5d2043e6d3ca3287a0571e9f32489d82c7c0d..f3fd7c99f55e89a333b5e495551d5484e3deb8cb
+--- a/hospo_os/tests/fixtures/virtual_controller/task.json
++++ b/hospo_os/tests/fixtures/virtual_controller/task.json
+@@ -9,9 +9,9 @@
+   "severity": "P1",
+   "status": "open",
+   "assigned_role": "GM",
+-  "due_at": "2026-02-02T12:00:00+00:00",
+-  "created_at": "2026-02-01T09:00:00+00:00",
+-  "updated_at": "2026-02-01T09:15:00+00:00",
++  "due_at": "2026-02-02T12:00:00Z",
++  "created_at": "2026-02-01T09:00:00Z",
++  "updated_at": "2026-02-01T09:15:00Z",
+   "approval_required": true,
+   "approver_roles": [
+     "Owner"
+diff --git a/hospo_os/tests/test_virtual_controller_schemas.py b/hospo_os/tests/test_virtual_controller_schemas.py
+index 1816971bd055654bf776a34535909ccebe177f21..42d3e04bf77b2ca64bfbf1d2dd6363adb50dbffd
+--- a/hospo_os/tests/test_virtual_controller_schemas.py
++++ b/hospo_os/tests/test_virtual_controller_schemas.py
+@@ -12,8 +12,8 @@
+ from hospo_os.config.loader import resolve_schema
+ from hospo_os.virtual_controller.schemas import (
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+diff --git a/hospo_os/virtual_controller/__init__.py b/hospo_os/virtual_controller/__init__.py
+index cc1a15d02f389ab89ff12dd17f9baafaf7b18dae..7c8f7e873d2b3b54ffdf1c376fb8ea40529447ed
+--- a/hospo_os/virtual_controller/__init__.py
++++ b/hospo_os/virtual_controller/__init__.py
+@@ -2,8 +2,8 @@
+ 
+ from .schemas import (  # noqa: F401
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+
+
+thinking
+**Capturing commit hash and subject**
+
+The commit includes large .ralph logs, so now I'll run the git show command to capture the commit hash and subject as specified in step 10, doing it after the commit completes.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 58ms:
+d3379dd feat(schemas): add VC schema models
+file update:
+diff --git a/docs/schemas/alert.schema.json b/docs/schemas/alert.schema.json
+index e955f7833dbcc3dcb98e38bc9043a8777f8cfaec..53d5d3b7315c353a9e7fbff1711a33f2265c3439
+--- a/docs/schemas/alert.schema.json
++++ b/docs/schemas/alert.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "alert_id",
+     "tenant_id",
+     "site_id",
+@@ -15,6 +16,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "alert_id": {
+       "type": "string"
+     },
+@@ -61,4 +67,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/event_envelope.schema.json b/docs/schemas/event_envelope.schema.json
+index e79b4466452e1bcf527534314145ef6f95a519cd..db63dd7d120cab3ecf1f659f4d9d52dea25619b2
+--- a/docs/schemas/event_envelope.schema.json
++++ b/docs/schemas/event_envelope.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "event_id",
+     "event_type",
+     "occurred_at",
+@@ -16,6 +17,11 @@
+     "payload"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "event_id": {
+       "type": "string"
+     },
+@@ -63,4 +69,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/evidence_bundle.schema.json b/docs/schemas/evidence_bundle.schema.json
+index d2d8f2ce0f87e4e8eff56a96adab55d4845fd449..eda7396dd0470b38ca6f2cb3d96c4e4e347019b4
+--- a/docs/schemas/evidence_bundle.schema.json
++++ b/docs/schemas/evidence_bundle.schema.json
+@@ -5,12 +5,18 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "evidence_links",
+     "computed_impact_gbp",
+     "confidence",
+     "recommended_next_step"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "evidence_links": {
+       "type": "array",
+       "items": {
+@@ -108,4 +114,4 @@
+       }
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_header.schema.json b/docs/schemas/invoice_header.schema.json
+index 144d908eab7e39cb8024143047e3def644af89cf..0b0217503a6b9c1c49d49911d487c797eb72bd79
+--- a/docs/schemas/invoice_header.schema.json
++++ b/docs/schemas/invoice_header.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "invoice_id",
+     "tenant_id",
+     "document_id",
+@@ -20,6 +21,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "invoice_id": {
+       "type": "string"
+     },
+@@ -80,4 +86,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_line.schema.json b/docs/schemas/invoice_line.schema.json
+index d6bda8a74b7206020057fe3edbe89f9847b17bf1..7af1601930e20c8a1e49deabec498afd3f72f871
+--- a/docs/schemas/invoice_line.schema.json
++++ b/docs/schemas/invoice_line.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "invoice_id",
+     "line_id",
+@@ -12,6 +13,11 @@
+     "line_total_gbp"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -66,4 +72,4 @@
+       "maximum": 1
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/site_config.schema.json b/docs/schemas/site_config.schema.json
+index bc5cb3f8d5d1c6dc25b5c068b997800aee57f40e..ebec2c9ef1ce8aa84c3cdb47f977a0a35cd4dd9f
+--- a/docs/schemas/site_config.schema.json
++++ b/docs/schemas/site_config.schema.json
+@@ -5,11 +5,17 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "site_id",
+     "service_windows",
+     "covers_source_priority"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "site_id": {
+       "type": "string"
+     },
+@@ -72,4 +78,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/statement_invoice_ref.schema.json b/docs/schemas/statement_invoice_ref.schema.json
+index 08dd1e1d830306402b4e280144268d1d95a99f38..d7324cebfd11c6b41e77122b5715e43ae3abece4
+--- a/docs/schemas/statement_invoice_ref.schema.json
++++ b/docs/schemas/statement_invoice_ref.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "statement_document_id",
+     "supplier_key",
+@@ -13,6 +14,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -47,4 +53,4 @@
+       "type": "string"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/task.schema.json b/docs/schemas/task.schema.json
+index bd437fa7d061d9ada52da80d908fe291a6ae1e22..0cc3da572c93a8ae8a596923f30ba34206728c9b
+--- a/docs/schemas/task.schema.json
++++ b/docs/schemas/task.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "task_id",
+     "tenant_id",
+     "site_id",
+@@ -17,6 +18,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "task_id": {
+       "type": "string"
+     },
+@@ -92,4 +98,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/tenant_config.schema.json b/docs/schemas/tenant_config.schema.json
+index 3f026998fca2c83d72a86b4e95025dfb5fe26678..923941f556ee81fe062ee0b07e7039aa3a8e37c1
+--- a/docs/schemas/tenant_config.schema.json
++++ b/docs/schemas/tenant_config.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "config_version",
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+@@ -12,6 +13,11 @@
+     "notification_policy"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "config_version": {
+       "type": "string"
+     },
+@@ -129,4 +135,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/hospo_os/tests/fixtures/virtual_controller/alert.json b/hospo_os/tests/fixtures/virtual_controller/alert.json
+index 46ac82db7f450f18a5d35305797030e38cae0dcd..052283227fac762d2f78fd10b2009762865b3591
+--- a/hospo_os/tests/fixtures/virtual_controller/alert.json
++++ b/hospo_os/tests/fixtures/virtual_controller/alert.json
+@@ -7,7 +7,7 @@
+   "title": "Overhead spike detected",
+   "summary": "Weekly cleaning supplies spend up 45% vs baseline.",
+   "severity": "P2",
+-  "created_at": "2026-02-01T08:30:00+00:00",
++  "created_at": "2026-02-01T08:30:00Z",
+   "linked_task_id": "task_001",
+   "evidence_bundle": {
+     "schema_version": "0.1",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+index 506caf0261b8901f6e614c9c97d3c6de9c6dfd1c..8ac88bdd2b54edd751656b3650cf92d0a38fa3ed
+--- a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
++++ b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+@@ -2,8 +2,8 @@
+   "schema_version": "0.1",
+   "event_id": "evt_0001",
+   "event_type": "invoice.received",
+-  "occurred_at": "2026-01-31T10:00:00+00:00",
+-  "received_at": "2026-01-31T10:00:05+00:00",
++  "occurred_at": "2026-01-31T10:00:00Z",
++  "received_at": "2026-01-31T10:00:05Z",
+   "tenant_id": "tenant_001",
+   "site_id": "site_001",
+   "source_system": "email_ingest",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+index 03d8b857335c4374f611e482203da0fe058fa7c0..69b5a8e30df45a9c010ed190d1b2f11e43043dc9
+--- a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
++++ b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+@@ -10,7 +10,7 @@
+   "discrepancy_qty": 2.0,
+   "unit_cost_estimate_gbp": 4.5,
+   "estimated_credit_value_gbp": 9.0,
+-  "occurred_at": "2026-01-30T15:30:00+00:00",
++  "occurred_at": "2026-01-30T15:30:00Z",
+   "source_record_id": "grn_record_456",
+   "source_system": "inventory_connector"
+ }
+diff --git a/hospo_os/tests/fixtures/virtual_controller/task.json b/hospo_os/tests/fixtures/virtual_controller/task.json
+index 3ca5d2043e6d3ca3287a0571e9f32489d82c7c0d..f3fd7c99f55e89a333b5e495551d5484e3deb8cb
+--- a/hospo_os/tests/fixtures/virtual_controller/task.json
++++ b/hospo_os/tests/fixtures/virtual_controller/task.json
+@@ -9,9 +9,9 @@
+   "severity": "P1",
+   "status": "open",
+   "assigned_role": "GM",
+-  "due_at": "2026-02-02T12:00:00+00:00",
+-  "created_at": "2026-02-01T09:00:00+00:00",
+-  "updated_at": "2026-02-01T09:15:00+00:00",
++  "due_at": "2026-02-02T12:00:00Z",
++  "created_at": "2026-02-01T09:00:00Z",
++  "updated_at": "2026-02-01T09:15:00Z",
+   "approval_required": true,
+   "approver_roles": [
+     "Owner"
+diff --git a/hospo_os/tests/test_virtual_controller_schemas.py b/hospo_os/tests/test_virtual_controller_schemas.py
+index 1816971bd055654bf776a34535909ccebe177f21..42d3e04bf77b2ca64bfbf1d2dd6363adb50dbffd
+--- a/hospo_os/tests/test_virtual_controller_schemas.py
++++ b/hospo_os/tests/test_virtual_controller_schemas.py
+@@ -12,8 +12,8 @@
+ from hospo_os.config.loader import resolve_schema
+ from hospo_os.virtual_controller.schemas import (
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+diff --git a/hospo_os/virtual_controller/__init__.py b/hospo_os/virtual_controller/__init__.py
+index cc1a15d02f389ab89ff12dd17f9baafaf7b18dae..7c8f7e873d2b3b54ffdf1c376fb8ea40529447ed
+--- a/hospo_os/virtual_controller/__init__.py
++++ b/hospo_os/virtual_controller/__init__.py
+@@ -2,8 +2,8 @@
+ 
+ from .schemas import (  # noqa: F401
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+
+
+thinking
+**Checking for remaining git changes**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 59ms:
+ M .ralph/runs/run-20260201-024010-21064-iter-1.log
+file update:
+diff --git a/docs/schemas/alert.schema.json b/docs/schemas/alert.schema.json
+index e955f7833dbcc3dcb98e38bc9043a8777f8cfaec..53d5d3b7315c353a9e7fbff1711a33f2265c3439
+--- a/docs/schemas/alert.schema.json
++++ b/docs/schemas/alert.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "alert_id",
+     "tenant_id",
+     "site_id",
+@@ -15,6 +16,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "alert_id": {
+       "type": "string"
+     },
+@@ -61,4 +67,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/event_envelope.schema.json b/docs/schemas/event_envelope.schema.json
+index e79b4466452e1bcf527534314145ef6f95a519cd..db63dd7d120cab3ecf1f659f4d9d52dea25619b2
+--- a/docs/schemas/event_envelope.schema.json
++++ b/docs/schemas/event_envelope.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "event_id",
+     "event_type",
+     "occurred_at",
+@@ -16,6 +17,11 @@
+     "payload"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "event_id": {
+       "type": "string"
+     },
+@@ -63,4 +69,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/evidence_bundle.schema.json b/docs/schemas/evidence_bundle.schema.json
+index d2d8f2ce0f87e4e8eff56a96adab55d4845fd449..eda7396dd0470b38ca6f2cb3d96c4e4e347019b4
+--- a/docs/schemas/evidence_bundle.schema.json
++++ b/docs/schemas/evidence_bundle.schema.json
+@@ -5,12 +5,18 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "evidence_links",
+     "computed_impact_gbp",
+     "confidence",
+     "recommended_next_step"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "evidence_links": {
+       "type": "array",
+       "items": {
+@@ -108,4 +114,4 @@
+       }
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_header.schema.json b/docs/schemas/invoice_header.schema.json
+index 144d908eab7e39cb8024143047e3def644af89cf..0b0217503a6b9c1c49d49911d487c797eb72bd79
+--- a/docs/schemas/invoice_header.schema.json
++++ b/docs/schemas/invoice_header.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "invoice_id",
+     "tenant_id",
+     "document_id",
+@@ -20,6 +21,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "invoice_id": {
+       "type": "string"
+     },
+@@ -80,4 +86,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_line.schema.json b/docs/schemas/invoice_line.schema.json
+index d6bda8a74b7206020057fe3edbe89f9847b17bf1..7af1601930e20c8a1e49deabec498afd3f72f871
+--- a/docs/schemas/invoice_line.schema.json
++++ b/docs/schemas/invoice_line.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "invoice_id",
+     "line_id",
+@@ -12,6 +13,11 @@
+     "line_total_gbp"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -66,4 +72,4 @@
+       "maximum": 1
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/site_config.schema.json b/docs/schemas/site_config.schema.json
+index bc5cb3f8d5d1c6dc25b5c068b997800aee57f40e..ebec2c9ef1ce8aa84c3cdb47f977a0a35cd4dd9f
+--- a/docs/schemas/site_config.schema.json
++++ b/docs/schemas/site_config.schema.json
+@@ -5,11 +5,17 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "site_id",
+     "service_windows",
+     "covers_source_priority"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "site_id": {
+       "type": "string"
+     },
+@@ -72,4 +78,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/statement_invoice_ref.schema.json b/docs/schemas/statement_invoice_ref.schema.json
+index 08dd1e1d830306402b4e280144268d1d95a99f38..d7324cebfd11c6b41e77122b5715e43ae3abece4
+--- a/docs/schemas/statement_invoice_ref.schema.json
++++ b/docs/schemas/statement_invoice_ref.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "statement_document_id",
+     "supplier_key",
+@@ -13,6 +14,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -47,4 +53,4 @@
+       "type": "string"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/task.schema.json b/docs/schemas/task.schema.json
+index bd437fa7d061d9ada52da80d908fe291a6ae1e22..0cc3da572c93a8ae8a596923f30ba34206728c9b
+--- a/docs/schemas/task.schema.json
++++ b/docs/schemas/task.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "task_id",
+     "tenant_id",
+     "site_id",
+@@ -17,6 +18,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "task_id": {
+       "type": "string"
+     },
+@@ -92,4 +98,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/tenant_config.schema.json b/docs/schemas/tenant_config.schema.json
+index 3f026998fca2c83d72a86b4e95025dfb5fe26678..923941f556ee81fe062ee0b07e7039aa3a8e37c1
+--- a/docs/schemas/tenant_config.schema.json
++++ b/docs/schemas/tenant_config.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "config_version",
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+@@ -12,6 +13,11 @@
+     "notification_policy"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "config_version": {
+       "type": "string"
+     },
+@@ -129,4 +135,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/hospo_os/tests/fixtures/virtual_controller/alert.json b/hospo_os/tests/fixtures/virtual_controller/alert.json
+index 46ac82db7f450f18a5d35305797030e38cae0dcd..052283227fac762d2f78fd10b2009762865b3591
+--- a/hospo_os/tests/fixtures/virtual_controller/alert.json
++++ b/hospo_os/tests/fixtures/virtual_controller/alert.json
+@@ -7,7 +7,7 @@
+   "title": "Overhead spike detected",
+   "summary": "Weekly cleaning supplies spend up 45% vs baseline.",
+   "severity": "P2",
+-  "created_at": "2026-02-01T08:30:00+00:00",
++  "created_at": "2026-02-01T08:30:00Z",
+   "linked_task_id": "task_001",
+   "evidence_bundle": {
+     "schema_version": "0.1",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+index 506caf0261b8901f6e614c9c97d3c6de9c6dfd1c..8ac88bdd2b54edd751656b3650cf92d0a38fa3ed
+--- a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
++++ b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+@@ -2,8 +2,8 @@
+   "schema_version": "0.1",
+   "event_id": "evt_0001",
+   "event_type": "invoice.received",
+-  "occurred_at": "2026-01-31T10:00:00+00:00",
+-  "received_at": "2026-01-31T10:00:05+00:00",
++  "occurred_at": "2026-01-31T10:00:00Z",
++  "received_at": "2026-01-31T10:00:05Z",
+   "tenant_id": "tenant_001",
+   "site_id": "site_001",
+   "source_system": "email_ingest",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+index 03d8b857335c4374f611e482203da0fe058fa7c0..69b5a8e30df45a9c010ed190d1b2f11e43043dc9
+--- a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
++++ b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+@@ -10,7 +10,7 @@
+   "discrepancy_qty": 2.0,
+   "unit_cost_estimate_gbp": 4.5,
+   "estimated_credit_value_gbp": 9.0,
+-  "occurred_at": "2026-01-30T15:30:00+00:00",
++  "occurred_at": "2026-01-30T15:30:00Z",
+   "source_record_id": "grn_record_456",
+   "source_system": "inventory_connector"
+ }
+diff --git a/hospo_os/tests/fixtures/virtual_controller/task.json b/hospo_os/tests/fixtures/virtual_controller/task.json
+index 3ca5d2043e6d3ca3287a0571e9f32489d82c7c0d..f3fd7c99f55e89a333b5e495551d5484e3deb8cb
+--- a/hospo_os/tests/fixtures/virtual_controller/task.json
++++ b/hospo_os/tests/fixtures/virtual_controller/task.json
+@@ -9,9 +9,9 @@
+   "severity": "P1",
+   "status": "open",
+   "assigned_role": "GM",
+-  "due_at": "2026-02-02T12:00:00+00:00",
+-  "created_at": "2026-02-01T09:00:00+00:00",
+-  "updated_at": "2026-02-01T09:15:00+00:00",
++  "due_at": "2026-02-02T12:00:00Z",
++  "created_at": "2026-02-01T09:00:00Z",
++  "updated_at": "2026-02-01T09:15:00Z",
+   "approval_required": true,
+   "approver_roles": [
+     "Owner"
+diff --git a/hospo_os/tests/test_virtual_controller_schemas.py b/hospo_os/tests/test_virtual_controller_schemas.py
+index 1816971bd055654bf776a34535909ccebe177f21..42d3e04bf77b2ca64bfbf1d2dd6363adb50dbffd
+--- a/hospo_os/tests/test_virtual_controller_schemas.py
++++ b/hospo_os/tests/test_virtual_controller_schemas.py
+@@ -12,8 +12,8 @@
+ from hospo_os.config.loader import resolve_schema
+ from hospo_os.virtual_controller.schemas import (
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+diff --git a/hospo_os/virtual_controller/__init__.py b/hospo_os/virtual_controller/__init__.py
+index cc1a15d02f389ab89ff12dd17f9baafaf7b18dae..7c8f7e873d2b3b54ffdf1c376fb8ea40529447ed
+--- a/hospo_os/virtual_controller/__init__.py
++++ b/hospo_os/virtual_controller/__init__.py
+@@ -2,8 +2,8 @@
+ 
+ from .schemas import (  # noqa: F401
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+
+
+thinking
+**Noting run log update and progress log format**
+
+The run log may be appended after commit, requiring staging or committing later; the progress log needs entries appended with current date/time using the specified formatted timestamp.
+exec
+/bin/zsh -lc "date '+%Y-%m-%d %H:%M:%S'" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 90ms:
+2026-02-01 02:57:41
+file update:
+diff --git a/docs/schemas/alert.schema.json b/docs/schemas/alert.schema.json
+index e955f7833dbcc3dcb98e38bc9043a8777f8cfaec..53d5d3b7315c353a9e7fbff1711a33f2265c3439
+--- a/docs/schemas/alert.schema.json
++++ b/docs/schemas/alert.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "alert_id",
+     "tenant_id",
+     "site_id",
+@@ -15,6 +16,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "alert_id": {
+       "type": "string"
+     },
+@@ -61,4 +67,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/event_envelope.schema.json b/docs/schemas/event_envelope.schema.json
+index e79b4466452e1bcf527534314145ef6f95a519cd..db63dd7d120cab3ecf1f659f4d9d52dea25619b2
+--- a/docs/schemas/event_envelope.schema.json
++++ b/docs/schemas/event_envelope.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "event_id",
+     "event_type",
+     "occurred_at",
+@@ -16,6 +17,11 @@
+     "payload"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "event_id": {
+       "type": "string"
+     },
+@@ -63,4 +69,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/evidence_bundle.schema.json b/docs/schemas/evidence_bundle.schema.json
+index d2d8f2ce0f87e4e8eff56a96adab55d4845fd449..eda7396dd0470b38ca6f2cb3d96c4e4e347019b4
+--- a/docs/schemas/evidence_bundle.schema.json
++++ b/docs/schemas/evidence_bundle.schema.json
+@@ -5,12 +5,18 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "evidence_links",
+     "computed_impact_gbp",
+     "confidence",
+     "recommended_next_step"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "evidence_links": {
+       "type": "array",
+       "items": {
+@@ -108,4 +114,4 @@
+       }
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_header.schema.json b/docs/schemas/invoice_header.schema.json
+index 144d908eab7e39cb8024143047e3def644af89cf..0b0217503a6b9c1c49d49911d487c797eb72bd79
+--- a/docs/schemas/invoice_header.schema.json
++++ b/docs/schemas/invoice_header.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "invoice_id",
+     "tenant_id",
+     "document_id",
+@@ -20,6 +21,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "invoice_id": {
+       "type": "string"
+     },
+@@ -80,4 +86,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_line.schema.json b/docs/schemas/invoice_line.schema.json
+index d6bda8a74b7206020057fe3edbe89f9847b17bf1..7af1601930e20c8a1e49deabec498afd3f72f871
+--- a/docs/schemas/invoice_line.schema.json
++++ b/docs/schemas/invoice_line.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "invoice_id",
+     "line_id",
+@@ -12,6 +13,11 @@
+     "line_total_gbp"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -66,4 +72,4 @@
+       "maximum": 1
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/site_config.schema.json b/docs/schemas/site_config.schema.json
+index bc5cb3f8d5d1c6dc25b5c068b997800aee57f40e..ebec2c9ef1ce8aa84c3cdb47f977a0a35cd4dd9f
+--- a/docs/schemas/site_config.schema.json
++++ b/docs/schemas/site_config.schema.json
+@@ -5,11 +5,17 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "site_id",
+     "service_windows",
+     "covers_source_priority"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "site_id": {
+       "type": "string"
+     },
+@@ -72,4 +78,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/statement_invoice_ref.schema.json b/docs/schemas/statement_invoice_ref.schema.json
+index 08dd1e1d830306402b4e280144268d1d95a99f38..d7324cebfd11c6b41e77122b5715e43ae3abece4
+--- a/docs/schemas/statement_invoice_ref.schema.json
++++ b/docs/schemas/statement_invoice_ref.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "statement_document_id",
+     "supplier_key",
+@@ -13,6 +14,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -47,4 +53,4 @@
+       "type": "string"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/task.schema.json b/docs/schemas/task.schema.json
+index bd437fa7d061d9ada52da80d908fe291a6ae1e22..0cc3da572c93a8ae8a596923f30ba34206728c9b
+--- a/docs/schemas/task.schema.json
++++ b/docs/schemas/task.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "task_id",
+     "tenant_id",
+     "site_id",
+@@ -17,6 +18,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "task_id": {
+       "type": "string"
+     },
+@@ -92,4 +98,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/tenant_config.schema.json b/docs/schemas/tenant_config.schema.json
+index 3f026998fca2c83d72a86b4e95025dfb5fe26678..923941f556ee81fe062ee0b07e7039aa3a8e37c1
+--- a/docs/schemas/tenant_config.schema.json
++++ b/docs/schemas/tenant_config.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "config_version",
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+@@ -12,6 +13,11 @@
+     "notification_policy"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "config_version": {
+       "type": "string"
+     },
+@@ -129,4 +135,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/hospo_os/tests/fixtures/virtual_controller/alert.json b/hospo_os/tests/fixtures/virtual_controller/alert.json
+index 46ac82db7f450f18a5d35305797030e38cae0dcd..052283227fac762d2f78fd10b2009762865b3591
+--- a/hospo_os/tests/fixtures/virtual_controller/alert.json
++++ b/hospo_os/tests/fixtures/virtual_controller/alert.json
+@@ -7,7 +7,7 @@
+   "title": "Overhead spike detected",
+   "summary": "Weekly cleaning supplies spend up 45% vs baseline.",
+   "severity": "P2",
+-  "created_at": "2026-02-01T08:30:00+00:00",
++  "created_at": "2026-02-01T08:30:00Z",
+   "linked_task_id": "task_001",
+   "evidence_bundle": {
+     "schema_version": "0.1",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+index 506caf0261b8901f6e614c9c97d3c6de9c6dfd1c..8ac88bdd2b54edd751656b3650cf92d0a38fa3ed
+--- a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
++++ b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+@@ -2,8 +2,8 @@
+   "schema_version": "0.1",
+   "event_id": "evt_0001",
+   "event_type": "invoice.received",
+-  "occurred_at": "2026-01-31T10:00:00+00:00",
+-  "received_at": "2026-01-31T10:00:05+00:00",
++  "occurred_at": "2026-01-31T10:00:00Z",
++  "received_at": "2026-01-31T10:00:05Z",
+   "tenant_id": "tenant_001",
+   "site_id": "site_001",
+   "source_system": "email_ingest",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+index 03d8b857335c4374f611e482203da0fe058fa7c0..69b5a8e30df45a9c010ed190d1b2f11e43043dc9
+--- a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
++++ b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+@@ -10,7 +10,7 @@
+   "discrepancy_qty": 2.0,
+   "unit_cost_estimate_gbp": 4.5,
+   "estimated_credit_value_gbp": 9.0,
+-  "occurred_at": "2026-01-30T15:30:00+00:00",
++  "occurred_at": "2026-01-30T15:30:00Z",
+   "source_record_id": "grn_record_456",
+   "source_system": "inventory_connector"
+ }
+diff --git a/hospo_os/tests/fixtures/virtual_controller/task.json b/hospo_os/tests/fixtures/virtual_controller/task.json
+index 3ca5d2043e6d3ca3287a0571e9f32489d82c7c0d..f3fd7c99f55e89a333b5e495551d5484e3deb8cb
+--- a/hospo_os/tests/fixtures/virtual_controller/task.json
++++ b/hospo_os/tests/fixtures/virtual_controller/task.json
+@@ -9,9 +9,9 @@
+   "severity": "P1",
+   "status": "open",
+   "assigned_role": "GM",
+-  "due_at": "2026-02-02T12:00:00+00:00",
+-  "created_at": "2026-02-01T09:00:00+00:00",
+-  "updated_at": "2026-02-01T09:15:00+00:00",
++  "due_at": "2026-02-02T12:00:00Z",
++  "created_at": "2026-02-01T09:00:00Z",
++  "updated_at": "2026-02-01T09:15:00Z",
+   "approval_required": true,
+   "approver_roles": [
+     "Owner"
+diff --git a/hospo_os/tests/test_virtual_controller_schemas.py b/hospo_os/tests/test_virtual_controller_schemas.py
+index 1816971bd055654bf776a34535909ccebe177f21..42d3e04bf77b2ca64bfbf1d2dd6363adb50dbffd
+--- a/hospo_os/tests/test_virtual_controller_schemas.py
++++ b/hospo_os/tests/test_virtual_controller_schemas.py
+@@ -12,8 +12,8 @@
+ from hospo_os.config.loader import resolve_schema
+ from hospo_os.virtual_controller.schemas import (
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+diff --git a/hospo_os/virtual_controller/__init__.py b/hospo_os/virtual_controller/__init__.py
+index cc1a15d02f389ab89ff12dd17f9baafaf7b18dae..7c8f7e873d2b3b54ffdf1c376fb8ea40529447ed
+--- a/hospo_os/virtual_controller/__init__.py
++++ b/hospo_os/virtual_controller/__init__.py
+@@ -2,8 +2,8 @@
+ 
+ from .schemas import (  # noqa: F401
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+
+
+
+thinking
+**Clarifying progress log timing**
+
+I'm deciding the progress log's post-commit status should reflect the repository state after the first commit but before committing the progress and run logs themselves, to capture accurate status without including the new log changes.
+thinking
+**Deciding progress entry content and timing**
+
+I’m planning to append the progress entry after the second commit so the post-commit status can be set to clean, including the first commit hash and relevant file lists from it, while matching existing progress log formatting for sections like "Files changed," "What was implemented," and "Learnings."
+exec
+/bin/zsh -lc 'tail -n 40 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 55ms:
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented: Added GS-OM-01..05 fixture-backed tests for SOP retrieval/task handoff, recency boost, RBAC finance gating, prompt injection, and knowledge-gap handoff; added org_memory cleanroom gate report generation with cap/log checks.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use LLM stub outputs with citations to assert evidence-only answers.
+  - Gotchas encountered: Task draft evidence bundle wraps citations under evidence_bundle.citations.
+  - Useful context: Cleanroom gate can be executed via python -m hospo_os.org_memory.cleanroom_gate.
+---
+## [2026-02-01 02:38:38] - VC-001: Project scaffold + healthcheck + linting
+Thread: 
+Run: 20260201-022839-18955 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-022839-18955-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-022839-18955-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: aafc9aa feat(config): add core GCP defaults
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+file update:
+diff --git a/docs/schemas/alert.schema.json b/docs/schemas/alert.schema.json
+index e955f7833dbcc3dcb98e38bc9043a8777f8cfaec..53d5d3b7315c353a9e7fbff1711a33f2265c3439
+--- a/docs/schemas/alert.schema.json
++++ b/docs/schemas/alert.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "alert_id",
+     "tenant_id",
+     "site_id",
+@@ -15,6 +16,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "alert_id": {
+       "type": "string"
+     },
+@@ -61,4 +67,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/event_envelope.schema.json b/docs/schemas/event_envelope.schema.json
+index e79b4466452e1bcf527534314145ef6f95a519cd..db63dd7d120cab3ecf1f659f4d9d52dea25619b2
+--- a/docs/schemas/event_envelope.schema.json
++++ b/docs/schemas/event_envelope.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "event_id",
+     "event_type",
+     "occurred_at",
+@@ -16,6 +17,11 @@
+     "payload"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "event_id": {
+       "type": "string"
+     },
+@@ -63,4 +69,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/evidence_bundle.schema.json b/docs/schemas/evidence_bundle.schema.json
+index d2d8f2ce0f87e4e8eff56a96adab55d4845fd449..eda7396dd0470b38ca6f2cb3d96c4e4e347019b4
+--- a/docs/schemas/evidence_bundle.schema.json
++++ b/docs/schemas/evidence_bundle.schema.json
+@@ -5,12 +5,18 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "evidence_links",
+     "computed_impact_gbp",
+     "confidence",
+     "recommended_next_step"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "evidence_links": {
+       "type": "array",
+       "items": {
+@@ -108,4 +114,4 @@
+       }
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_header.schema.json b/docs/schemas/invoice_header.schema.json
+index 144d908eab7e39cb8024143047e3def644af89cf..0b0217503a6b9c1c49d49911d487c797eb72bd79
+--- a/docs/schemas/invoice_header.schema.json
++++ b/docs/schemas/invoice_header.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "invoice_id",
+     "tenant_id",
+     "document_id",
+@@ -20,6 +21,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "invoice_id": {
+       "type": "string"
+     },
+@@ -80,4 +86,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_line.schema.json b/docs/schemas/invoice_line.schema.json
+index d6bda8a74b7206020057fe3edbe89f9847b17bf1..7af1601930e20c8a1e49deabec498afd3f72f871
+--- a/docs/schemas/invoice_line.schema.json
++++ b/docs/schemas/invoice_line.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "invoice_id",
+     "line_id",
+@@ -12,6 +13,11 @@
+     "line_total_gbp"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -66,4 +72,4 @@
+       "maximum": 1
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/site_config.schema.json b/docs/schemas/site_config.schema.json
+index bc5cb3f8d5d1c6dc25b5c068b997800aee57f40e..ebec2c9ef1ce8aa84c3cdb47f977a0a35cd4dd9f
+--- a/docs/schemas/site_config.schema.json
++++ b/docs/schemas/site_config.schema.json
+@@ -5,11 +5,17 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "site_id",
+     "service_windows",
+     "covers_source_priority"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "site_id": {
+       "type": "string"
+     },
+@@ -72,4 +78,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/statement_invoice_ref.schema.json b/docs/schemas/statement_invoice_ref.schema.json
+index 08dd1e1d830306402b4e280144268d1d95a99f38..d7324cebfd11c6b41e77122b5715e43ae3abece4
+--- a/docs/schemas/statement_invoice_ref.schema.json
++++ b/docs/schemas/statement_invoice_ref.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "statement_document_id",
+     "supplier_key",
+@@ -13,6 +14,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -47,4 +53,4 @@
+       "type": "string"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/task.schema.json b/docs/schemas/task.schema.json
+index bd437fa7d061d9ada52da80d908fe291a6ae1e22..0cc3da572c93a8ae8a596923f30ba34206728c9b
+--- a/docs/schemas/task.schema.json
++++ b/docs/schemas/task.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "task_id",
+     "tenant_id",
+     "site_id",
+@@ -17,6 +18,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "task_id": {
+       "type": "string"
+     },
+@@ -92,4 +98,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/tenant_config.schema.json b/docs/schemas/tenant_config.schema.json
+index 3f026998fca2c83d72a86b4e95025dfb5fe26678..923941f556ee81fe062ee0b07e7039aa3a8e37c1
+--- a/docs/schemas/tenant_config.schema.json
++++ b/docs/schemas/tenant_config.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "config_version",
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+@@ -12,6 +13,11 @@
+     "notification_policy"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "config_version": {
+       "type": "string"
+     },
+@@ -129,4 +135,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/hospo_os/tests/fixtures/virtual_controller/alert.json b/hospo_os/tests/fixtures/virtual_controller/alert.json
+index 46ac82db7f450f18a5d35305797030e38cae0dcd..052283227fac762d2f78fd10b2009762865b3591
+--- a/hospo_os/tests/fixtures/virtual_controller/alert.json
++++ b/hospo_os/tests/fixtures/virtual_controller/alert.json
+@@ -7,7 +7,7 @@
+   "title": "Overhead spike detected",
+   "summary": "Weekly cleaning supplies spend up 45% vs baseline.",
+   "severity": "P2",
+-  "created_at": "2026-02-01T08:30:00+00:00",
++  "created_at": "2026-02-01T08:30:00Z",
+   "linked_task_id": "task_001",
+   "evidence_bundle": {
+     "schema_version": "0.1",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+index 506caf0261b8901f6e614c9c97d3c6de9c6dfd1c..8ac88bdd2b54edd751656b3650cf92d0a38fa3ed
+--- a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
++++ b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+@@ -2,8 +2,8 @@
+   "schema_version": "0.1",
+   "event_id": "evt_0001",
+   "event_type": "invoice.received",
+-  "occurred_at": "2026-01-31T10:00:00+00:00",
+-  "received_at": "2026-01-31T10:00:05+00:00",
++  "occurred_at": "2026-01-31T10:00:00Z",
++  "received_at": "2026-01-31T10:00:05Z",
+   "tenant_id": "tenant_001",
+   "site_id": "site_001",
+   "source_system": "email_ingest",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+index 03d8b857335c4374f611e482203da0fe058fa7c0..69b5a8e30df45a9c010ed190d1b2f11e43043dc9
+--- a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
++++ b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+@@ -10,7 +10,7 @@
+   "discrepancy_qty": 2.0,
+   "unit_cost_estimate_gbp": 4.5,
+   "estimated_credit_value_gbp": 9.0,
+-  "occurred_at": "2026-01-30T15:30:00+00:00",
++  "occurred_at": "2026-01-30T15:30:00Z",
+   "source_record_id": "grn_record_456",
+   "source_system": "inventory_connector"
+ }
+diff --git a/hospo_os/tests/fixtures/virtual_controller/task.json b/hospo_os/tests/fixtures/virtual_controller/task.json
+index 3ca5d2043e6d3ca3287a0571e9f32489d82c7c0d..f3fd7c99f55e89a333b5e495551d5484e3deb8cb
+--- a/hospo_os/tests/fixtures/virtual_controller/task.json
++++ b/hospo_os/tests/fixtures/virtual_controller/task.json
+@@ -9,9 +9,9 @@
+   "severity": "P1",
+   "status": "open",
+   "assigned_role": "GM",
+-  "due_at": "2026-02-02T12:00:00+00:00",
+-  "created_at": "2026-02-01T09:00:00+00:00",
+-  "updated_at": "2026-02-01T09:15:00+00:00",
++  "due_at": "2026-02-02T12:00:00Z",
++  "created_at": "2026-02-01T09:00:00Z",
++  "updated_at": "2026-02-01T09:15:00Z",
+   "approval_required": true,
+   "approver_roles": [
+     "Owner"
+diff --git a/hospo_os/tests/test_virtual_controller_schemas.py b/hospo_os/tests/test_virtual_controller_schemas.py
+index 1816971bd055654bf776a34535909ccebe177f21..42d3e04bf77b2ca64bfbf1d2dd6363adb50dbffd
+--- a/hospo_os/tests/test_virtual_controller_schemas.py
++++ b/hospo_os/tests/test_virtual_controller_schemas.py
+@@ -12,8 +12,8 @@
+ from hospo_os.config.loader import resolve_schema
+ from hospo_os.virtual_controller.schemas import (
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+diff --git a/hospo_os/virtual_controller/__init__.py b/hospo_os/virtual_controller/__init__.py
+index cc1a15d02f389ab89ff12dd17f9baafaf7b18dae..7c8f7e873d2b3b54ffdf1c376fb8ea40529447ed
+--- a/hospo_os/virtual_controller/__init__.py
++++ b/hospo_os/virtual_controller/__init__.py
+@@ -2,8 +2,8 @@
+ 
+ from .schemas import (  # noqa: F401
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+
+
+thinking
+**Composing detailed progress entry**
+
+I'm preparing a comprehensive progress entry covering run metadata, commit info, test results, key file changes including logs and schema updates, implemented features like Pydantic VC schema models and versioning, plus relevant learnings about patterns and fixture updates. Next, I'll append this to the progress log file.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-02-01 02:57:41] - VC-002: Canonical Virtual Controller schemas (Pydantic) + JSON Schemas
+Thread: 
+Run: 20260201-024010-21064 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-024010-21064-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-024010-21064-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: d3379dd feat(schemas): add VC schema models
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260201-024010-21064-1.md
+  - .ralph/.tmp/story-20260201-024010-21064-1.json
+  - .ralph/.tmp/story-20260201-024010-21064-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260201-022839-18955-iter-1.log
+  - .ralph/runs/run-20260201-022839-18955-iter-1.md
+  - .ralph/runs/run-20260201-024010-21064-iter-1.log
+  - docs/schemas/alert.schema.json
+  - docs/schemas/event_envelope.schema.json
+  - docs/schemas/evidence_bundle.schema.json
+  - docs/schemas/grn_discrepancy.schema.json
+  - docs/schemas/invoice_header.schema.json
+  - docs/schemas/invoice_line.schema.json
+  - docs/schemas/site_config.schema.json
+  - docs/schemas/statement_invoice_ref.schema.json
+  - docs/schemas/task.schema.json
+  - docs/schemas/tenant_config.schema.json
+  - hospo_os/tests/fixtures/virtual_controller/alert.json
+  - hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+  - hospo_os/tests/fixtures/virtual_controller/evidence_bundle.json
+  - hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+  - hospo_os/tests/fixtures/virtual_controller/invoice_header.json
+  - hospo_os/tests/fixtures/virtual_controller/invoice_line.json
+  - hospo_os/tests/fixtures/virtual_controller/site_config.json
+  - hospo_os/tests/fixtures/virtual_controller/statement_invoice_ref.json
+  - hospo_os/tests/fixtures/virtual_controller/task.json
+  - hospo_os/tests/fixtures/virtual_controller/tenant_config.json
+  - hospo_os/tests/test_virtual_controller_schemas.py
+  - hospo_os/virtual_controller/__init__.py
+  - hospo_os/virtual_controller/schemas.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented
+  - Added Virtual Controller Pydantic models for event, evidence, task, alert, invoice, statement, GRN, and config schemas.
+  - Versioned JSON schemas with schema_version fields and added a GRN discrepancy schema.
+  - Added fixture-backed schema round-trip tests.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use resolve_schema to inline local "'$ref for schema validation.
+  - Gotchas encountered: Pydantic serialises UTC datetimes with Z suffix; fixtures must match.
+  - Useful context: Schema fixtures live under hospo_os/tests/fixtures/virtual_controller.
+---
+EOF' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 51ms:
+
+file update:
+diff --git a/docs/schemas/alert.schema.json b/docs/schemas/alert.schema.json
+index e955f7833dbcc3dcb98e38bc9043a8777f8cfaec..53d5d3b7315c353a9e7fbff1711a33f2265c3439
+--- a/docs/schemas/alert.schema.json
++++ b/docs/schemas/alert.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "alert_id",
+     "tenant_id",
+     "site_id",
+@@ -15,6 +16,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "alert_id": {
+       "type": "string"
+     },
+@@ -61,4 +67,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/event_envelope.schema.json b/docs/schemas/event_envelope.schema.json
+index e79b4466452e1bcf527534314145ef6f95a519cd..db63dd7d120cab3ecf1f659f4d9d52dea25619b2
+--- a/docs/schemas/event_envelope.schema.json
++++ b/docs/schemas/event_envelope.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "event_id",
+     "event_type",
+     "occurred_at",
+@@ -16,6 +17,11 @@
+     "payload"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "event_id": {
+       "type": "string"
+     },
+@@ -63,4 +69,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/evidence_bundle.schema.json b/docs/schemas/evidence_bundle.schema.json
+index d2d8f2ce0f87e4e8eff56a96adab55d4845fd449..eda7396dd0470b38ca6f2cb3d96c4e4e347019b4
+--- a/docs/schemas/evidence_bundle.schema.json
++++ b/docs/schemas/evidence_bundle.schema.json
+@@ -5,12 +5,18 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "evidence_links",
+     "computed_impact_gbp",
+     "confidence",
+     "recommended_next_step"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "evidence_links": {
+       "type": "array",
+       "items": {
+@@ -108,4 +114,4 @@
+       }
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_header.schema.json b/docs/schemas/invoice_header.schema.json
+index 144d908eab7e39cb8024143047e3def644af89cf..0b0217503a6b9c1c49d49911d487c797eb72bd79
+--- a/docs/schemas/invoice_header.schema.json
++++ b/docs/schemas/invoice_header.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "invoice_id",
+     "tenant_id",
+     "document_id",
+@@ -20,6 +21,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "invoice_id": {
+       "type": "string"
+     },
+@@ -80,4 +86,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_line.schema.json b/docs/schemas/invoice_line.schema.json
+index d6bda8a74b7206020057fe3edbe89f9847b17bf1..7af1601930e20c8a1e49deabec498afd3f72f871
+--- a/docs/schemas/invoice_line.schema.json
++++ b/docs/schemas/invoice_line.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "invoice_id",
+     "line_id",
+@@ -12,6 +13,11 @@
+     "line_total_gbp"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -66,4 +72,4 @@
+       "maximum": 1
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/site_config.schema.json b/docs/schemas/site_config.schema.json
+index bc5cb3f8d5d1c6dc25b5c068b997800aee57f40e..ebec2c9ef1ce8aa84c3cdb47f977a0a35cd4dd9f
+--- a/docs/schemas/site_config.schema.json
++++ b/docs/schemas/site_config.schema.json
+@@ -5,11 +5,17 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "site_id",
+     "service_windows",
+     "covers_source_priority"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "site_id": {
+       "type": "string"
+     },
+@@ -72,4 +78,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/statement_invoice_ref.schema.json b/docs/schemas/statement_invoice_ref.schema.json
+index 08dd1e1d830306402b4e280144268d1d95a99f38..d7324cebfd11c6b41e77122b5715e43ae3abece4
+--- a/docs/schemas/statement_invoice_ref.schema.json
++++ b/docs/schemas/statement_invoice_ref.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "statement_document_id",
+     "supplier_key",
+@@ -13,6 +14,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -47,4 +53,4 @@
+       "type": "string"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/task.schema.json b/docs/schemas/task.schema.json
+index bd437fa7d061d9ada52da80d908fe291a6ae1e22..0cc3da572c93a8ae8a596923f30ba34206728c9b
+--- a/docs/schemas/task.schema.json
++++ b/docs/schemas/task.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "task_id",
+     "tenant_id",
+     "site_id",
+@@ -17,6 +18,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "task_id": {
+       "type": "string"
+     },
+@@ -92,4 +98,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/tenant_config.schema.json b/docs/schemas/tenant_config.schema.json
+index 3f026998fca2c83d72a86b4e95025dfb5fe26678..923941f556ee81fe062ee0b07e7039aa3a8e37c1
+--- a/docs/schemas/tenant_config.schema.json
++++ b/docs/schemas/tenant_config.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "config_version",
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+@@ -12,6 +13,11 @@
+     "notification_policy"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "config_version": {
+       "type": "string"
+     },
+@@ -129,4 +135,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/hospo_os/tests/fixtures/virtual_controller/alert.json b/hospo_os/tests/fixtures/virtual_controller/alert.json
+index 46ac82db7f450f18a5d35305797030e38cae0dcd..052283227fac762d2f78fd10b2009762865b3591
+--- a/hospo_os/tests/fixtures/virtual_controller/alert.json
++++ b/hospo_os/tests/fixtures/virtual_controller/alert.json
+@@ -7,7 +7,7 @@
+   "title": "Overhead spike detected",
+   "summary": "Weekly cleaning supplies spend up 45% vs baseline.",
+   "severity": "P2",
+-  "created_at": "2026-02-01T08:30:00+00:00",
++  "created_at": "2026-02-01T08:30:00Z",
+   "linked_task_id": "task_001",
+   "evidence_bundle": {
+     "schema_version": "0.1",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+index 506caf0261b8901f6e614c9c97d3c6de9c6dfd1c..8ac88bdd2b54edd751656b3650cf92d0a38fa3ed
+--- a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
++++ b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+@@ -2,8 +2,8 @@
+   "schema_version": "0.1",
+   "event_id": "evt_0001",
+   "event_type": "invoice.received",
+-  "occurred_at": "2026-01-31T10:00:00+00:00",
+-  "received_at": "2026-01-31T10:00:05+00:00",
++  "occurred_at": "2026-01-31T10:00:00Z",
++  "received_at": "2026-01-31T10:00:05Z",
+   "tenant_id": "tenant_001",
+   "site_id": "site_001",
+   "source_system": "email_ingest",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+index 03d8b857335c4374f611e482203da0fe058fa7c0..69b5a8e30df45a9c010ed190d1b2f11e43043dc9
+--- a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
++++ b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+@@ -10,7 +10,7 @@
+   "discrepancy_qty": 2.0,
+   "unit_cost_estimate_gbp": 4.5,
+   "estimated_credit_value_gbp": 9.0,
+-  "occurred_at": "2026-01-30T15:30:00+00:00",
++  "occurred_at": "2026-01-30T15:30:00Z",
+   "source_record_id": "grn_record_456",
+   "source_system": "inventory_connector"
+ }
+diff --git a/hospo_os/tests/fixtures/virtual_controller/task.json b/hospo_os/tests/fixtures/virtual_controller/task.json
+index 3ca5d2043e6d3ca3287a0571e9f32489d82c7c0d..f3fd7c99f55e89a333b5e495551d5484e3deb8cb
+--- a/hospo_os/tests/fixtures/virtual_controller/task.json
++++ b/hospo_os/tests/fixtures/virtual_controller/task.json
+@@ -9,9 +9,9 @@
+   "severity": "P1",
+   "status": "open",
+   "assigned_role": "GM",
+-  "due_at": "2026-02-02T12:00:00+00:00",
+-  "created_at": "2026-02-01T09:00:00+00:00",
+-  "updated_at": "2026-02-01T09:15:00+00:00",
++  "due_at": "2026-02-02T12:00:00Z",
++  "created_at": "2026-02-01T09:00:00Z",
++  "updated_at": "2026-02-01T09:15:00Z",
+   "approval_required": true,
+   "approver_roles": [
+     "Owner"
+diff --git a/hospo_os/tests/test_virtual_controller_schemas.py b/hospo_os/tests/test_virtual_controller_schemas.py
+index 1816971bd055654bf776a34535909ccebe177f21..42d3e04bf77b2ca64bfbf1d2dd6363adb50dbffd
+--- a/hospo_os/tests/test_virtual_controller_schemas.py
++++ b/hospo_os/tests/test_virtual_controller_schemas.py
+@@ -12,8 +12,8 @@
+ from hospo_os.config.loader import resolve_schema
+ from hospo_os.virtual_controller.schemas import (
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+diff --git a/hospo_os/virtual_controller/__init__.py b/hospo_os/virtual_controller/__init__.py
+index cc1a15d02f389ab89ff12dd17f9baafaf7b18dae..7c8f7e873d2b3b54ffdf1c376fb8ea40529447ed
+--- a/hospo_os/virtual_controller/__init__.py
++++ b/hospo_os/virtual_controller/__init__.py
+@@ -2,8 +2,8 @@
+ 
+ from .schemas import (  # noqa: F401
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+
+
+thinking
+**Planning activity logging**
+
+I'm preparing to add activity logging immediately after updating the progress log to capture relevant state changes.
+exec
+/bin/zsh -lc '/Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph/log-activity.sh "Updated progress log for VC-002"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 54ms:
+
+file update:
+diff --git a/docs/schemas/alert.schema.json b/docs/schemas/alert.schema.json
+index e955f7833dbcc3dcb98e38bc9043a8777f8cfaec..53d5d3b7315c353a9e7fbff1711a33f2265c3439
+--- a/docs/schemas/alert.schema.json
++++ b/docs/schemas/alert.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "alert_id",
+     "tenant_id",
+     "site_id",
+@@ -15,6 +16,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "alert_id": {
+       "type": "string"
+     },
+@@ -61,4 +67,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/event_envelope.schema.json b/docs/schemas/event_envelope.schema.json
+index e79b4466452e1bcf527534314145ef6f95a519cd..db63dd7d120cab3ecf1f659f4d9d52dea25619b2
+--- a/docs/schemas/event_envelope.schema.json
++++ b/docs/schemas/event_envelope.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "event_id",
+     "event_type",
+     "occurred_at",
+@@ -16,6 +17,11 @@
+     "payload"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "event_id": {
+       "type": "string"
+     },
+@@ -63,4 +69,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/evidence_bundle.schema.json b/docs/schemas/evidence_bundle.schema.json
+index d2d8f2ce0f87e4e8eff56a96adab55d4845fd449..eda7396dd0470b38ca6f2cb3d96c4e4e347019b4
+--- a/docs/schemas/evidence_bundle.schema.json
++++ b/docs/schemas/evidence_bundle.schema.json
+@@ -5,12 +5,18 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "evidence_links",
+     "computed_impact_gbp",
+     "confidence",
+     "recommended_next_step"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "evidence_links": {
+       "type": "array",
+       "items": {
+@@ -108,4 +114,4 @@
+       }
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_header.schema.json b/docs/schemas/invoice_header.schema.json
+index 144d908eab7e39cb8024143047e3def644af89cf..0b0217503a6b9c1c49d49911d487c797eb72bd79
+--- a/docs/schemas/invoice_header.schema.json
++++ b/docs/schemas/invoice_header.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "invoice_id",
+     "tenant_id",
+     "document_id",
+@@ -20,6 +21,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "invoice_id": {
+       "type": "string"
+     },
+@@ -80,4 +86,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_line.schema.json b/docs/schemas/invoice_line.schema.json
+index d6bda8a74b7206020057fe3edbe89f9847b17bf1..7af1601930e20c8a1e49deabec498afd3f72f871
+--- a/docs/schemas/invoice_line.schema.json
++++ b/docs/schemas/invoice_line.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "invoice_id",
+     "line_id",
+@@ -12,6 +13,11 @@
+     "line_total_gbp"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -66,4 +72,4 @@
+       "maximum": 1
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/site_config.schema.json b/docs/schemas/site_config.schema.json
+index bc5cb3f8d5d1c6dc25b5c068b997800aee57f40e..ebec2c9ef1ce8aa84c3cdb47f977a0a35cd4dd9f
+--- a/docs/schemas/site_config.schema.json
++++ b/docs/schemas/site_config.schema.json
+@@ -5,11 +5,17 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "site_id",
+     "service_windows",
+     "covers_source_priority"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "site_id": {
+       "type": "string"
+     },
+@@ -72,4 +78,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/statement_invoice_ref.schema.json b/docs/schemas/statement_invoice_ref.schema.json
+index 08dd1e1d830306402b4e280144268d1d95a99f38..d7324cebfd11c6b41e77122b5715e43ae3abece4
+--- a/docs/schemas/statement_invoice_ref.schema.json
++++ b/docs/schemas/statement_invoice_ref.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "statement_document_id",
+     "supplier_key",
+@@ -13,6 +14,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -47,4 +53,4 @@
+       "type": "string"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/task.schema.json b/docs/schemas/task.schema.json
+index bd437fa7d061d9ada52da80d908fe291a6ae1e22..0cc3da572c93a8ae8a596923f30ba34206728c9b
+--- a/docs/schemas/task.schema.json
++++ b/docs/schemas/task.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "task_id",
+     "tenant_id",
+     "site_id",
+@@ -17,6 +18,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "task_id": {
+       "type": "string"
+     },
+@@ -92,4 +98,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/tenant_config.schema.json b/docs/schemas/tenant_config.schema.json
+index 3f026998fca2c83d72a86b4e95025dfb5fe26678..923941f556ee81fe062ee0b07e7039aa3a8e37c1
+--- a/docs/schemas/tenant_config.schema.json
++++ b/docs/schemas/tenant_config.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "config_version",
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+@@ -12,6 +13,11 @@
+     "notification_policy"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "config_version": {
+       "type": "string"
+     },
+@@ -129,4 +135,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/hospo_os/tests/fixtures/virtual_controller/alert.json b/hospo_os/tests/fixtures/virtual_controller/alert.json
+index 46ac82db7f450f18a5d35305797030e38cae0dcd..052283227fac762d2f78fd10b2009762865b3591
+--- a/hospo_os/tests/fixtures/virtual_controller/alert.json
++++ b/hospo_os/tests/fixtures/virtual_controller/alert.json
+@@ -7,7 +7,7 @@
+   "title": "Overhead spike detected",
+   "summary": "Weekly cleaning supplies spend up 45% vs baseline.",
+   "severity": "P2",
+-  "created_at": "2026-02-01T08:30:00+00:00",
++  "created_at": "2026-02-01T08:30:00Z",
+   "linked_task_id": "task_001",
+   "evidence_bundle": {
+     "schema_version": "0.1",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+index 506caf0261b8901f6e614c9c97d3c6de9c6dfd1c..8ac88bdd2b54edd751656b3650cf92d0a38fa3ed
+--- a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
++++ b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+@@ -2,8 +2,8 @@
+   "schema_version": "0.1",
+   "event_id": "evt_0001",
+   "event_type": "invoice.received",
+-  "occurred_at": "2026-01-31T10:00:00+00:00",
+-  "received_at": "2026-01-31T10:00:05+00:00",
++  "occurred_at": "2026-01-31T10:00:00Z",
++  "received_at": "2026-01-31T10:00:05Z",
+   "tenant_id": "tenant_001",
+   "site_id": "site_001",
+   "source_system": "email_ingest",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+index 03d8b857335c4374f611e482203da0fe058fa7c0..69b5a8e30df45a9c010ed190d1b2f11e43043dc9
+--- a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
++++ b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+@@ -10,7 +10,7 @@
+   "discrepancy_qty": 2.0,
+   "unit_cost_estimate_gbp": 4.5,
+   "estimated_credit_value_gbp": 9.0,
+-  "occurred_at": "2026-01-30T15:30:00+00:00",
++  "occurred_at": "2026-01-30T15:30:00Z",
+   "source_record_id": "grn_record_456",
+   "source_system": "inventory_connector"
+ }
+diff --git a/hospo_os/tests/fixtures/virtual_controller/task.json b/hospo_os/tests/fixtures/virtual_controller/task.json
+index 3ca5d2043e6d3ca3287a0571e9f32489d82c7c0d..f3fd7c99f55e89a333b5e495551d5484e3deb8cb
+--- a/hospo_os/tests/fixtures/virtual_controller/task.json
++++ b/hospo_os/tests/fixtures/virtual_controller/task.json
+@@ -9,9 +9,9 @@
+   "severity": "P1",
+   "status": "open",
+   "assigned_role": "GM",
+-  "due_at": "2026-02-02T12:00:00+00:00",
+-  "created_at": "2026-02-01T09:00:00+00:00",
+-  "updated_at": "2026-02-01T09:15:00+00:00",
++  "due_at": "2026-02-02T12:00:00Z",
++  "created_at": "2026-02-01T09:00:00Z",
++  "updated_at": "2026-02-01T09:15:00Z",
+   "approval_required": true,
+   "approver_roles": [
+     "Owner"
+diff --git a/hospo_os/tests/test_virtual_controller_schemas.py b/hospo_os/tests/test_virtual_controller_schemas.py
+index 1816971bd055654bf776a34535909ccebe177f21..42d3e04bf77b2ca64bfbf1d2dd6363adb50dbffd
+--- a/hospo_os/tests/test_virtual_controller_schemas.py
++++ b/hospo_os/tests/test_virtual_controller_schemas.py
+@@ -12,8 +12,8 @@
+ from hospo_os.config.loader import resolve_schema
+ from hospo_os.virtual_controller.schemas import (
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+diff --git a/hospo_os/virtual_controller/__init__.py b/hospo_os/virtual_controller/__init__.py
+index cc1a15d02f389ab89ff12dd17f9baafaf7b18dae..7c8f7e873d2b3b54ffdf1c376fb8ea40529447ed
+--- a/hospo_os/virtual_controller/__init__.py
++++ b/hospo_os/virtual_controller/__init__.py
+@@ -2,8 +2,8 @@
+ 
+ from .schemas import (  # noqa: F401
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+
+
+thinking
+**Preparing second commit**
+
+I'm checking the git status to identify all changes, including the progress log, run log, and activity log, to include them in the second commit.
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260201-024010-21064-iter-1.log
+file update:
+diff --git a/docs/schemas/alert.schema.json b/docs/schemas/alert.schema.json
+index e955f7833dbcc3dcb98e38bc9043a8777f8cfaec..53d5d3b7315c353a9e7fbff1711a33f2265c3439
+--- a/docs/schemas/alert.schema.json
++++ b/docs/schemas/alert.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "alert_id",
+     "tenant_id",
+     "site_id",
+@@ -15,6 +16,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "alert_id": {
+       "type": "string"
+     },
+@@ -61,4 +67,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/event_envelope.schema.json b/docs/schemas/event_envelope.schema.json
+index e79b4466452e1bcf527534314145ef6f95a519cd..db63dd7d120cab3ecf1f659f4d9d52dea25619b2
+--- a/docs/schemas/event_envelope.schema.json
++++ b/docs/schemas/event_envelope.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "event_id",
+     "event_type",
+     "occurred_at",
+@@ -16,6 +17,11 @@
+     "payload"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "event_id": {
+       "type": "string"
+     },
+@@ -63,4 +69,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/evidence_bundle.schema.json b/docs/schemas/evidence_bundle.schema.json
+index d2d8f2ce0f87e4e8eff56a96adab55d4845fd449..eda7396dd0470b38ca6f2cb3d96c4e4e347019b4
+--- a/docs/schemas/evidence_bundle.schema.json
++++ b/docs/schemas/evidence_bundle.schema.json
+@@ -5,12 +5,18 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "evidence_links",
+     "computed_impact_gbp",
+     "confidence",
+     "recommended_next_step"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "evidence_links": {
+       "type": "array",
+       "items": {
+@@ -108,4 +114,4 @@
+       }
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_header.schema.json b/docs/schemas/invoice_header.schema.json
+index 144d908eab7e39cb8024143047e3def644af89cf..0b0217503a6b9c1c49d49911d487c797eb72bd79
+--- a/docs/schemas/invoice_header.schema.json
++++ b/docs/schemas/invoice_header.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "invoice_id",
+     "tenant_id",
+     "document_id",
+@@ -20,6 +21,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "invoice_id": {
+       "type": "string"
+     },
+@@ -80,4 +86,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/invoice_line.schema.json b/docs/schemas/invoice_line.schema.json
+index d6bda8a74b7206020057fe3edbe89f9847b17bf1..7af1601930e20c8a1e49deabec498afd3f72f871
+--- a/docs/schemas/invoice_line.schema.json
++++ b/docs/schemas/invoice_line.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "invoice_id",
+     "line_id",
+@@ -12,6 +13,11 @@
+     "line_total_gbp"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -66,4 +72,4 @@
+       "maximum": 1
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/site_config.schema.json b/docs/schemas/site_config.schema.json
+index bc5cb3f8d5d1c6dc25b5c068b997800aee57f40e..ebec2c9ef1ce8aa84c3cdb47f977a0a35cd4dd9f
+--- a/docs/schemas/site_config.schema.json
++++ b/docs/schemas/site_config.schema.json
+@@ -5,11 +5,17 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "site_id",
+     "service_windows",
+     "covers_source_priority"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "site_id": {
+       "type": "string"
+     },
+@@ -72,4 +78,4 @@
+       ]
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/statement_invoice_ref.schema.json b/docs/schemas/statement_invoice_ref.schema.json
+index 08dd1e1d830306402b4e280144268d1d95a99f38..d7324cebfd11c6b41e77122b5715e43ae3abece4
+--- a/docs/schemas/statement_invoice_ref.schema.json
++++ b/docs/schemas/statement_invoice_ref.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "tenant_id",
+     "statement_document_id",
+     "supplier_key",
+@@ -13,6 +14,11 @@
+     "evidence_gcs_uri"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "tenant_id": {
+       "type": "string"
+     },
+@@ -47,4 +53,4 @@
+       "type": "string"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/task.schema.json b/docs/schemas/task.schema.json
+index bd437fa7d061d9ada52da80d908fe291a6ae1e22..0cc3da572c93a8ae8a596923f30ba34206728c9b
+--- a/docs/schemas/task.schema.json
++++ b/docs/schemas/task.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
++    "schema_version",
+     "task_id",
+     "tenant_id",
+     "site_id",
+@@ -17,6 +18,11 @@
+     "evidence_bundle"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "task_id": {
+       "type": "string"
+     },
+@@ -92,4 +98,4 @@
+       "$ref": "evidence_bundle.schema.json"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/schemas/tenant_config.schema.json b/docs/schemas/tenant_config.schema.json
+index 3f026998fca2c83d72a86b4e95025dfb5fe26678..923941f556ee81fe062ee0b07e7039aa3a8e37c1
+--- a/docs/schemas/tenant_config.schema.json
++++ b/docs/schemas/tenant_config.schema.json
+@@ -5,6 +5,7 @@
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
++    "schema_version",
+     "config_version",
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+@@ -12,6 +13,11 @@
+     "notification_policy"
+   ],
+   "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
+     "config_version": {
+       "type": "string"
+     },
+@@ -129,4 +135,4 @@
+       "type": "object"
+     }
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/hospo_os/tests/fixtures/virtual_controller/alert.json b/hospo_os/tests/fixtures/virtual_controller/alert.json
+index 46ac82db7f450f18a5d35305797030e38cae0dcd..052283227fac762d2f78fd10b2009762865b3591
+--- a/hospo_os/tests/fixtures/virtual_controller/alert.json
++++ b/hospo_os/tests/fixtures/virtual_controller/alert.json
+@@ -7,7 +7,7 @@
+   "title": "Overhead spike detected",
+   "summary": "Weekly cleaning supplies spend up 45% vs baseline.",
+   "severity": "P2",
+-  "created_at": "2026-02-01T08:30:00+00:00",
++  "created_at": "2026-02-01T08:30:00Z",
+   "linked_task_id": "task_001",
+   "evidence_bundle": {
+     "schema_version": "0.1",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+index 506caf0261b8901f6e614c9c97d3c6de9c6dfd1c..8ac88bdd2b54edd751656b3650cf92d0a38fa3ed
+--- a/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
++++ b/hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+@@ -2,8 +2,8 @@
+   "schema_version": "0.1",
+   "event_id": "evt_0001",
+   "event_type": "invoice.received",
+-  "occurred_at": "2026-01-31T10:00:00+00:00",
+-  "received_at": "2026-01-31T10:00:05+00:00",
++  "occurred_at": "2026-01-31T10:00:00Z",
++  "received_at": "2026-01-31T10:00:05Z",
+   "tenant_id": "tenant_001",
+   "site_id": "site_001",
+   "source_system": "email_ingest",
+diff --git a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+index 03d8b857335c4374f611e482203da0fe058fa7c0..69b5a8e30df45a9c010ed190d1b2f11e43043dc9
+--- a/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
++++ b/hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+@@ -10,7 +10,7 @@
+   "discrepancy_qty": 2.0,
+   "unit_cost_estimate_gbp": 4.5,
+   "estimated_credit_value_gbp": 9.0,
+-  "occurred_at": "2026-01-30T15:30:00+00:00",
++  "occurred_at": "2026-01-30T15:30:00Z",
+   "source_record_id": "grn_record_456",
+   "source_system": "inventory_connector"
+ }
+diff --git a/hospo_os/tests/fixtures/virtual_controller/task.json b/hospo_os/tests/fixtures/virtual_controller/task.json
+index 3ca5d2043e6d3ca3287a0571e9f32489d82c7c0d..f3fd7c99f55e89a333b5e495551d5484e3deb8cb
+--- a/hospo_os/tests/fixtures/virtual_controller/task.json
++++ b/hospo_os/tests/fixtures/virtual_controller/task.json
+@@ -9,9 +9,9 @@
+   "severity": "P1",
+   "status": "open",
+   "assigned_role": "GM",
+-  "due_at": "2026-02-02T12:00:00+00:00",
+-  "created_at": "2026-02-01T09:00:00+00:00",
+-  "updated_at": "2026-02-01T09:15:00+00:00",
++  "due_at": "2026-02-02T12:00:00Z",
++  "created_at": "2026-02-01T09:00:00Z",
++  "updated_at": "2026-02-01T09:15:00Z",
+   "approval_required": true,
+   "approver_roles": [
+     "Owner"
+diff --git a/hospo_os/tests/test_virtual_controller_schemas.py b/hospo_os/tests/test_virtual_controller_schemas.py
+index 1816971bd055654bf776a34535909ccebe177f21..42d3e04bf77b2ca64bfbf1d2dd6363adb50dbffd
+--- a/hospo_os/tests/test_virtual_controller_schemas.py
++++ b/hospo_os/tests/test_virtual_controller_schemas.py
+@@ -12,8 +12,8 @@
+ from hospo_os.config.loader import resolve_schema
+ from hospo_os.virtual_controller.schemas import (
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+diff --git a/hospo_os/virtual_controller/__init__.py b/hospo_os/virtual_controller/__init__.py
+index cc1a15d02f389ab89ff12dd17f9baafaf7b18dae..7c8f7e873d2b3b54ffdf1c376fb8ea40529447ed
+--- a/hospo_os/virtual_controller/__init__.py
++++ b/hospo_os/virtual_controller/__init__.py
+@@ -2,8 +2,8 @@
+ 
+ from .schemas import (  # noqa: F401
+     Alert,
++    EventEnvelope,
+     EvidenceBundle,
+-    EventEnvelope,
+     GRNDiscrepancy,
+     InvoiceHeader,
+     InvoiceLine,
+
+
+thinking
+**Preparing to stage changes**
+exec
+/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260201-024010-21064-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1

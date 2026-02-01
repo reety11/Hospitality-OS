@@ -2277,3 +2277,57 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: run logs update on tool calls; stage them last.
   - Useful context: /healthz is defined in hospo_os/app.py.
 ---
+## [2026-02-01 02:57:41] - VC-002: Canonical Virtual Controller schemas (Pydantic) + JSON Schemas
+Thread: 
+Run: 20260201-024010-21064 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-024010-21064-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-024010-21064-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: d3379dd feat(schemas): add VC schema models
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260201-024010-21064-1.md
+  - .ralph/.tmp/story-20260201-024010-21064-1.json
+  - .ralph/.tmp/story-20260201-024010-21064-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260201-022839-18955-iter-1.log
+  - .ralph/runs/run-20260201-022839-18955-iter-1.md
+  - .ralph/runs/run-20260201-024010-21064-iter-1.log
+  - docs/schemas/alert.schema.json
+  - docs/schemas/event_envelope.schema.json
+  - docs/schemas/evidence_bundle.schema.json
+  - docs/schemas/grn_discrepancy.schema.json
+  - docs/schemas/invoice_header.schema.json
+  - docs/schemas/invoice_line.schema.json
+  - docs/schemas/site_config.schema.json
+  - docs/schemas/statement_invoice_ref.schema.json
+  - docs/schemas/task.schema.json
+  - docs/schemas/tenant_config.schema.json
+  - hospo_os/tests/fixtures/virtual_controller/alert.json
+  - hospo_os/tests/fixtures/virtual_controller/event_envelope.json
+  - hospo_os/tests/fixtures/virtual_controller/evidence_bundle.json
+  - hospo_os/tests/fixtures/virtual_controller/grn_discrepancy.json
+  - hospo_os/tests/fixtures/virtual_controller/invoice_header.json
+  - hospo_os/tests/fixtures/virtual_controller/invoice_line.json
+  - hospo_os/tests/fixtures/virtual_controller/site_config.json
+  - hospo_os/tests/fixtures/virtual_controller/statement_invoice_ref.json
+  - hospo_os/tests/fixtures/virtual_controller/task.json
+  - hospo_os/tests/fixtures/virtual_controller/tenant_config.json
+  - hospo_os/tests/test_virtual_controller_schemas.py
+  - hospo_os/virtual_controller/__init__.py
+  - hospo_os/virtual_controller/schemas.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented
+  - Added Virtual Controller Pydantic models for event, evidence, task, alert, invoice, statement, GRN, and config schemas.
+  - Versioned JSON schemas with schema_version fields and added a GRN discrepancy schema.
+  - Added fixture-backed schema round-trip tests.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use resolve_schema to inline local $ref for schema validation.
+  - Gotchas encountered: Pydantic serialises UTC datetimes with Z suffix; fixtures must match.
+  - Useful context: Schema fixtures live under hospo_os/tests/fixtures/virtual_controller.
+---
