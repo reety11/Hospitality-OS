@@ -2467,3 +2467,38 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: validate.sh enforces ruff formatting checks.
   - Useful context: ingest idempotency keys must include tenant, provider message id, and attachment SHA256.
 ---
+## [2026-02-01 04:21:34] - VC-007: Bulk manual upload endpoint + UI (multi-file)
+Thread: 
+Run: 20260201-040027-45595 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-040027-45595-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-040027-45595-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: a43b309 feat(virtual-controller): add bulk upload flow
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .gitignore
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260201-033858-39939-iter-1.log
+  - .ralph/runs/run-20260201-033858-39939-iter-1.md
+  - .ralph/runs/run-20260201-040027-45595-iter-1.log
+  - hospo_os/app.py
+  - hospo_os/auth/rbac.py
+  - hospo_os/tests/test_virtual_controller_manual_upload.py
+  - hospo_os/virtual_controller/manual_upload.py
+  - hospo_os/virtual_controller/upload_ui.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - requirements.txt
+- What was implemented
+  - Added bulk manual upload service to store PDFs in GCS, write ingest/document rows, and emit invoice.received events.
+  - Added dashboard UI and FastAPI endpoints for multi-file uploads with Owner/Finance RBAC enforcement.
+  - Added multipart dependency and tests for the manual upload service and endpoint.
+- **Learnings for future iterations:**
+  - Patterns discovered: starlette UploadFile type is required when parsing request.form().
+  - Gotchas encountered: python-multipart must be installed for multipart form parsing.
+  - Useful context: bulk uploads use a single invoice_ingest_event with per-file idempotency keys.
+---
