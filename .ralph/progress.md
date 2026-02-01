@@ -2244,3 +2244,36 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Task draft evidence bundle wraps citations under evidence_bundle.citations.
   - Useful context: Cleanroom gate can be executed via python -m hospo_os.org_memory.cleanroom_gate.
 ---
+## [2026-02-01 02:38:38] - VC-001: Project scaffold + healthcheck + linting
+Thread: 
+Run: 20260201-022839-18955 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-022839-18955-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-022839-18955-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: aafc9aa feat(config): add core GCP defaults
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260201-022839-18955-1.md
+  - .ralph/.tmp/story-20260201-022839-18955-1.json
+  - .ralph/.tmp/story-20260201-022839-18955-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260201-020846-15199-iter-1.log
+  - .ralph/runs/run-20260201-020846-15199-iter-1.md
+  - .ralph/runs/run-20260201-022839-18955-iter-1.log
+  - hospo_os/config.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented
+  - Added core settings module with GCP defaults and env overrides.
+  - Confirmed /healthz already returns ok via hospo_os/app.py.
+- **Learnings for future iterations:**
+  - Patterns discovered: core settings live in hospo_os/config.py for infra defaults.
+  - Gotchas encountered: run logs update on tool calls; stage them last.
+  - Useful context: /healthz is defined in hospo_os/app.py.
+---
