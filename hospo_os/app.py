@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Any, Mapping
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse
 
 from hospo_os.action_hub.config import get_effective_config
@@ -56,6 +56,13 @@ from hospo_os.onboarding.status_dashboard import (
     render_onboarding_status_page,
     render_tenant_detail_page,
 )
+from hospo_os.virtual_controller.email_ingest import (
+    InboundEmailAttachment,
+    InboundEmailIngestService,
+    InboundEmailPayloadError,
+    build_default_email_ingest_service,
+    parse_inbound_email_payload,
+)
 
 
 def _require_str(payload: Mapping[str, Any], field: str) -> str:
@@ -92,6 +99,7 @@ def create_app(
     cadence_prompt_log_store: CadencePromptLogStore | None = None,
     onboarding_service: OnboardingService | None = None,
     gate_runner: CleanroomGateRunner | None = None,
+    email_ingest_service: InboundEmailIngestService | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Hospo-OS", version="0.1.0")
     handler = telegram_handler or build_default_telegram_handler()
@@ -150,6 +158,8 @@ def create_app(
         connector_status_store = getattr(resolved_gate_runner, "_connector_status_store", None)
     app.state.onboarding_service = resolved_onboarding_service
     app.state.onboarding_connector_status_store = connector_status_store
+    resolved_email_ingest_service = email_ingest_service or build_default_email_ingest_service()
+    app.state.email_ingest_service = resolved_email_ingest_service
     onboarding_telegram = getattr(handler, "_onboarding_service", None)
     onboarding_mapping = getattr(onboarding_telegram, "_xero_mapping", None)
     clarification_store = getattr(onboarding_mapping, "_clarifications", None)
@@ -265,6 +275,56 @@ def create_app(
                     payload={"reason": "unhandled_exception"},
                 )
             raise
+
+    @app.post("/integrations/email/webhook")
+    async def inbound_email_webhook(
+        request: Request,
+        tenant_id: str,
+        site_id: str | None = None,
+    ) -> dict:
+        raw_payload = await request.body()
+        content_type = request.headers.get("content-type", "")
+        try:
+            if "multipart/form-data" in content_type:
+                form = await request.form()
+                fields: dict[str, Any] = {}
+                attachments: list[InboundEmailAttachment] = []
+                for key, value in form.multi_items():
+                    if isinstance(value, UploadFile):
+                        data = await value.read()
+                        attachments.append(
+                            InboundEmailAttachment(
+                                attachment_id=key,
+                                file_name=value.filename,
+                                content_type=value.content_type or "application/octet-stream",
+                                data=data,
+                            )
+                        )
+                    else:
+                        fields[key] = value
+                payload = parse_inbound_email_payload(
+                    fields,
+                    raw_payload=raw_payload,
+                    raw_content_type=content_type,
+                    attachments=attachments,
+                )
+            else:
+                json_payload = await request.json()
+                if not isinstance(json_payload, dict):
+                    raise InboundEmailPayloadError("Payload must be a JSON object")
+                payload = parse_inbound_email_payload(
+                    json_payload,
+                    raw_payload=raw_payload,
+                    raw_content_type=content_type,
+                )
+            result = resolved_email_ingest_service.ingest(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                payload=payload,
+            )
+            return result.as_dict()
+        except InboundEmailPayloadError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/action_hub/metrics")
     def action_hub_metrics(tenant_id: str, site_id: str | None = None) -> dict:
