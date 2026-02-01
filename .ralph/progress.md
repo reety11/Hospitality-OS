@@ -2538,3 +2538,35 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: validate.sh enforces a 100 character line limit via ruff.
   - Useful context: invoice_documents now store document_type + classification_confidence at ingest time.
 ---
+## [2026-02-01 04:58:31] - VC-009: Invoice & credit note extraction pipeline (header + line items) with validation
+Thread: 
+Run: 20260201-044107-56309 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-044107-56309-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-044107-56309-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: eca4e24 feat(virtual-controller): add invoice extraction
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260201-042553-52923-iter-1.log
+  - .ralph/runs/run-20260201-042553-52923-iter-1.md
+  - .ralph/runs/run-20260201-044107-56309-iter-1.log
+  - docs/schemas/virtual_controller_invoice_extract.schema.json
+  - hospo_os/tests/test_virtual_controller_invoice_extraction.py
+  - hospo_os/virtual_controller/invoice_extraction.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented
+  - Added invoice extraction pipeline with Document AI parser preference and Gemini fallback guarded by JSON schema validation.
+  - Added deterministic validation for totals/lines/VAT and review task creation on mismatch/low confidence.
+  - Persisted invoice headers/lines on success, emitted invoice.processed, and added schema + tests.
+- **Learnings for future iterations:**
+  - Patterns discovered: keep extraction adapters isolated and validate with schema + deterministic checks.
+  - Gotchas encountered: ruff enforces formatting (line length + format) in validate.sh.
+  - Useful context: invoice extraction creates review_needed tasks with evidence bundles when validation fails.
+---
