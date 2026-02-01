@@ -1989,3 +1989,43 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: ruff E501 triggers on long f-strings; wrap in parentheses.
   - Useful context: extraction errors should flip document status and emit failure events.
 ---
+## [2026-02-01 00:16:36] - OM-006: Embedding job runner with cost caps + logging
+Thread: 
+Run: 20260131-172812-81760 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-172812-81760-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260131-172812-81760-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: f03af70 feat(org-memory): enforce embedding caps logging
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest -k org_memory_embeddings -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260131-141239-79148-1.md
+  - .ralph/.tmp/prompt-20260131-172812-81760-1.md
+  - .ralph/.tmp/story-20260131-141239-79148-1.json
+  - .ralph/.tmp/story-20260131-141239-79148-1.md
+  - .ralph/.tmp/story-20260131-172812-81760-1.json
+  - .ralph/.tmp/story-20260131-172812-81760-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260131-133225-74934-iter-1.log
+  - .ralph/runs/run-20260131-133225-74934-iter-1.md
+  - .ralph/runs/run-20260131-141239-79148-iter-1.log
+  - .ralph/runs/run-20260131-141239-79148-iter-1.md
+  - .ralph/runs/run-20260131-172812-81760-iter-1.log
+  - hospo_os/org_memory/embeddings.py
+  - hospo_os/tests/test_org_memory_embeddings.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented
+  - Enforced embedding caps using attempted counts, added hard-stop behavior, and recorded run logs.
+  - Validated embedding responses (model/vector_dim/vector count) with failure records.
+  - Added embedding runner tests for batching, qps, caps, and validation failures.
+- **Learnings for future iterations:**
+  - Patterns discovered: use run logs to capture batch stats for cost audits.
+  - Gotchas encountered: ruff format checks require running `ruff format` for new tests.
+  - Useful context: count failed embeddings toward caps to avoid runaway retries.
+---
