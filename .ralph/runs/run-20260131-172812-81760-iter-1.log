@@ -11179,4 +11179,1267 @@ thinking
 
 I'm preparing a concise commit message under 50 characters using `feat(org-memory)` scope that reflects embedding caps, logging, and tests, with a structured body referencing story OM-006 before staging all changes.
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 90ms:
+
+file update:
+diff --git a/hospo_os/org_memory/embeddings.py b/hospo_os/org_memory/embeddings.py
+index 08cfbaf269397ebd18f8d63948519048847e24c3..2985a1815b6e4f4945e79db0621b7773c59b874f
+--- a/hospo_os/org_memory/embeddings.py
++++ b/hospo_os/org_memory/embeddings.py
+@@ -3,7 +3,7 @@
+ import time
+ from dataclasses import dataclass
+ from datetime import date, datetime, timezone
+-from typing import Iterable, Mapping, Sequence
++from typing import Mapping, Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.org_memory.chunking import OrgMemoryChunkRecord
+@@ -42,10 +42,7 @@
+         self.requests.append(list(texts))
+         if self._responses:
+             return self._responses.pop(0)
+-        vectors = [
+-            [float(index) for index in range(self._default_vector_dim)]
+-            for _ in texts
+-        ]
++        vectors = [[float(index) for index in range(self._default_vector_dim)] for _ in texts]
+         return EmbeddingResult(
+             vectors=vectors,
+             model=self._default_model,
+@@ -330,7 +327,7 @@
+         self._embedding_client = embedding_client
+         self._embedding_store = embedding_store
+         self._usage_store = usage_store
+-        self._run_store = run_store
++        self._run_store = run_store or InMemoryOrgMemoryEmbeddingRunStore()
+         self._clock = clock or EmbeddingClock()
+ 
+     def run(
+@@ -376,9 +373,7 @@
+         pending_chunks = [
+             chunk
+             for chunk in chunks
+-            if not self._embedding_store.has_embedding(
+-                tenant_id, chunk.chunk_id, settings.model
+-            )
++            if not self._embedding_store.has_embedding(tenant_id, chunk.chunk_id, settings.model)
+         ]
+         current_batch: list[OrgMemoryChunkRecord] = []
+         stop_after_batch = False
+@@ -419,7 +414,11 @@
+                     )
+                 failure_in_batch = len(current_batch)
+             else:
+-                error_message = _validate_embedding_response(response, settings)
++                error_message = _validate_embedding_response(
++                    response,
++                    settings,
++                    expected_count=len(current_batch),
++                )
+                 if error_message is not None:
+                     for chunk in current_batch:
+                         self._embedding_store.add(
+@@ -500,10 +499,14 @@
+             current_batch.clear()
+ 
+         for chunk in pending_chunks:
+-            embeddings_so_far = usage.embeddings_count + success_count
++            if stop_after_batch:
++                skipped_count += 1
++                continue
++            embeddings_so_far = usage.embeddings_count + success_count + failure_count
+             projected_embeddings = embeddings_so_far + len(current_batch)
+             if projected_embeddings >= cost_controls.max_embeddings_per_day:
+-                cap_stop_reason = "embeddings_per_day_cap"
++                if cap_stop_reason is None:
++                    cap_stop_reason = "embeddings_per_day_cap"
+                 if cost_controls.hard_stop_on_cap:
+                     hard_stop_engaged = True
+                     stop_after_batch = True
+@@ -513,7 +516,8 @@
+                 continue
+             if chunk.doc_id not in embedded_doc_ids:
+                 if len(embedded_doc_ids) >= cost_controls.max_docs_per_day:
+-                    cap_stop_reason = "docs_per_day_cap"
++                    if cap_stop_reason is None:
++                        cap_stop_reason = "docs_per_day_cap"
+                     if cost_controls.hard_stop_on_cap:
+                         hard_stop_engaged = True
+                         stop_after_batch = True
+@@ -542,7 +546,7 @@
+             tenant_id=tenant_id,
+             day=day,
+             site_id=site_id,
+-            embeddings_count=usage.embeddings_count + success_count,
++            embeddings_count=usage.embeddings_count + success_count + failure_count,
+             embedded_doc_ids=tuple(sorted(embedded_doc_ids)),
+             errors_count=usage.errors_count + failure_count,
+             cap_stop_reason=cap_stop_reason,
+@@ -571,8 +575,7 @@
+             failure_messages=tuple(sorted(failure_messages)),
+             batch_stats=tuple(batch_stats),
+         )
+-        if self._run_store:
+-            self._run_store.record(log_entry)
++        self._run_store.record(log_entry)
+ 
+         return EmbeddingJobResult(
+             run_id=run_id,
+@@ -590,6 +593,7 @@
+ def _validate_embedding_response(
+     response: EmbeddingResult,
+     settings: EmbeddingSettings,
++    expected_count: int,
+ ) -> str | None:
+     if response.model != settings.model:
+         return f"Embedding model mismatch: expected {settings.model}"
+@@ -597,4 +601,6 @@
+         return f"Embedding vector_dim mismatch: expected {settings.vector_dim}"
+     if len(response.vectors) == 0:
+         return "Embedding response missing vectors"
++    if len(response.vectors) != expected_count:
++        return "Embedding response vector count mismatch"
+     return None
+diff --git a/hospo_os/tests/test_org_memory_embeddings.py b/hospo_os/tests/test_org_memory_embeddings.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..211f0135618b4fe2334ec158ef9a9a9815167a33
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_embeddings.py
+@@ -0,0 +1,280 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.org_memory.chunking import OrgMemoryChunkRecord
++from hospo_os.org_memory.embeddings import (
++    EmbeddingClock,
++    EmbeddingResult,
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingRunStore,
++    InMemoryOrgMemoryEmbeddingStore,
++    InMemoryOrgMemoryEmbeddingUsageStore,
++    OrgMemoryEmbeddingJobRunner,
++)
++
++
++class FakeClock(EmbeddingClock):
++    def __init__(self, now: datetime) -> None:
++        self._now = now
++        self._mono = 0.0
++        self._perf = 0.0
++        self.slept: list[float] = []
++
++    def now(self) -> datetime:
++        return self._now
++
++    def monotonic(self) -> float:
++        return self._mono
++
++    def perf_counter(self) -> float:
++        return self._perf
++
++    def sleep(self, seconds: float) -> None:
++        self.slept.append(seconds)
++        self._mono += seconds
++        self._perf += seconds
++
++
++def _config(
++    *,
++    batch_size: int = 2,
++    model: str = "text-embedding-004",
++    vector_dim: int = 3,
++    max_qps: float = 1.0,
++    max_embeddings_per_day: int = 100,
++    max_docs_per_day: int = 50,
++    hard_stop_on_cap: bool = True,
++) -> dict[str, object]:
++    return {
++        "ingestion": {
++            "embedding": {
++                "provider": "vertex_ai",
++                "model": model,
++                "batch_size": batch_size,
++                "vector_dim": vector_dim,
++                "max_qps": max_qps,
++            }
++        },
++        "cost_controls": {
++            "embeddings": {
++                "max_embeddings_per_day": max_embeddings_per_day,
++                "max_docs_per_day": max_docs_per_day,
++                "hard_stop_on_cap": hard_stop_on_cap,
++            }
++        },
++    }
++
++
++def _chunk(chunk_id: str, *, doc_id: str = "doc-1", chunk_index: int = 0) -> OrgMemoryChunkRecord:
++    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
++    text = f"text-{chunk_id}"
++    return OrgMemoryChunkRecord(
++        tenant_id="tenant-1",
++        chunk_id=chunk_id,
++        doc_id=doc_id,
++        doc_version=1,
++        source_type="document",
++        source_id=None,
++        site_id=None,
++        occurred_at=None,
++        chunk_index=chunk_index,
++        char_start=0,
++        char_end=len(text),
++        text_excerpt=text,
++        text_hash=f"hash-{chunk_id}",
++        language=None,
++        tags=None,
++        site_scope=None,
++        allowed_roles=None,
++        created_at=now,
++    )
++
++
++def test_org_memory_embedding_batches_respect_qps_and_log_counts() -> None:
++    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
++    config = _config(batch_size=2, max_qps=1.0)
++    chunks = [_chunk("chunk-1"), _chunk("chunk-2"), _chunk("chunk-3")]
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    usage_store = InMemoryOrgMemoryEmbeddingUsageStore()
++    run_store = InMemoryOrgMemoryEmbeddingRunStore()
++    client = InMemoryEmbeddingClient(default_model="text-embedding-004", default_vector_dim=3)
++    clock = FakeClock(now)
++    runner = OrgMemoryEmbeddingJobRunner(
++        embedding_client=client,
++        embedding_store=embedding_store,
++        usage_store=usage_store,
++        run_store=run_store,
++        clock=clock,
++    )
++
++    result = runner.run(
++        chunks=chunks,
++        tenant_id="tenant-1",
++        site_id=None,
++        config=config,
++        now=now,
++    )
++
++    assert result.total_chunks == 3
++    assert result.success_count == 3
++    assert result.failure_count == 0
++    assert result.batch_count == 2
++    assert len(client.requests) == 2
++    assert [len(request) for request in client.requests] == [2, 1]
++    assert len(clock.slept) == 1
++    assert clock.slept[0] >= 1.0
++
++    records = embedding_store.list_all()
++    assert len(records) == 3
++    assert all(record.status == "ready" for record in records)
++    assert all(record.embedding_model == "text-embedding-004" for record in records)
++    assert all(record.vector_dim == 3 for record in records)
++
++    runs = run_store.list_all()
++    assert len(runs) == 1
++    run_log = runs[0]
++    assert run_log.total_chunks == 3
++    assert run_log.success_count == 3
++    assert run_log.failure_count == 0
++    assert run_log.batch_count == 2
++    assert run_log.latency_ms >= 0
++    assert run_log.failure_messages == ()
++
++
++def test_org_memory_embedding_runner_hard_stop_on_caps() -> None:
++    now = datetime(2026, 1, 2, tzinfo=timezone.utc)
++    config = _config(batch_size=2, max_embeddings_per_day=2, hard_stop_on_cap=True)
++    chunks = [
++        _chunk("chunk-1"),
++        _chunk("chunk-2"),
++        _chunk("chunk-3"),
++        _chunk("chunk-4"),
++    ]
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    usage_store = InMemoryOrgMemoryEmbeddingUsageStore()
++    run_store = InMemoryOrgMemoryEmbeddingRunStore()
++    client = InMemoryEmbeddingClient(default_model="text-embedding-004", default_vector_dim=3)
++    runner = OrgMemoryEmbeddingJobRunner(
++        embedding_client=client,
++        embedding_store=embedding_store,
++        usage_store=usage_store,
++        run_store=run_store,
++    )
++
++    result = runner.run(
++        chunks=chunks,
++        tenant_id="tenant-1",
++        site_id=None,
++        config=config,
++        now=now,
++    )
++
++    assert result.success_count == 2
++    assert result.skipped_count == 2
++    assert result.cap_stop_reason == "embeddings_per_day_cap"
++    assert result.hard_stop_engaged is True
++
++    records = embedding_store.list_all()
++    assert {record.chunk_id for record in records} == {"chunk-1", "chunk-2"}
++
++    usage = usage_store.get("tenant-1", now.date(), None)
++    assert usage is not None
++    assert usage.embeddings_count == 2
++    assert usage.errors_count == 0
++    assert usage.cap_stop_reason == "embeddings_per_day_cap"
++    assert usage.hard_stop_engaged is True
++
++    run_log = run_store.list_all()[0]
++    assert run_log.cap_stop_reason == "embeddings_per_day_cap"
++    assert run_log.hard_stop_engaged is True
++
++
++def test_org_memory_embedding_runner_records_validation_failures() -> None:
++    now = datetime(2026, 1, 3, tzinfo=timezone.utc)
++    config = _config(model="expected-model", vector_dim=3, batch_size=2)
++    chunks = [_chunk("chunk-1"), _chunk("chunk-2")]
++    response = EmbeddingResult(
++        vectors=[[0.0, 1.0, 2.0], [0.0, 1.0, 2.0]],
++        model="unexpected-model",
++        vector_dim=3,
++    )
++    client = InMemoryEmbeddingClient(responses=[response])
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    usage_store = InMemoryOrgMemoryEmbeddingUsageStore()
++    run_store = InMemoryOrgMemoryEmbeddingRunStore()
++    runner = OrgMemoryEmbeddingJobRunner(
++        embedding_client=client,
++        embedding_store=embedding_store,
++        usage_store=usage_store,
++        run_store=run_store,
++    )
++
++    result = runner.run(
++        chunks=chunks,
++        tenant_id="tenant-1",
++        site_id=None,
++        config=config,
++        now=now,
++    )
++
++    assert result.success_count == 0
++    assert result.failure_count == 2
++
++    records = embedding_store.list_all()
++    assert len(records) == 2
++    assert all(record.status == "failed" for record in records)
++    assert all(
++        record.error_message == "Embedding model mismatch: expected expected-model"
++        for record in records
++    )
++
++    run_log = run_store.list_all()[0]
++    assert run_log.failure_messages == ("Embedding model mismatch: expected expected-model",)
++
++    usage = usage_store.get("tenant-1", now.date(), None)
++    assert usage is not None
++    assert usage.embeddings_count == 2
++    assert usage.errors_count == 2
++
++
++def test_org_memory_embedding_runner_handles_vector_count_mismatch() -> None:
++    now = datetime(2026, 1, 4, tzinfo=timezone.utc)
++    config = _config(batch_size=3, vector_dim=3)
++    chunks = [_chunk("chunk-1"), _chunk("chunk-2"), _chunk("chunk-3")]
++    response = EmbeddingResult(
++        vectors=[[0.0, 1.0, 2.0]],
++        model="text-embedding-004",
++        vector_dim=3,
++    )
++    client = InMemoryEmbeddingClient(responses=[response])
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    usage_store = InMemoryOrgMemoryEmbeddingUsageStore()
++    run_store = InMemoryOrgMemoryEmbeddingRunStore()
++    runner = OrgMemoryEmbeddingJobRunner(
++        embedding_client=client,
++        embedding_store=embedding_store,
++        usage_store=usage_store,
++        run_store=run_store,
++    )
++
++    result = runner.run(
++        chunks=chunks,
++        tenant_id="tenant-1",
++        site_id=None,
++        config=config,
++        now=now,
++    )
++
++    assert result.success_count == 0
++    assert result.failure_count == 3
++
++    records = embedding_store.list_all()
++    assert len(records) == 3
++    assert all(record.status == "failed" for record in records)
++    assert all(
++        record.error_message == "Embedding response vector count mismatch" for record in records
++    )
++
++    run_log = run_store.list_all()[0]
++    assert run_log.failure_messages == ("Embedding response vector count mismatch",)
+
+
+thinking
+**Preparing and running commit**
+exec
+/bin/zsh -lc 'git commit -m "feat(org-memory): enforce embedding caps logging" -m "- count failed embeddings toward cap usage
+- validate embedding responses incl. vector counts
+- add job runner coverage for caps, logging, and qps
+
+Reference: OM-006"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 104ms:
+[main f03af70] feat(org-memory): enforce embedding caps logging
+ 16 files changed, 14732 insertions(+), 5 deletions(-)
+ create mode 100644 .ralph/.tmp/prompt-20260131-141239-79148-1.md
+ create mode 100644 .ralph/.tmp/prompt-20260131-172812-81760-1.md
+ create mode 100644 .ralph/.tmp/story-20260131-141239-79148-1.json
+ create mode 100644 .ralph/.tmp/story-20260131-141239-79148-1.md
+ create mode 100644 .ralph/.tmp/story-20260131-172812-81760-1.json
+ create mode 100644 .ralph/.tmp/story-20260131-172812-81760-1.md
+ create mode 100644 .ralph/runs/run-20260131-133225-74934-iter-1.md
+ create mode 100644 .ralph/runs/run-20260131-141239-79148-iter-1.log
+ create mode 100644 .ralph/runs/run-20260131-141239-79148-iter-1.md
+ create mode 100644 .ralph/runs/run-20260131-172812-81760-iter-1.log
+ create mode 100644 hospo_os/org_memory/embeddings.py
+ create mode 100644 hospo_os/tests/test_org_memory_embeddings.py
+file update:
+diff --git a/hospo_os/org_memory/embeddings.py b/hospo_os/org_memory/embeddings.py
+index 08cfbaf269397ebd18f8d63948519048847e24c3..2985a1815b6e4f4945e79db0621b7773c59b874f
+--- a/hospo_os/org_memory/embeddings.py
++++ b/hospo_os/org_memory/embeddings.py
+@@ -3,7 +3,7 @@
+ import time
+ from dataclasses import dataclass
+ from datetime import date, datetime, timezone
+-from typing import Iterable, Mapping, Sequence
++from typing import Mapping, Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.org_memory.chunking import OrgMemoryChunkRecord
+@@ -42,10 +42,7 @@
+         self.requests.append(list(texts))
+         if self._responses:
+             return self._responses.pop(0)
+-        vectors = [
+-            [float(index) for index in range(self._default_vector_dim)]
+-            for _ in texts
+-        ]
++        vectors = [[float(index) for index in range(self._default_vector_dim)] for _ in texts]
+         return EmbeddingResult(
+             vectors=vectors,
+             model=self._default_model,
+@@ -330,7 +327,7 @@
+         self._embedding_client = embedding_client
+         self._embedding_store = embedding_store
+         self._usage_store = usage_store
+-        self._run_store = run_store
++        self._run_store = run_store or InMemoryOrgMemoryEmbeddingRunStore()
+         self._clock = clock or EmbeddingClock()
+ 
+     def run(
+@@ -376,9 +373,7 @@
+         pending_chunks = [
+             chunk
+             for chunk in chunks
+-            if not self._embedding_store.has_embedding(
+-                tenant_id, chunk.chunk_id, settings.model
+-            )
++            if not self._embedding_store.has_embedding(tenant_id, chunk.chunk_id, settings.model)
+         ]
+         current_batch: list[OrgMemoryChunkRecord] = []
+         stop_after_batch = False
+@@ -419,7 +414,11 @@
+                     )
+                 failure_in_batch = len(current_batch)
+             else:
+-                error_message = _validate_embedding_response(response, settings)
++                error_message = _validate_embedding_response(
++                    response,
++                    settings,
++                    expected_count=len(current_batch),
++                )
+                 if error_message is not None:
+                     for chunk in current_batch:
+                         self._embedding_store.add(
+@@ -500,10 +499,14 @@
+             current_batch.clear()
+ 
+         for chunk in pending_chunks:
+-            embeddings_so_far = usage.embeddings_count + success_count
++            if stop_after_batch:
++                skipped_count += 1
++                continue
++            embeddings_so_far = usage.embeddings_count + success_count + failure_count
+             projected_embeddings = embeddings_so_far + len(current_batch)
+             if projected_embeddings >= cost_controls.max_embeddings_per_day:
+-                cap_stop_reason = "embeddings_per_day_cap"
++                if cap_stop_reason is None:
++                    cap_stop_reason = "embeddings_per_day_cap"
+                 if cost_controls.hard_stop_on_cap:
+                     hard_stop_engaged = True
+                     stop_after_batch = True
+@@ -513,7 +516,8 @@
+                 continue
+             if chunk.doc_id not in embedded_doc_ids:
+                 if len(embedded_doc_ids) >= cost_controls.max_docs_per_day:
+-                    cap_stop_reason = "docs_per_day_cap"
++                    if cap_stop_reason is None:
++                        cap_stop_reason = "docs_per_day_cap"
+                     if cost_controls.hard_stop_on_cap:
+                         hard_stop_engaged = True
+                         stop_after_batch = True
+@@ -542,7 +546,7 @@
+             tenant_id=tenant_id,
+             day=day,
+             site_id=site_id,
+-            embeddings_count=usage.embeddings_count + success_count,
++            embeddings_count=usage.embeddings_count + success_count + failure_count,
+             embedded_doc_ids=tuple(sorted(embedded_doc_ids)),
+             errors_count=usage.errors_count + failure_count,
+             cap_stop_reason=cap_stop_reason,
+@@ -571,8 +575,7 @@
+             failure_messages=tuple(sorted(failure_messages)),
+             batch_stats=tuple(batch_stats),
+         )
+-        if self._run_store:
+-            self._run_store.record(log_entry)
++        self._run_store.record(log_entry)
+ 
+         return EmbeddingJobResult(
+             run_id=run_id,
+@@ -590,6 +593,7 @@
+ def _validate_embedding_response(
+     response: EmbeddingResult,
+     settings: EmbeddingSettings,
++    expected_count: int,
+ ) -> str | None:
+     if response.model != settings.model:
+         return f"Embedding model mismatch: expected {settings.model}"
+@@ -597,4 +601,6 @@
+         return f"Embedding vector_dim mismatch: expected {settings.vector_dim}"
+     if len(response.vectors) == 0:
+         return "Embedding response missing vectors"
++    if len(response.vectors) != expected_count:
++        return "Embedding response vector count mismatch"
+     return None
+diff --git a/hospo_os/tests/test_org_memory_embeddings.py b/hospo_os/tests/test_org_memory_embeddings.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..211f0135618b4fe2334ec158ef9a9a9815167a33
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_embeddings.py
+@@ -0,0 +1,280 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.org_memory.chunking import OrgMemoryChunkRecord
++from hospo_os.org_memory.embeddings import (
++    EmbeddingClock,
++    EmbeddingResult,
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingRunStore,
++    InMemoryOrgMemoryEmbeddingStore,
++    InMemoryOrgMemoryEmbeddingUsageStore,
++    OrgMemoryEmbeddingJobRunner,
++)
++
++
++class FakeClock(EmbeddingClock):
++    def __init__(self, now: datetime) -> None:
++        self._now = now
++        self._mono = 0.0
++        self._perf = 0.0
++        self.slept: list[float] = []
++
++    def now(self) -> datetime:
++        return self._now
++
++    def monotonic(self) -> float:
++        return self._mono
++
++    def perf_counter(self) -> float:
++        return self._perf
++
++    def sleep(self, seconds: float) -> None:
++        self.slept.append(seconds)
++        self._mono += seconds
++        self._perf += seconds
++
++
++def _config(
++    *,
++    batch_size: int = 2,
++    model: str = "text-embedding-004",
++    vector_dim: int = 3,
++    max_qps: float = 1.0,
++    max_embeddings_per_day: int = 100,
++    max_docs_per_day: int = 50,
++    hard_stop_on_cap: bool = True,
++) -> dict[str, object]:
++    return {
++        "ingestion": {
++            "embedding": {
++                "provider": "vertex_ai",
++                "model": model,
++                "batch_size": batch_size,
++                "vector_dim": vector_dim,
++                "max_qps": max_qps,
++            }
++        },
++        "cost_controls": {
++            "embeddings": {
++                "max_embeddings_per_day": max_embeddings_per_day,
++                "max_docs_per_day": max_docs_per_day,
++                "hard_stop_on_cap": hard_stop_on_cap,
++            }
++        },
++    }
++
++
++def _chunk(chunk_id: str, *, doc_id: str = "doc-1", chunk_index: int = 0) -> OrgMemoryChunkRecord:
++    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
++    text = f"text-{chunk_id}"
++    return OrgMemoryChunkRecord(
++        tenant_id="tenant-1",
++        chunk_id=chunk_id,
++        doc_id=doc_id,
++        doc_version=1,
++        source_type="document",
++        source_id=None,
++        site_id=None,
++        occurred_at=None,
++        chunk_index=chunk_index,
++        char_start=0,
++        char_end=len(text),
++        text_excerpt=text,
++        text_hash=f"hash-{chunk_id}",
++        language=None,
++        tags=None,
++        site_scope=None,
++        allowed_roles=None,
++        created_at=now,
++    )
++
++
++def test_org_memory_embedding_batches_respect_qps_and_log_counts() -> None:
++    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
++    config = _config(batch_size=2, max_qps=1.0)
++    chunks = [_chunk("chunk-1"), _chunk("chunk-2"), _chunk("chunk-3")]
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    usage_store = InMemoryOrgMemoryEmbeddingUsageStore()
++    run_store = InMemoryOrgMemoryEmbeddingRunStore()
++    client = InMemoryEmbeddingClient(default_model="text-embedding-004", default_vector_dim=3)
++    clock = FakeClock(now)
++    runner = OrgMemoryEmbeddingJobRunner(
++        embedding_client=client,
++        embedding_store=embedding_store,
++        usage_store=usage_store,
++        run_store=run_store,
++        clock=clock,
++    )
++
++    result = runner.run(
++        chunks=chunks,
++        tenant_id="tenant-1",
++        site_id=None,
++        config=config,
++        now=now,
++    )
++
++    assert result.total_chunks == 3
++    assert result.success_count == 3
++    assert result.failure_count == 0
++    assert result.batch_count == 2
++    assert len(client.requests) == 2
++    assert [len(request) for request in client.requests] == [2, 1]
++    assert len(clock.slept) == 1
++    assert clock.slept[0] >= 1.0
++
++    records = embedding_store.list_all()
++    assert len(records) == 3
++    assert all(record.status == "ready" for record in records)
++    assert all(record.embedding_model == "text-embedding-004" for record in records)
++    assert all(record.vector_dim == 3 for record in records)
++
++    runs = run_store.list_all()
++    assert len(runs) == 1
++    run_log = runs[0]
++    assert run_log.total_chunks == 3
++    assert run_log.success_count == 3
++    assert run_log.failure_count == 0
++    assert run_log.batch_count == 2
++    assert run_log.latency_ms >= 0
++    assert run_log.failure_messages == ()
++
++
++def test_org_memory_embedding_runner_hard_stop_on_caps() -> None:
++    now = datetime(2026, 1, 2, tzinfo=timezone.utc)
++    config = _config(batch_size=2, max_embeddings_per_day=2, hard_stop_on_cap=True)
++    chunks = [
++        _chunk("chunk-1"),
++        _chunk("chunk-2"),
++        _chunk("chunk-3"),
++        _chunk("chunk-4"),
++    ]
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    usage_store = InMemoryOrgMemoryEmbeddingUsageStore()
++    run_store = InMemoryOrgMemoryEmbeddingRunStore()
++    client = InMemoryEmbeddingClient(default_model="text-embedding-004", default_vector_dim=3)
++    runner = OrgMemoryEmbeddingJobRunner(
++        embedding_client=client,
++        embedding_store=embedding_store,
++        usage_store=usage_store,
++        run_store=run_store,
++    )
++
++    result = runner.run(
++        chunks=chunks,
++        tenant_id="tenant-1",
++        site_id=None,
++        config=config,
++        now=now,
++    )
++
++    assert result.success_count == 2
++    assert result.skipped_count == 2
++    assert result.cap_stop_reason == "embeddings_per_day_cap"
++    assert result.hard_stop_engaged is True
++
++    records = embedding_store.list_all()
++    assert {record.chunk_id for record in records} == {"chunk-1", "chunk-2"}
++
++    usage = usage_store.get("tenant-1", now.date(), None)
++    assert usage is not None
++    assert usage.embeddings_count == 2
++    assert usage.errors_count == 0
++    assert usage.cap_stop_reason == "embeddings_per_day_cap"
++    assert usage.hard_stop_engaged is True
++
++    run_log = run_store.list_all()[0]
++    assert run_log.cap_stop_reason == "embeddings_per_day_cap"
++    assert run_log.hard_stop_engaged is True
++
++
++def test_org_memory_embedding_runner_records_validation_failures() -> None:
++    now = datetime(2026, 1, 3, tzinfo=timezone.utc)
++    config = _config(model="expected-model", vector_dim=3, batch_size=2)
++    chunks = [_chunk("chunk-1"), _chunk("chunk-2")]
++    response = EmbeddingResult(
++        vectors=[[0.0, 1.0, 2.0], [0.0, 1.0, 2.0]],
++        model="unexpected-model",
++        vector_dim=3,
++    )
++    client = InMemoryEmbeddingClient(responses=[response])
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    usage_store = InMemoryOrgMemoryEmbeddingUsageStore()
++    run_store = InMemoryOrgMemoryEmbeddingRunStore()
++    runner = OrgMemoryEmbeddingJobRunner(
++        embedding_client=client,
++        embedding_store=embedding_store,
++        usage_store=usage_store,
++        run_store=run_store,
++    )
++
++    result = runner.run(
++        chunks=chunks,
++        tenant_id="tenant-1",
++        site_id=None,
++        config=config,
++        now=now,
++    )
++
++    assert result.success_count == 0
++    assert result.failure_count == 2
++
++    records = embedding_store.list_all()
++    assert len(records) == 2
++    assert all(record.status == "failed" for record in records)
++    assert all(
++        record.error_message == "Embedding model mismatch: expected expected-model"
++        for record in records
++    )
++
++    run_log = run_store.list_all()[0]
++    assert run_log.failure_messages == ("Embedding model mismatch: expected expected-model",)
++
++    usage = usage_store.get("tenant-1", now.date(), None)
++    assert usage is not None
++    assert usage.embeddings_count == 2
++    assert usage.errors_count == 2
++
++
++def test_org_memory_embedding_runner_handles_vector_count_mismatch() -> None:
++    now = datetime(2026, 1, 4, tzinfo=timezone.utc)
++    config = _config(batch_size=3, vector_dim=3)
++    chunks = [_chunk("chunk-1"), _chunk("chunk-2"), _chunk("chunk-3")]
++    response = EmbeddingResult(
++        vectors=[[0.0, 1.0, 2.0]],
++        model="text-embedding-004",
++        vector_dim=3,
++    )
++    client = InMemoryEmbeddingClient(responses=[response])
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    usage_store = InMemoryOrgMemoryEmbeddingUsageStore()
++    run_store = InMemoryOrgMemoryEmbeddingRunStore()
++    runner = OrgMemoryEmbeddingJobRunner(
++        embedding_client=client,
++        embedding_store=embedding_store,
++        usage_store=usage_store,
++        run_store=run_store,
++    )
++
++    result = runner.run(
++        chunks=chunks,
++        tenant_id="tenant-1",
++        site_id=None,
++        config=config,
++        now=now,
++    )
++
++    assert result.success_count == 0
++    assert result.failure_count == 3
++
++    records = embedding_store.list_all()
++    assert len(records) == 3
++    assert all(record.status == "failed" for record in records)
++    assert all(
++        record.error_message == "Embedding response vector count mismatch" for record in records
++    )
++
++    run_log = run_store.list_all()[0]
++    assert run_log.failure_messages == ("Embedding response vector count mismatch",)
+
+
+thinking
+**Confirming clean git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 55ms:
+ M .ralph/runs/run-20260131-172812-81760-iter-1.log
+file update:
+diff --git a/hospo_os/org_memory/embeddings.py b/hospo_os/org_memory/embeddings.py
+index 08cfbaf269397ebd18f8d63948519048847e24c3..2985a1815b6e4f4945e79db0621b7773c59b874f
+--- a/hospo_os/org_memory/embeddings.py
++++ b/hospo_os/org_memory/embeddings.py
+@@ -3,7 +3,7 @@
+ import time
+ from dataclasses import dataclass
+ from datetime import date, datetime, timezone
+-from typing import Iterable, Mapping, Sequence
++from typing import Mapping, Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.org_memory.chunking import OrgMemoryChunkRecord
+@@ -42,10 +42,7 @@
+         self.requests.append(list(texts))
+         if self._responses:
+             return self._responses.pop(0)
+-        vectors = [
+-            [float(index) for index in range(self._default_vector_dim)]
+-            for _ in texts
+-        ]
++        vectors = [[float(index) for index in range(self._default_vector_dim)] for _ in texts]
+         return EmbeddingResult(
+             vectors=vectors,
+             model=self._default_model,
+@@ -330,7 +327,7 @@
+         self._embedding_client = embedding_client
+         self._embedding_store = embedding_store
+         self._usage_store = usage_store
+-        self._run_store = run_store
++        self._run_store = run_store or InMemoryOrgMemoryEmbeddingRunStore()
+         self._clock = clock or EmbeddingClock()
+ 
+     def run(
+@@ -376,9 +373,7 @@
+         pending_chunks = [
+             chunk
+             for chunk in chunks
+-            if not self._embedding_store.has_embedding(
+-                tenant_id, chunk.chunk_id, settings.model
+-            )
++            if not self._embedding_store.has_embedding(tenant_id, chunk.chunk_id, settings.model)
+         ]
+         current_batch: list[OrgMemoryChunkRecord] = []
+         stop_after_batch = False
+@@ -419,7 +414,11 @@
+                     )
+                 failure_in_batch = len(current_batch)
+             else:
+-                error_message = _validate_embedding_response(response, settings)
++                error_message = _validate_embedding_response(
++                    response,
++                    settings,
++                    expected_count=len(current_batch),
++                )
+                 if error_message is not None:
+                     for chunk in current_batch:
+                         self._embedding_store.add(
+@@ -500,10 +499,14 @@
+             current_batch.clear()
+ 
+         for chunk in pending_chunks:
+-            embeddings_so_far = usage.embeddings_count + success_count
++            if stop_after_batch:
++                skipped_count += 1
++                continue
++            embeddings_so_far = usage.embeddings_count + success_count + failure_count
+             projected_embeddings = embeddings_so_far + len(current_batch)
+             if projected_embeddings >= cost_controls.max_embeddings_per_day:
+-                cap_stop_reason = "embeddings_per_day_cap"
++                if cap_stop_reason is None:
++                    cap_stop_reason = "embeddings_per_day_cap"
+                 if cost_controls.hard_stop_on_cap:
+                     hard_stop_engaged = True
+                     stop_after_batch = True
+@@ -513,7 +516,8 @@
+                 continue
+             if chunk.doc_id not in embedded_doc_ids:
+                 if len(embedded_doc_ids) >= cost_controls.max_docs_per_day:
+-                    cap_stop_reason = "docs_per_day_cap"
++                    if cap_stop_reason is None:
++                        cap_stop_reason = "docs_per_day_cap"
+                     if cost_controls.hard_stop_on_cap:
+                         hard_stop_engaged = True
+                         stop_after_batch = True
+@@ -542,7 +546,7 @@
+             tenant_id=tenant_id,
+             day=day,
+             site_id=site_id,
+-            embeddings_count=usage.embeddings_count + success_count,
++            embeddings_count=usage.embeddings_count + success_count + failure_count,
+             embedded_doc_ids=tuple(sorted(embedded_doc_ids)),
+             errors_count=usage.errors_count + failure_count,
+             cap_stop_reason=cap_stop_reason,
+@@ -571,8 +575,7 @@
+             failure_messages=tuple(sorted(failure_messages)),
+             batch_stats=tuple(batch_stats),
+         )
+-        if self._run_store:
+-            self._run_store.record(log_entry)
++        self._run_store.record(log_entry)
+ 
+         return EmbeddingJobResult(
+             run_id=run_id,
+@@ -590,6 +593,7 @@
+ def _validate_embedding_response(
+     response: EmbeddingResult,
+     settings: EmbeddingSettings,
++    expected_count: int,
+ ) -> str | None:
+     if response.model != settings.model:
+         return f"Embedding model mismatch: expected {settings.model}"
+@@ -597,4 +601,6 @@
+         return f"Embedding vector_dim mismatch: expected {settings.vector_dim}"
+     if len(response.vectors) == 0:
+         return "Embedding response missing vectors"
++    if len(response.vectors) != expected_count:
++        return "Embedding response vector count mismatch"
+     return None
+diff --git a/hospo_os/tests/test_org_memory_embeddings.py b/hospo_os/tests/test_org_memory_embeddings.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..211f0135618b4fe2334ec158ef9a9a9815167a33
+--- /dev/null
++++ b/hospo_os/tests/test_org_memory_embeddings.py
+@@ -0,0 +1,280 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.org_memory.chunking import OrgMemoryChunkRecord
++from hospo_os.org_memory.embeddings import (
++    EmbeddingClock,
++    EmbeddingResult,
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingRunStore,
++    InMemoryOrgMemoryEmbeddingStore,
++    InMemoryOrgMemoryEmbeddingUsageStore,
++    OrgMemoryEmbeddingJobRunner,
++)
++
++
++class FakeClock(EmbeddingClock):
++    def __init__(self, now: datetime) -> None:
++        self._now = now
++        self._mono = 0.0
++        self._perf = 0.0
++        self.slept: list[float] = []
++
++    def now(self) -> datetime:
++        return self._now
++
++    def monotonic(self) -> float:
++        return self._mono
++
++    def perf_counter(self) -> float:
++        return self._perf
++
++    def sleep(self, seconds: float) -> None:
++        self.slept.append(seconds)
++        self._mono += seconds
++        self._perf += seconds
++
++
++def _config(
++    *,
++    batch_size: int = 2,
++    model: str = "text-embedding-004",
++    vector_dim: int = 3,
++    max_qps: float = 1.0,
++    max_embeddings_per_day: int = 100,
++    max_docs_per_day: int = 50,
++    hard_stop_on_cap: bool = True,
++) -> dict[str, object]:
++    return {
++        "ingestion": {
++            "embedding": {
++                "provider": "vertex_ai",
++                "model": model,
++                "batch_size": batch_size,
++                "vector_dim": vector_dim,
++                "max_qps": max_qps,
++            }
++        },
++        "cost_controls": {
++            "embeddings": {
++                "max_embeddings_per_day": max_embeddings_per_day,
++                "max_docs_per_day": max_docs_per_day,
++                "hard_stop_on_cap": hard_stop_on_cap,
++            }
++        },
++    }
++
++
++def _chunk(chunk_id: str, *, doc_id: str = "doc-1", chunk_index: int = 0) -> OrgMemoryChunkRecord:
++    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
++    text = f"text-{chunk_id}"
++    return OrgMemoryChunkRecord(
++        tenant_id="tenant-1",
++        chunk_id=chunk_id,
++        doc_id=doc_id,
++        doc_version=1,
++        source_type="document",
++        source_id=None,
++        site_id=None,
++        occurred_at=None,
++        chunk_index=chunk_index,
++        char_start=0,
++        char_end=len(text),
++        text_excerpt=text,
++        text_hash=f"hash-{chunk_id}",
++        language=None,
++        tags=None,
++        site_scope=None,
++        allowed_roles=None,
++        created_at=now,
++    )
++
++
++def test_org_memory_embedding_batches_respect_qps_and_log_counts() -> None:
++    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
++    config = _config(batch_size=2, max_qps=1.0)
++    chunks = [_chunk("chunk-1"), _chunk("chunk-2"), _chunk("chunk-3")]
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    usage_store = InMemoryOrgMemoryEmbeddingUsageStore()
++    run_store = InMemoryOrgMemoryEmbeddingRunStore()
++    client = InMemoryEmbeddingClient(default_model="text-embedding-004", default_vector_dim=3)
++    clock = FakeClock(now)
++    runner = OrgMemoryEmbeddingJobRunner(
++        embedding_client=client,
++        embedding_store=embedding_store,
++        usage_store=usage_store,
++        run_store=run_store,
++        clock=clock,
++    )
++
++    result = runner.run(
++        chunks=chunks,
++        tenant_id="tenant-1",
++        site_id=None,
++        config=config,
++        now=now,
++    )
++
++    assert result.total_chunks == 3
++    assert result.success_count == 3
++    assert result.failure_count == 0
++    assert result.batch_count == 2
++    assert len(client.requests) == 2
++    assert [len(request) for request in client.requests] == [2, 1]
++    assert len(clock.slept) == 1
++    assert clock.slept[0] >= 1.0
++
++    records = embedding_store.list_all()
++    assert len(records) == 3
++    assert all(record.status == "ready" for record in records)
++    assert all(record.embedding_model == "text-embedding-004" for record in records)
++    assert all(record.vector_dim == 3 for record in records)
++
++    runs = run_store.list_all()
++    assert len(runs) == 1
++    run_log = runs[0]
++    assert run_log.total_chunks == 3
++    assert run_log.success_count == 3
++    assert run_log.failure_count == 0
++    assert run_log.batch_count == 2
++    assert run_log.latency_ms >= 0
++    assert run_log.failure_messages == ()
++
++
++def test_org_memory_embedding_runner_hard_stop_on_caps() -> None:
++    now = datetime(2026, 1, 2, tzinfo=timezone.utc)
++    config = _config(batch_size=2, max_embeddings_per_day=2, hard_stop_on_cap=True)
++    chunks = [
++        _chunk("chunk-1"),
++        _chunk("chunk-2"),
++        _chunk("chunk-3"),
++        _chunk("chunk-4"),
++    ]
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    usage_store = InMemoryOrgMemoryEmbeddingUsageStore()
++    run_store = InMemoryOrgMemoryEmbeddingRunStore()
++    client = InMemoryEmbeddingClient(default_model="text-embedding-004", default_vector_dim=3)
++    runner = OrgMemoryEmbeddingJobRunner(
++        embedding_client=client,
++        embedding_store=embedding_store,
++        usage_store=usage_store,
++        run_store=run_store,
++    )
++
++    result = runner.run(
++        chunks=chunks,
++        tenant_id="tenant-1",
++        site_id=None,
++        config=config,
++        now=now,
++    )
++
++    assert result.success_count == 2
++    assert result.skipped_count == 2
++    assert result.cap_stop_reason == "embeddings_per_day_cap"
++    assert result.hard_stop_engaged is True
++
++    records = embedding_store.list_all()
++    assert {record.chunk_id for record in records} == {"chunk-1", "chunk-2"}
++
++    usage = usage_store.get("tenant-1", now.date(), None)
++    assert usage is not None
++    assert usage.embeddings_count == 2
++    assert usage.errors_count == 0
++    assert usage.cap_stop_reason == "embeddings_per_day_cap"
++    assert usage.hard_stop_engaged is True
++
++    run_log = run_store.list_all()[0]
++    assert run_log.cap_stop_reason == "embeddings_per_day_cap"
++    assert run_log.hard_stop_engaged is True
++
++
++def test_org_memory_embedding_runner_records_validation_failures() -> None:
++    now = datetime(2026, 1, 3, tzinfo=timezone.utc)
++    config = _config(model="expected-model", vector_dim=3, batch_size=2)
++    chunks = [_chunk("chunk-1"), _chunk("chunk-2")]
++    response = EmbeddingResult(
++        vectors=[[0.0, 1.0, 2.0], [0.0, 1.0, 2.0]],
++        model="unexpected-model",
++        vector_dim=3,
++    )
++    client = InMemoryEmbeddingClient(responses=[response])
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    usage_store = InMemoryOrgMemoryEmbeddingUsageStore()
++    run_store = InMemoryOrgMemoryEmbeddingRunStore()
++    runner = OrgMemoryEmbeddingJobRunner(
++        embedding_client=client,
++        embedding_store=embedding_store,
++        usage_store=usage_store,
++        run_store=run_store,
++    )
++
++    result = runner.run(
++        chunks=chunks,
++        tenant_id="tenant-1",
++        site_id=None,
++        config=config,
++        now=now,
++    )
++
++    assert result.success_count == 0
++    assert result.failure_count == 2
++
++    records = embedding_store.list_all()
++    assert len(records) == 2
++    assert all(record.status == "failed" for record in records)
++    assert all(
++        record.error_message == "Embedding model mismatch: expected expected-model"
++        for record in records
++    )
++
++    run_log = run_store.list_all()[0]
++    assert run_log.failure_messages == ("Embedding model mismatch: expected expected-model",)
++
++    usage = usage_store.get("tenant-1", now.date(), None)
++    assert usage is not None
++    assert usage.embeddings_count == 2
++    assert usage.errors_count == 2
++
++
++def test_org_memory_embedding_runner_handles_vector_count_mismatch() -> None:
++    now = datetime(2026, 1, 4, tzinfo=timezone.utc)
++    config = _config(batch_size=3, vector_dim=3)
++    chunks = [_chunk("chunk-1"), _chunk("chunk-2"), _chunk("chunk-3")]
++    response = EmbeddingResult(
++        vectors=[[0.0, 1.0, 2.0]],
++        model="text-embedding-004",
++        vector_dim=3,
++    )
++    client = InMemoryEmbeddingClient(responses=[response])
++    embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    usage_store = InMemoryOrgMemoryEmbeddingUsageStore()
++    run_store = InMemoryOrgMemoryEmbeddingRunStore()
++    runner = OrgMemoryEmbeddingJobRunner(
++        embedding_client=client,
++        embedding_store=embedding_store,
++        usage_store=usage_store,
++        run_store=run_store,
++    )
++
++    result = runner.run(
++        chunks=chunks,
++        tenant_id="tenant-1",
++        site_id=None,
++        config=config,
++        now=now,
++    )
++
++    assert result.success_count == 0
++    assert result.failure_count == 3
++
++    records = embedding_store.list_all()
++    assert len(records) == 3
++    assert all(record.status == "failed" for record in records)
++    assert all(
++        record.error_message == "Embedding response vector count mismatch" for record in records
++    )
++
++    run_log = run_store.list_all()[0]
++    assert run_log.failure_messages == ("Embedding response vector count mismatch",)
+
+
+
+thinking
+**Committing unintended post-commit log change**
+
+The run log file changed after the initial commit, likely due to the commit action itself, so I'll stage and create a new commit to keep the working tree clean per instructions.
+thinking
+**Preparing to stage post-commit changes**
+
+Planning to stage the updated file now, with committing metadata like commit hash deferred until after.
+exec
+/bin/zsh -lc 'git add .ralph/runs/run-20260131-172812-81760-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
