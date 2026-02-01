@@ -2102,3 +2102,39 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: run logs can update after commit; include them in a follow-up commit.
   - Useful context: signed URLs should be generated on-demand from doc roles.
 ---
+## [2026-02-01 01:21:52 +0000] - OM-009: Inline buttons + feedback loop (helpful/unhelpful + knowledge gap)
+Thread: 
+Run: 20260201-005830-94467 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-005830-94467-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-005830-94467-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 61dc9f3 feat(org-memory): add feedback and gap loop
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest -k org_memory_feedback -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260201-003524-90364-iter-1.log
+  - .ralph/runs/run-20260201-003524-90364-iter-1.md
+  - .ralph/runs/run-20260201-005830-94467-iter-1.log
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/org_memory/answers.py
+  - hospo_os/org_memory/feedback.py
+  - hospo_os/org_memory/telegram.py
+  - hospo_os/tests/test_org_memory_feedback.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented
+  - Added org memory answer/feedback stores with inline button callbacks.
+  - Logged helpful/unhelpful feedback and created knowledge gap candidates with evidence summaries.
+  - Wired org_memory callbacks into Telegram webhook and added feedback tests.
+  - Verified inline button layout via dev-browser preview.
+- **Learnings for future iterations:**
+  - Patterns discovered: store answer context to support callback-driven actions.
+  - Gotchas encountered: run logs update after git commands; stage them last.
+  - Useful context: handoffs config lives under agents.org_memory.handoffs.
+---
