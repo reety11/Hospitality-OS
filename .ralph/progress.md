@@ -2331,3 +2331,36 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Pydantic serialises UTC datetimes with Z suffix; fixtures must match.
   - Useful context: Schema fixtures live under hospo_os/tests/fixtures/virtual_controller.
 ---
+## [2026-02-01 03:10:39] - VC-003: Canonical BigQuery table DDLs for Virtual Controller
+Thread: 
+Run: 20260201-030026-31360 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-030026-31360-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-030026-31360-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 3e23e1c feat(bq): add virtual controller table ddls
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260201-030026-31360-1.md
+  - .ralph/.tmp/story-20260201-030026-31360-1.json
+  - .ralph/.tmp/story-20260201-030026-31360-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260201-024010-21064-iter-1.log
+  - .ralph/runs/run-20260201-024010-21064-iter-1.md
+  - .ralph/runs/run-20260201-030026-31360-iter-1.log
+  - hospo_os/tests/test_virtual_controller_bq_contracts.py
+  - hospo_os/virtual_controller/bq.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented
+  - Added Virtual Controller BigQuery table definitions for canonical VC tables with partitions and clustering.
+  - Added schema contract tests verifying required columns, dataset naming, and merge-key usage.
+- **Learnings for future iterations:**
+  - Patterns discovered: Align BQ required fields to PRD canonical_tables for contract tests.
+  - Gotchas encountered: ruff enforces 100-char line lengths and format checks in validate.sh.
+  - Useful context: Dataset convention is hospo_{tenant_slug} via dataset_name().
+---
