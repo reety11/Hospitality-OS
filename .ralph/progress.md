@@ -2431,3 +2431,39 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: validate.sh enforces ruff line-length checks.
   - Useful context: PRD path guidance expects raw/invoices date partitioning.
 ---
+## [2026-02-01 03:57:26 +0000] - VC-006: Inbound document ingestion via email webhook (fixture-driven)
+Thread: 
+Run: 20260201-033858-39939 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-033858-39939-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-033858-39939-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: b7e4c8d feat(virtual-controller): add email ingest webhook
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/app.py
+  - hospo_os/virtual_controller/email_ingest.py
+  - hospo_os/tests/fixtures/virtual_controller/inbound_email_webhook.json
+  - hospo_os/tests/test_virtual_controller_email_ingest.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260201-032614-36604-iter-1.log
+  - .ralph/runs/run-20260201-032614-36604-iter-1.md
+  - .ralph/runs/run-20260201-033858-39939-iter-1.log
+  - .ralph/.tmp/prompt-20260201-033858-39939-1.md
+  - .ralph/.tmp/story-20260201-033858-39939-1.json
+  - .ralph/.tmp/story-20260201-033858-39939-1.md
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/progress.md
+- What was implemented
+  - Added inbound email webhook ingestion with payload parsing and attachment handling.
+  - Stored raw email payloads and attachments in GCS, wrote ingest/document rows in BigQuery, and emitted invoice.received events.
+  - Added fixture-driven tests for the ingest service and webhook endpoint.
+- **Learnings for future iterations:**
+  - Patterns discovered: reuse virtual controller document storage helpers for attachment uploads.
+  - Gotchas encountered: validate.sh enforces ruff formatting checks.
+  - Useful context: ingest idempotency keys must include tenant, provider message id, and attachment SHA256.
+---
