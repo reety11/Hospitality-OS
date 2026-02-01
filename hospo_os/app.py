@@ -3,6 +3,7 @@ from typing import Any, Mapping
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from hospo_os.action_hub.config import get_effective_config
 from hospo_os.action_hub.metrics import ActionHubMetricsSources, build_action_hub_metrics_service
@@ -63,6 +64,13 @@ from hospo_os.virtual_controller.email_ingest import (
     build_default_email_ingest_service,
     parse_inbound_email_payload,
 )
+from hospo_os.virtual_controller.manual_upload import (
+    ManualUploadError,
+    ManualUploadFile,
+    ManualUploadIngestService,
+    build_default_manual_upload_service,
+)
+from hospo_os.virtual_controller.upload_ui import render_manual_upload_page
 
 
 def _require_str(payload: Mapping[str, Any], field: str) -> str:
@@ -100,6 +108,7 @@ def create_app(
     onboarding_service: OnboardingService | None = None,
     gate_runner: CleanroomGateRunner | None = None,
     email_ingest_service: InboundEmailIngestService | None = None,
+    manual_upload_service: ManualUploadIngestService | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Hospo-OS", version="0.1.0")
     handler = telegram_handler or build_default_telegram_handler()
@@ -160,6 +169,8 @@ def create_app(
     app.state.onboarding_connector_status_store = connector_status_store
     resolved_email_ingest_service = email_ingest_service or build_default_email_ingest_service()
     app.state.email_ingest_service = resolved_email_ingest_service
+    resolved_manual_upload_service = manual_upload_service or build_default_manual_upload_service()
+    app.state.manual_upload_service = resolved_manual_upload_service
     onboarding_telegram = getattr(handler, "_onboarding_service", None)
     onboarding_mapping = getattr(onboarding_telegram, "_xero_mapping", None)
     clarification_store = getattr(onboarding_mapping, "_clarifications", None)
@@ -290,7 +301,7 @@ def create_app(
                 fields: dict[str, Any] = {}
                 attachments: list[InboundEmailAttachment] = []
                 for key, value in form.multi_items():
-                    if isinstance(value, UploadFile):
+                    if isinstance(value, StarletteUploadFile):
                         data = await value.read()
                         attachments.append(
                             InboundEmailAttachment(
@@ -325,6 +336,91 @@ def create_app(
             return result.as_dict()
         except InboundEmailPayloadError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def _require_vc_upload_access(actor_id: str | None, tenant_id: str) -> UserContext:
+        if not actor_id:
+            raise HTTPException(status_code=401, detail="Missing actor_id")
+        identity_store = getattr(app.state.telegram_handler, "_identity_store", None)
+        if identity_store is None:
+            raise HTTPException(status_code=503, detail="Identity store unavailable")
+        binding = identity_store.lookup_binding(tenant_id, actor_id)
+        if not binding:
+            raise HTTPException(status_code=403, detail="Forbidden")
+        user = UserContext(
+            tenant_id=binding.tenant_id,
+            user_id=binding.hospo_user_id,
+            roles=binding.roles,
+            site_ids=binding.site_ids,
+            active=binding.active,
+        )
+        try:
+            assert_role_allowed("invoice_bulk_upload", user)
+        except RBACError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return user
+
+    def _is_pdf(content_type: str | None, file_name: str | None) -> bool:
+        if content_type and content_type.lower() == "application/pdf":
+            return True
+        if file_name and file_name.lower().endswith(".pdf"):
+            return True
+        return False
+
+    @app.get("/virtual-controller/upload", response_class=HTMLResponse)
+    def manual_upload_page() -> HTMLResponse:
+        return HTMLResponse(render_manual_upload_page())
+
+    @app.post("/virtual-controller/upload")
+    async def manual_upload_endpoint(request: Request) -> dict:
+        content_type = request.headers.get("content-type", "")
+        if "multipart/form-data" not in content_type:
+            raise HTTPException(status_code=400, detail="Expected multipart/form-data")
+        form = await request.form()
+        files: list[UploadFile] = []
+        fields: dict[str, Any] = {}
+        for key, value in form.multi_items():
+            if isinstance(value, StarletteUploadFile):
+                files.append(value)
+            else:
+                fields[key] = value
+        tenant_id = _require_str(fields, "tenant_id")
+        actor_id = _require_str(fields, "actor_id")
+        site_id = _optional_str(fields.get("site_id"))
+        correlation_id = _optional_str(fields.get("correlation_id"))
+        upload_id = _optional_str(fields.get("upload_id"))
+        _require_vc_upload_access(actor_id, tenant_id)
+        if not files:
+            raise HTTPException(status_code=400, detail="No files provided")
+        prepared_files: list[ManualUploadFile] = []
+        for upload in files:
+            file_name = upload.filename or None
+            if not _is_pdf(upload.content_type, file_name):
+                await upload.close()
+                raise HTTPException(status_code=400, detail="Only PDF files are supported")
+            data = await upload.read()
+            await upload.close()
+            if not data:
+                raise HTTPException(status_code=400, detail="Empty file provided")
+            prepared_files.append(
+                ManualUploadFile(
+                    file_name=file_name,
+                    content_type=upload.content_type or "application/pdf",
+                    data=data,
+                )
+            )
+        service = app.state.manual_upload_service
+        try:
+            result = service.ingest(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                actor_id=actor_id,
+                files=prepared_files,
+                upload_id=upload_id,
+                correlation_id=correlation_id,
+            )
+        except ManualUploadError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return result.as_dict()
 
     @app.get("/action_hub/metrics")
     def action_hub_metrics(tenant_id: str, site_id: str | None = None) -> dict:

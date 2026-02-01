@@ -24,6 +24,7 @@ _ACTION_ROLES: dict[str, tuple[str, ...]] = {
     "invite_staff": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),
     "revoke_invite": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),
     "deactivate_user": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),
+    "invoice_bulk_upload": ("owner", "finance"),
     "onboarding_clarification_provider": ("provider_onboarding_admin",),
     "onboarding_clarification_client": ("client_admin",),
     "onboarding_status_view": ("provider_onboarding_admin",),
