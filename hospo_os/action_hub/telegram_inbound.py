@@ -1353,6 +1353,7 @@ def build_default_telegram_handler() -> TelegramWebhookHandler:
         config_provider=get_effective_org_memory_config,
         llm_client=None,
         candidate_store=candidate_store,
+        task_draft_store=draft_store,
     )
     return TelegramWebhookHandler(
         settings=settings,

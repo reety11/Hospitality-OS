@@ -8,6 +8,16 @@ from typing import Any, Callable, Iterable, Mapping
 from uuid import uuid4
 
 from hospo_os.action_hub.candidates import Candidate, CandidateStore, new_candidate_id
+from hospo_os.action_hub.task_drafts import (
+    TaskDraft,
+    TaskDraftStore,
+    build_expires_at,
+    new_draft_id,
+)
+from hospo_os.action_hub.telegram_confirmation import (
+    build_confirmation_buttons,
+    build_task_card_preview,
+)
 from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
 from hospo_os.auth.rbac import UserContext
 from hospo_os.llm.gemini import LlmClient, LlmClientError
@@ -36,6 +46,7 @@ DEFAULT_SIGNED_URL_TTL_SECONDS = 3600
 DEFAULT_MAX_ANSWER_CHARS = 2200
 DEFAULT_MAX_OUTPUT_TOKENS = 600
 DEFAULT_FEEDBACK_CHANNEL = "telegram"
+DEFAULT_TASK_DRAFT_EXPIRY_DAYS = 1
 
 SCHEMA_PATH = (
     Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
@@ -44,6 +55,7 @@ SCHEMA_PATH = (
 ASK_COMMANDS = {"/ask", "/search", "/sop"}
 FILTER_KEYS = {"site", "source", "from", "to"}
 ORG_MEMORY_CALLBACK_PREFIX = "org_memory"
+ORG_MEMORY_TASK_SOURCE_TYPE = "org_memory_answer"
 
 SOURCE_FILTER_MAP = {
     "uploaded_docs": "uploaded_doc",
@@ -130,6 +142,7 @@ class OrgMemoryTelegramService:
         answer_store: OrgMemoryAnswerStore | None = None,
         feedback_store: OrgMemoryFeedbackStore | None = None,
         candidate_store: CandidateStore | None = None,
+        task_draft_store: TaskDraftStore | None = None,
     ) -> None:
         self._telegram = telegram_client
         self._identity_store = identity_store
@@ -144,6 +157,7 @@ class OrgMemoryTelegramService:
         self._answer_store = answer_store or InMemoryOrgMemoryAnswerStore()
         self._feedback_store = feedback_store or InMemoryOrgMemoryFeedbackStore()
         self._candidate_store = candidate_store
+        self._task_draft_store = task_draft_store
 
     def handle_command(
         self,
@@ -328,7 +342,12 @@ class OrgMemoryTelegramService:
                 self._telegram.send_message(chat_id=chat_id or actor_id, text="Cancelled.")
             return {"status": "cancelled"}
         if action == CREATE_TASK_ACTION:
-            return {"status": "ignored"}
+            return self._handle_create_task_action(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                chat_id=chat_id,
+                answer_id=answer_id,
+            )
         return {"status": "ignored"}
 
     def _handle_feedback_action(
@@ -449,6 +468,86 @@ class OrgMemoryTelegramService:
         if chat_id or actor_id:
             self._telegram.send_message(chat_id=chat_id or actor_id, text="Knowledge gap created.")
         return {"status": "created", "candidate_id": candidate.candidate_id}
+
+    def _handle_create_task_action(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str | None,
+        chat_id: str | None,
+        answer_id: str,
+    ) -> dict[str, Any]:
+        if not actor_id:
+            return {"status": "ignored", "reason": "missing_actor"}
+        if not answer_id:
+            return {"status": "invalid", "reason": "missing_answer_id"}
+        if self._task_draft_store is None:
+            if chat_id or actor_id:
+                self._telegram.send_message(
+                    chat_id=chat_id or actor_id,
+                    text="Task handoff is not available.",
+                )
+            return {"status": "disabled", "reason": "missing_task_draft_store"}
+        try:
+            self._identity_store.require_binding(tenant_id, actor_id)
+        except UnboundUserError:
+            return {"status": "ignored", "reason": "unbound_user"}
+        answer = self._answer_store.get(tenant_id, answer_id)
+        if not answer:
+            if chat_id or actor_id:
+                self._telegram.send_message(chat_id=chat_id or actor_id, text="Answer not found.")
+            return {"status": "not_found", "answer_id": answer_id}
+        config = {}
+        if answer.site_id:
+            config = dict(self._config_provider(tenant_id, answer.site_id) or {})
+        settings = _action_hub_handoff_settings(config)
+        if not settings.allow_create_task_from_answer:
+            if chat_id or actor_id:
+                self._telegram.send_message(
+                    chat_id=chat_id or actor_id,
+                    text="Task handoff is disabled for this site.",
+                )
+            return {"status": "disabled", "reason": "action_hub_disabled"}
+
+        existing = self._task_draft_store.find_by_source(
+            tenant_id,
+            ORG_MEMORY_TASK_SOURCE_TYPE,
+            answer_id,
+        )
+        if existing:
+            if chat_id or actor_id:
+                self._telegram.send_message(
+                    chat_id=chat_id or actor_id,
+                    text="Task draft already created. Check your DMs to confirm.",
+                )
+            return {"status": "exists", "draft_id": existing.draft_id}
+
+        now = self._clock.now()
+        draft = _build_task_draft_from_answer(
+            tenant_id=tenant_id,
+            site_id=answer.site_id,
+            answer=answer,
+            created_by_provider_user_id=actor_id,
+            settings=settings,
+            created_at=now,
+        )
+        self._task_draft_store.create(draft)
+        if settings.require_dm_confirm:
+            preview = build_task_card_preview(draft)
+            buttons = build_confirmation_buttons(draft.draft_id)
+            if chat_id or actor_id:
+                self._telegram.send_message(
+                    chat_id=chat_id or actor_id,
+                    text=preview,
+                    reply_markup=buttons,
+                )
+            return {"status": "created", "draft_id": draft.draft_id, "confirmation": "dm"}
+        if chat_id or actor_id:
+            self._telegram.send_message(
+                chat_id=chat_id or actor_id,
+                text="Task draft created in Action Hub.",
+            )
+        return {"status": "created", "draft_id": draft.draft_id}
 
     def _send_no_evidence(self, chat_id: str, *, answer_id: str, config: Mapping[str, Any]) -> None:
         buttons = _build_no_evidence_buttons(answer_id, config)
@@ -573,6 +672,13 @@ class KnowledgeGapSettings:
     default_due_date_days: int
 
 
+@dataclass(frozen=True)
+class TaskHandoffSettings:
+    allow_create_task_from_answer: bool
+    require_dm_confirm: bool
+    default_due_date_days: int
+
+
 def _answer_generation_settings(config: Mapping[str, Any]) -> AnswerGenerationSettings:
     answer_gen = config.get("answer_generation", {})
     answer_gen = answer_gen if isinstance(answer_gen, Mapping) else {}
@@ -607,14 +713,25 @@ def _knowledge_gap_settings(config: Mapping[str, Any]) -> KnowledgeGapSettings:
     )
 
 
-def _allow_create_task_from_answer(config: Mapping[str, Any]) -> bool:
+def _action_hub_handoff_settings(config: Mapping[str, Any]) -> TaskHandoffSettings:
     handoffs = config.get("handoffs", {})
     if not isinstance(handoffs, Mapping):
-        return True
+        handoffs = {}
     action_hub = handoffs.get("action_hub", {})
     if not isinstance(action_hub, Mapping):
-        return True
-    return bool(action_hub.get("allow_create_task_from_answer", True))
+        action_hub = {}
+    allow_create = bool(action_hub.get("allow_create_task_from_answer", True))
+    require_dm_confirm = bool(action_hub.get("require_dm_confirm", True))
+    default_due_date_days = int(action_hub.get("default_due_date_days", 2))
+    return TaskHandoffSettings(
+        allow_create_task_from_answer=allow_create,
+        require_dm_confirm=require_dm_confirm,
+        default_due_date_days=default_due_date_days,
+    )
+
+
+def _allow_create_task_from_answer(config: Mapping[str, Any]) -> bool:
+    return _action_hub_handoff_settings(config).allow_create_task_from_answer
 
 
 def _safe_max_sources(config: Mapping[str, Any], fallback: int) -> int:
@@ -1034,6 +1151,114 @@ def _knowledge_gap_due_date(created_at: datetime, days: int) -> str | None:
         return None
     due_date = (created_at + timedelta(days=days)).date()
     return due_date.isoformat()
+
+
+def _task_due_date(created_at: datetime, days: int) -> str | None:
+    if days <= 0:
+        return None
+    due_date = (created_at + timedelta(days=days)).date()
+    return due_date.isoformat()
+
+
+def _task_title(question_text: str) -> str:
+    cleaned = " ".join(question_text.strip().split())
+    if not cleaned:
+        return "Task from org memory"
+    if len(cleaned) <= 120:
+        return f"Follow up: {cleaned}"
+    return f"Follow up: {cleaned[:117]}…"
+
+
+def _task_summary(question_text: str, evidence_summary: str | None) -> str:
+    lines = [f"Question: {question_text.strip()}"]
+    if evidence_summary:
+        lines.append("Evidence:")
+        lines.append(evidence_summary)
+    return "\n".join(lines)
+
+
+def _build_action_hub_evidence_bundle(
+    answer: OrgMemoryAnswerRecord,
+) -> dict[str, Any]:
+    citations = list(answer.evidence_bundle or [])
+    evidence_links: list[dict[str, Any]] = []
+    for citation in citations:
+        if not isinstance(citation, Mapping):
+            continue
+        link = _citation_link(citation)
+        if link:
+            evidence_links.append({"type": "other", "uri": link})
+    return {
+        "evidence_links": evidence_links,
+        "source_record_ids": [answer.answer_id],
+        "computed_impact_gbp": 0.0,
+        "confidence": 0.0,
+        "recommended_next_step": "Review org memory citations.",
+        "citations": citations,
+    }
+
+
+def _citation_link(citation: Mapping[str, Any]) -> str | None:
+    chunk_id = citation.get("chunk_id")
+    if not isinstance(chunk_id, str) or not chunk_id.strip():
+        return None
+    source_type = citation.get("source_type")
+    source_id = citation.get("source_id")
+    source_type_value = source_type if isinstance(source_type, str) and source_type else "unknown"
+    source_id_value = source_id if isinstance(source_id, str) and source_id else "unknown"
+    return f"org_memory://{source_type_value}/{source_id_value}#chunk={chunk_id}"
+
+
+def _build_task_draft_from_answer(
+    *,
+    tenant_id: str,
+    site_id: str | None,
+    answer: OrgMemoryAnswerRecord,
+    created_by_provider_user_id: str | None,
+    settings: TaskHandoffSettings,
+    created_at: datetime,
+) -> TaskDraft:
+    due_date = _task_due_date(created_at, settings.default_due_date_days)
+    evidence_bundle = _build_action_hub_evidence_bundle(answer)
+    draft_task_json: dict[str, Any] = {
+        "title": _task_title(answer.question_text),
+        "summary": _task_summary(answer.question_text, answer.evidence_summary),
+        "suggested_severity": "P2",
+        "suggested_due_date": due_date,
+        "suggested_due_time_local": None,
+        "suggested_assigned_role": None,
+        "bucket_id": None,
+        "confidence": 0.0,
+        "questions_for_operator": ["Please review and edit task details."],
+        "evidence_excerpt": answer.evidence_summary,
+        "evidence_links": [],
+        "attachment_gcs_uris": [],
+        "evidence_bundle": evidence_bundle,
+        "requires_operator_edit": True,
+        "llm_status": "org_memory",
+        "source_text": answer.question_text,
+        "source": {
+            "source_type": ORG_MEMORY_TASK_SOURCE_TYPE,
+            "source_record_id": answer.answer_id,
+            "created_by_provider": "org_memory",
+            "created_by_provider_user_id": created_by_provider_user_id,
+        },
+    }
+    draft_id = new_draft_id()
+    expires_at = build_expires_at(created_at, DEFAULT_TASK_DRAFT_EXPIRY_DAYS)
+    return TaskDraft(
+        tenant_id=tenant_id,
+        draft_id=draft_id,
+        site_id=site_id,
+        created_by_provider="org_memory",
+        created_by_provider_user_id=created_by_provider_user_id,
+        source_type=ORG_MEMORY_TASK_SOURCE_TYPE,
+        source_record_id=answer.answer_id,
+        draft_task_json=draft_task_json,
+        status="pending_confirm",
+        created_at=created_at,
+        expires_at=expires_at,
+    )
 
 
 def _build_knowledge_gap_candidate(
