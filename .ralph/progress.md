@@ -2364,3 +2364,37 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: ruff enforces 100-char line lengths and format checks in validate.sh.
   - Useful context: Dataset convention is hospo_{tenant_slug} via dataset_name().
 ---
+## [2026-02-01 03:21:14] - VC-004: BigQuery adapter (offline-testable)
+Thread: 
+Run: 20260201-031445-33735 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-031445-33735-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-031445-33735-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 2323f22 feat(storage): add BigQuery adapter
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260201-031445-33735-1.md
+  - .ralph/.tmp/story-20260201-031445-33735-1.json
+  - .ralph/.tmp/story-20260201-031445-33735-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260201-030026-31360-iter-1.log
+  - .ralph/runs/run-20260201-030026-31360-iter-1.md
+  - .ralph/runs/run-20260201-031445-33735-iter-1.log
+  - hospo_os/storage/__init__.py
+  - hospo_os/storage/bq_client.py
+  - hospo_os/tests/test_bq_adapter.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented
+  - Added a BigQuery adapter with dataset/table helpers, parameterized queries, and MERGE-based upserts.
+  - Introduced an in-memory BigQuery client and unit tests covering helpers, parameter passing, and upsert behavior.
+- **Learnings for future iterations:**
+  - Patterns discovered: Mirror the GCS in-memory client style for offline-testable adapters.
+  - Gotchas encountered: validate.sh enforces ruff format checks in addition to linting.
+  - Useful context: merge_statement() already provides idempotent MERGE SQL for BqTable definitions.
+---
