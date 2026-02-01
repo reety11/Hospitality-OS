@@ -358,7 +358,7 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - Guardrails reviewed: yes
 - No-commit run: false
 - Commit: fbbb93c chore(ralph): capture run artifacts
-- Post-commit status: clean
+- Post-commit status: dirty (.ralph/runs/run-20260201-032614-36604-iter-1.log)
 - Verification:
   - Command: ./scripts/validate.sh -> PASS
 - Files changed:
