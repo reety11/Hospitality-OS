@@ -2066,3 +2066,39 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: ruff format checks require running `ruff format` on new files.
   - Useful context: site boosts should apply only when site context is present.
 ---
+## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question -> evidence-grounded answer with citations (explicit no-hallucination)
+Thread: 
+Run: 20260201-003524-90364 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-003524-90364-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-003524-90364-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 82733ca feat(org-memory): add telegram /ask flow
+- Post-commit status: .ralph/runs/run-20260201-003524-90364-iter-1.log
+- Verification:
+  - Command: python3 -m pytest -k org_memory_telegram -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260201-003524-90364-1.md
+  - .ralph/.tmp/story-20260201-003524-90364-1.json
+  - .ralph/.tmp/story-20260201-003524-90364-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260201-002106-86903-iter-1.log
+  - .ralph/runs/run-20260201-002106-86903-iter-1.md
+  - .ralph/runs/run-20260201-003524-90364-iter-1.log
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/org_memory/telegram.py
+  - hospo_os/tests/test_org_memory_telegram.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented
+  - Added org memory Telegram /ask handler that enforces RBAC/site scope and builds evidence bundles with signed source links.
+  - Validated LLM answers against schema + evidence citations with retrieval-only fallbacks on failure.
+  - Added contract tests for no-evidence responses, schema validation fallback, and prompt-injection protection.
+- **Learnings for future iterations:**
+  - Patterns discovered: filter LLM citations against evidence to enforce no-hallucination.
+  - Gotchas encountered: run logs can update after commit; include them in a follow-up commit.
+  - Useful context: signed URLs should be generated on-demand from doc roles.
+---

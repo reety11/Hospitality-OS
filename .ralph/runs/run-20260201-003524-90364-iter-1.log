@@ -6009,4 +6009,2048 @@ I've assessed security, performance, and regression impacts as acceptable and id
 thinking
 **Staging all changes for commit**
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 76ms:
+
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+
+thinking
+**Preparing detailed commit message**
+
+I'm crafting a scoped feat commit message with a concise subject and a bullet-point body outlining key additions and tests, including a reference ticket for clarity.
+exec
+/bin/zsh -lc 'git commit -m "feat(org-memory): add telegram /ask flow
+
+- route /ask DMs through org memory retrieval + evidence
+- validate LLM answers against schema and evidence citations
+- add contract tests for no-evidence and injection fallback
+
+Reference: OM-008"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 97ms:
+[main 82733ca] feat(org-memory): add telegram /ask flow
+ 12 files changed, 7649 insertions(+), 5 deletions(-)
+ create mode 100644 .ralph/.tmp/prompt-20260201-003524-90364-1.md
+ create mode 100644 .ralph/.tmp/story-20260201-003524-90364-1.json
+ create mode 100644 .ralph/.tmp/story-20260201-003524-90364-1.md
+ create mode 100644 .ralph/runs/run-20260201-002106-86903-iter-1.md
+ create mode 100644 .ralph/runs/run-20260201-003524-90364-iter-1.log
+ create mode 100644 hospo_os/org_memory/telegram.py
+ create mode 100644 hospo_os/tests/test_org_memory_telegram.py
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+
+thinking
+**Confirming commit status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 59ms:
+ M .ralph/runs/run-20260201-003524-90364-iter-1.log
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+
+thinking
+**Capturing commit hash and subject**
+
+I'm preparing to grab the latest commit's short hash and subject using `git show` to include in the progress log as required.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 63ms:
+82733ca feat(org-memory): add telegram /ask flow
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+
+thinking
+**Planning progress log update**
+
+The run log is dirty after commit and will be included in a second commit along with progress log changes; I'll read the progress log file again before updating to ensure consistency.
+exec
+/bin/zsh -lc 'tail -n 40 .ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 54ms:
+  - Gotchas encountered: ruff format checks require running `ruff format` for new tests.
+  - Useful context: count failed embeddings toward caps to avoid runaway retries.
+---
+## [2026-02-01 00:33:08 +0000] - OM-007: Vector search retrieval with RBAC + structured filters
+Thread: 
+Run: 20260201-002106-86903 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-002106-86903-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-002106-86903-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 1393bbd feat(org-memory): add retrieval with RBAC
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest -k org_memory_retrieval -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260201-002106-86903-1.md
+  - .ralph/.tmp/story-20260201-002106-86903-1.json
+  - .ralph/.tmp/story-20260201-002106-86903-1.md
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+
+thinking
+**Preparing timestamp for progress entry**
+exec
+/bin/zsh -lc 'date -u "+%Y-%m-%d %H:%M:%S %z"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 44ms:
+2026-02-01 00:55:38 +0000
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+
+
+thinking
+**Assessing post-commit status recording**
+
+The post-commit status of the run log is currently dirty since the log was modified after the first commit; deciding whether to record this dirty state in the progress entry now or wait until the next commit cleans it up is needed. This choice affects consistency with prior entries that typically show clean status.
+thinking
+**Deciding accurate post-commit status and files list for progress entry**
+
+To keep consistency, I'll record post-commit status as the dirty run log only—reflecting state immediately after first commit before editing progress log. For files changed, I'll include all files expected to be modified across both commits, covering logs, progress files, run logs, and relevant source files, even if some aren't yet committed, to capture the full run impact.
+exec
+/bin/zsh -lc 'ls .ralph/runs | rg 20260201-003524-90364' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 64ms:
+run-20260201-003524-90364-iter-1.log
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+
+
+thinking
+**Appending run progress entry**
+
+I'm preparing to append a progress entry with timestamp, run ID, and modified run log path to .ralph/progress.md, confirming post-commit git status before updating.
+thinking
+**Incorporating detailed implementation summary**
+
+I'm including the "What was implemented" bullet points and learnings into the progress entry before appending to ensure key development details are captured.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question 12 evidence-grounded answer with citations (explicit no-hallucination)
+Thread: 
+Run: 20260201-003524-90364 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-003524-90364-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-003524-90364-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 82733ca feat(org-memory): add telegram /ask flow
+- Post-commit status: .ralph/runs/run-20260201-003524-90364-iter-1.log
+- Verification:
+  - Command: python3 -m pytest -k org_memory_telegram -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/.tmp/prompt-20260201-003524-90364-1.md
+  - .ralph/.tmp/story-20260201-003524-90364-1.json
+  - .ralph/.tmp/story-20260201-003524-90364-1.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260201-002106-86903-iter-1.log
+  - .ralph/runs/run-20260201-002106-86903-iter-1.md
+  - .ralph/runs/run-20260201-003524-90364-iter-1.log
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/org_memory/telegram.py
+  - hospo_os/tests/test_org_memory_telegram.py
+  - ralph/prd_org_memory_v0.1.1_loop.json
+- What was implemented
+  - Added org memory Telegram /ask handler that enforces RBAC/site scope and builds evidence bundles with signed source links.
+  - Validated LLM answers against schema + evidence citations with retrieval-only fallbacks on failure.
+  - Added contract tests for no-evidence responses, schema validation fallback, and prompt-injection protection.
+- **Learnings for future iterations:**
+  - Patterns discovered: filter LLM citations against evidence to enforce no-hallucination.
+  - Gotchas encountered: run logs can update after commit; include them in a follow-up commit.
+  - Useful context: signed URLs should be generated on-demand from doc roles.
+---
+EOF
+" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 53ms:
+
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+
+thinking
+**Identifying non-ASCII character insertion**
+
+The arrow character "→" caused insertion of control-like sequences in the output, likely due to non-ASCII input in JSON or shell; I'll replace it with ASCII "->" to prevent such issues.
+exec
+/bin/zsh -lc 'rg -n "OM-008" -n .ralph/progress.md | tail -n 3' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 70ms:
+2069:## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question 12 evidence-grounded answer with citations (explicit no-hallucination)
+file update:
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+
+thinking
+**Fixing control characters in progress line**
+
+I'm preparing to replace the weird control characters in the progress entry with an ASCII arrow "->" by patching the line accordingly.
+file update
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+@@ -2068,3 +2068,3 @@
+ ---
+-## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question 12 evidence-grounded answer with citations (explicit no-hallucination)
++## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question -> evidence-grounded answer with citations (explicit no-hallucination)
+ Thread: 
+apply_patch(auto_approved=true) exited 0 in 44ms:
+Success. Updated the following files:
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 5595824660d01671923e465ad02acef84632d93a..1cab499c5de9f44a6e33ec7d3c242f2e7228dca6
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2066,7 +2066,7 @@
+   - Gotchas encountered: ruff format checks require running `ruff format` on new files.
+   - Useful context: site boosts should apply only when site context is present.
+ ---
+-## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question 12 evidence-grounded answer with citations (explicit no-hallucination)
++## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question -> evidence-grounded answer with citations (explicit no-hallucination)
+ Thread: 
+ Run: 20260201-003524-90364 (iteration 1)
+ Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-003524-90364-iter-1.log
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 5595824660d01671923e465ad02acef84632d93a..1cab499c5de9f44a6e33ec7d3c242f2e7228dca6
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2066,7 +2066,7 @@
+   - Gotchas encountered: ruff format checks require running `ruff format` on new files.
+   - Useful context: site boosts should apply only when site context is present.
+ ---
+-## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question 12 evidence-grounded answer with citations (explicit no-hallucination)
++## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question -> evidence-grounded answer with citations (explicit no-hallucination)
+ Thread: 
+ Run: 20260201-003524-90364 (iteration 1)
+ Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-003524-90364-iter-1.log
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+
+thinking
+**Adding safety read before activity log write**
+
+Planning to read the tail of the activity log just before running the write operation to ensure safety and follow guardrails despite a prior read earlier in the process.
+exec
+/bin/zsh -lc 'tail -n 5 .ralph/activity.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 51ms:
+[2026-02-01 00:35:21] ITERATION 1 end (duration=855s)
+[2026-02-01 00:35:24] ITERATION 1 start (mode=build story=OM-008)
+[2026-02-01 00:36:01] Start OM-008 work
+[2026-02-01 00:52:54] OM-008 code changes: added org memory /ask telegram flow and tests
+[2026-02-01 00:53:25] OM-008 tests: pytest -k org_memory_telegram, pytest shift report flow, validate.sh
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 5595824660d01671923e465ad02acef84632d93a..1cab499c5de9f44a6e33ec7d3c242f2e7228dca6
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2066,7 +2066,7 @@
+   - Gotchas encountered: ruff format checks require running `ruff format` on new files.
+   - Useful context: site boosts should apply only when site context is present.
+ ---
+-## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question 12 evidence-grounded answer with citations (explicit no-hallucination)
++## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question -> evidence-grounded answer with citations (explicit no-hallucination)
+ Thread: 
+ Run: 20260201-003524-90364 (iteration 1)
+ Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-003524-90364-iter-1.log
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+exec
+/bin/zsh -lc 'ralph log "OM-008 progress log updated"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 78ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 5595824660d01671923e465ad02acef84632d93a..1cab499c5de9f44a6e33ec7d3c242f2e7228dca6
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2066,7 +2066,7 @@
+   - Gotchas encountered: ruff format checks require running `ruff format` on new files.
+   - Useful context: site boosts should apply only when site context is present.
+ ---
+-## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question 12 evidence-grounded answer with citations (explicit no-hallucination)
++## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question -> evidence-grounded answer with citations (explicit no-hallucination)
+ Thread: 
+ Run: 20260201-003524-90364 (iteration 1)
+ Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-003524-90364-iter-1.log
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+
+thinking
+**Checking git status before commit**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 67ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260201-003524-90364-iter-1.log
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 5595824660d01671923e465ad02acef84632d93a..1cab499c5de9f44a6e33ec7d3c242f2e7228dca6
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2066,7 +2066,7 @@
+   - Gotchas encountered: ruff format checks require running `ruff format` on new files.
+   - Useful context: site boosts should apply only when site context is present.
+ ---
+-## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question 12 evidence-grounded answer with citations (explicit no-hallucination)
++## [2026-02-01 00:55:38 +0000] - OM-008: Telegram /ask flow: DM question -> evidence-grounded answer with citations (explicit no-hallucination)
+ Thread: 
+ Run: 20260201-003524-90364 (iteration 1)
+ Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-003524-90364-iter-1.log
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index 48d23dffb6b851cfc66a459393b3cc8e4b0914e5..4d4c4429cd9a4525e3f0ce1fcec9643711056c69
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -69,6 +69,18 @@
+     InMemoryMappingDecisionStore,
+     XeroMappingService,
+ )
++from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
++from hospo_os.org_memory.config import get_effective_org_memory_config
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
++from hospo_os.org_memory.embeddings import (
++    InMemoryEmbeddingClient,
++    InMemoryOrgMemoryEmbeddingStore,
++)
++from hospo_os.org_memory.retrieval import (
++    InMemoryOrgMemoryRetrievalLogStore,
++    OrgMemoryRetrievalService,
++)
++from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+ from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient, TelegramClient
+ from hospo_os.telegram.files import (
+@@ -359,6 +371,7 @@
+         home_panel_store: HomePanelStore | None = None,
+         policy_provider: PolicyProvider | None = None,
+         onboarding_service: TelegramOnboardingService | None = None,
++        org_memory_service: OrgMemoryTelegramService | None = None,
+     ) -> None:
+         self._settings = settings
+         self._gcs = gcs
+@@ -390,6 +403,7 @@
+         self._home_panel_store = home_panel_store
+         self._policy_provider = policy_provider
+         self._onboarding_service = onboarding_service
++        self._org_memory = org_memory_service
+         self._confirmation = None
+         self._task_delivery = None
+         self._triage = None
+@@ -815,6 +829,16 @@
+             return None
+ 
+         if chat_type == "private" and text:
++            if self._org_memory:
++                org_memory_result = self._org_memory.handle_command(
++                    tenant_id=tenant_id,
++                    site_id=site_id,
++                    actor_id=from_id,
++                    chat_id=chat_id or from_id,
++                    text=text,
++                )
++                if org_memory_result:
++                    return {"org_memory": org_memory_result}
+             if self._confirmation and self._edit_sessions:
+                 if self._edit_sessions.peek(tenant_id, from_id):
+                     edit_result = self._confirmation.handle_edit_response(
+@@ -1298,6 +1322,25 @@
+         settings=draft_settings,
+         attachment_store=attachment_store,
+     )
++    org_memory_chunk_store = InMemoryOrgMemoryChunkStore()
++    org_memory_embedding_store = InMemoryOrgMemoryEmbeddingStore()
++    org_memory_retrieval_log = InMemoryOrgMemoryRetrievalLogStore()
++    org_memory_retrieval = OrgMemoryRetrievalService(
++        embedding_client=InMemoryEmbeddingClient(),
++        embedding_store=org_memory_embedding_store,
++        chunk_store=org_memory_chunk_store,
++        retrieval_log_store=org_memory_retrieval_log,
++    )
++    org_memory_docs = InMemoryOrgMemoryDocumentStore()
++    org_memory_service = OrgMemoryTelegramService(
++        telegram_client=telegram_client,
++        identity_store=identity_store,
++        retrieval_service=org_memory_retrieval,
++        document_store=org_memory_docs,
++        gcs=gcs,
++        config_provider=get_effective_org_memory_config,
++        llm_client=None,
++    )
+     return TelegramWebhookHandler(
+         settings=settings,
+         gcs=gcs,
+@@ -1317,4 +1360,5 @@
+         edit_sessions=edit_sessions,
+         task_update_sessions=task_update_sessions,
+         onboarding_service=onboarding_service,
++        org_memory_service=org_memory_service,
+     )
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index 86fe6d9180842b71453f43e62271a26dfb485f32..ed5ddbb4844ede7ca3aea78c137ad5caaca7d82a
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -25,10 +25,7 @@
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ 
+ SCHEMA_PATH = (
+-    Path(__file__).resolve().parents[2]
+-    / "docs"
+-    / "schemas"
+-    / "org_memory_llm_answer.schema.json"
++    Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+ )
+ 
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+@@ -245,7 +242,9 @@
+         evidence: list[OrgMemoryEvidence] = []
+         for result in list(results)[:max_sources]:
+             chunk = result.chunk
+-            doc_record = _find_doc_record(self._documents, tenant_id, chunk.doc_id, chunk.doc_version)
++            doc_record = _find_doc_record(
++                self._documents, tenant_id, chunk.doc_id, chunk.doc_version
++            )
+             title = _chunk_title(chunk, doc_record)
+             source_id = chunk.source_id or chunk.doc_id
+             evidence.append(
+@@ -272,7 +271,9 @@
+         requester_roles: Iterable[str],
+     ) -> OrgMemoryAnswer:
+         answer_settings = _answer_generation_settings(config)
+-        llm_enabled = answer_settings.llm_enabled and self._llm_client is not None
++        llm_enabled = (
++            answer_settings.enabled and answer_settings.llm_enabled and self._llm_client is not None
++        )
+         llm_payload: dict[str, Any] | None = None
+ 
+         if llm_enabled and _llm_sources_supported(evidence):
+
+
+thinking
+**Staging and committing updated run log**
+
+I'm preparing to stage all modified files, including the run log, and commit them with a chore-style message to capture these post-command updates.
+exec
+/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260201-003524-90364-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
