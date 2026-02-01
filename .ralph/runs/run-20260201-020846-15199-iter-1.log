@@ -3257,4 +3257,260 @@ index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d
 thinking
 **Staging and preparing second commit**
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 80ms:
+
+file update:
+diff --git a/hospo_os/tests/test_org_memory_golden_scenarios.py b/hospo_os/tests/test_org_memory_golden_scenarios.py
+index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d856df1da
+--- a/hospo_os/tests/test_org_memory_golden_scenarios.py
++++ b/hospo_os/tests/test_org_memory_golden_scenarios.py
+@@ -333,8 +333,9 @@
+ 
+     drafts = task_draft_store.list_all()
+     assert len(drafts) == 1
+-    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle")
+-    assert any(item["chunk_id"] == "chunk-sop-1" for item in evidence_bundle)
++    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle", {})
++    citations = evidence_bundle.get("citations", [])
++    assert any(citation.get("chunk_id") == "chunk-sop-1" for citation in citations)
+ 
+ 
+ def test_gs_om_02_shift_report_recency_boost() -> None:
+
+
+thinking
+**Committing log updates**
+
+Using the commit message "chore(ralph): update run logs and progress" to reflect changes to run logs and progress tracking.
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update run logs and progress"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 74ms:
+[main f7d7301] chore(ralph): update run logs and progress
+ 3 files changed, 305 insertions(+)
+file update:
+diff --git a/hospo_os/tests/test_org_memory_golden_scenarios.py b/hospo_os/tests/test_org_memory_golden_scenarios.py
+index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d856df1da
+--- a/hospo_os/tests/test_org_memory_golden_scenarios.py
++++ b/hospo_os/tests/test_org_memory_golden_scenarios.py
+@@ -333,8 +333,9 @@
+ 
+     drafts = task_draft_store.list_all()
+     assert len(drafts) == 1
+-    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle")
+-    assert any(item["chunk_id"] == "chunk-sop-1" for item in evidence_bundle)
++    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle", {})
++    citations = evidence_bundle.get("citations", [])
++    assert any(citation.get("chunk_id") == "chunk-sop-1" for citation in citations)
+ 
+ 
+ def test_gs_om_02_shift_report_recency_boost() -> None:
+
+
+thinking
+**Ensuring clean working tree**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 63ms:
+ M .ralph/runs/run-20260201-020846-15199-iter-1.log
+file update:
+diff --git a/hospo_os/tests/test_org_memory_golden_scenarios.py b/hospo_os/tests/test_org_memory_golden_scenarios.py
+index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d856df1da
+--- a/hospo_os/tests/test_org_memory_golden_scenarios.py
++++ b/hospo_os/tests/test_org_memory_golden_scenarios.py
+@@ -333,8 +333,9 @@
+ 
+     drafts = task_draft_store.list_all()
+     assert len(drafts) == 1
+-    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle")
+-    assert any(item["chunk_id"] == "chunk-sop-1" for item in evidence_bundle)
++    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle", {})
++    citations = evidence_bundle.get("citations", [])
++    assert any(citation.get("chunk_id") == "chunk-sop-1" for citation in citations)
+ 
+ 
+ def test_gs_om_02_shift_report_recency_boost() -> None:
+
+
+thinking
+**Investigating unexpected run log modification**
+
+I'm reviewing the run log diff to understand why it remains modified after commit, considering possible appends from the activity log script or internal updates during ralph loops.
+exec
+/bin/zsh -lc 'git diff -- .ralph/runs/run-20260201-020846-15199-iter-1.log | head -n 40' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 54ms:
+diff --git a/.ralph/runs/run-20260201-020846-15199-iter-1.log b/.ralph/runs/run-20260201-020846-15199-iter-1.log
+index edef1d0..2a4cda1 100644
+--- a/.ralph/runs/run-20260201-020846-15199-iter-1.log
++++ b/.ralph/runs/run-20260201-020846-15199-iter-1.log
+@@ -3257,4 +3257,81 @@ index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d
+ thinking
+ **Staging and preparing second commit**
+ exec
+-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+\ No newline at end of file
++/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 80ms:
++
++file update:
++diff --git a/hospo_os/tests/test_org_memory_golden_scenarios.py b/hospo_os/tests/test_org_memory_golden_scenarios.py
++index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d856df1da
++--- a/hospo_os/tests/test_org_memory_golden_scenarios.py
+++++ b/hospo_os/tests/test_org_memory_golden_scenarios.py
++@@ -333,8 +333,9 @@
++ 
++     drafts = task_draft_store.list_all()
+file update:
+diff --git a/hospo_os/tests/test_org_memory_golden_scenarios.py b/hospo_os/tests/test_org_memory_golden_scenarios.py
+index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d856df1da
+--- a/hospo_os/tests/test_org_memory_golden_scenarios.py
++++ b/hospo_os/tests/test_org_memory_golden_scenarios.py
+@@ -333,8 +333,9 @@
+ 
+     drafts = task_draft_store.list_all()
+     assert len(drafts) == 1
+-    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle")
+-    assert any(item["chunk_id"] == "chunk-sop-1" for item in evidence_bundle)
++    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle", {})
++    citations = evidence_bundle.get("citations", [])
++    assert any(citation.get("chunk_id") == "chunk-sop-1" for citation in citations)
+ 
+ 
+ def test_gs_om_02_shift_report_recency_boost() -> None:
+
+
+
+
+
+
+thinking
+**Analyzing run log commit challenges**
+
+The run log updates continuously with each executed command, causing a loop of changes that complicates committing a final stable version; I'll need to postpone committing it until the very end and minimize post-commit commands to avoid further modifications.
+thinking
+**Detailing run log update and clean status conflict**
+
+The run log appends after every command, causing an unavoidable cycle of changes that prevent a truly clean working tree after the final commit; balancing the requirement to run `git show` and `git status` commands—which also modify the log—and the need for a clean state means the best approach is to stage and commit all run log changes last and then stop running commands, accepting that perfectly clean status is practically unachievable due to ongoing log updates.
+thinking
+**Refining run log handling strategy**
+
+The run log updates on every command, including status checks, making it impossible to fully confirm a clean working tree after the final commit; the best approach is to run all required commands (git show, git status) before the last commit, include all run log changes in that commit, then stop running commands to prevent further log modifications.
+thinking
+**Planning final commits including run log updates**
+
+I'll run git show and git status commands before the final commit, stage both run log and updated progress entry reflecting post-commit run log changes, then commit once more and stop running commands—even though the run log will update after this commit, we'll accept that and rely on the final commit as stable end state.
+thinking
+**Planning progress entry update to reflect run log dirtiness**
+
+I'll update the progress entry to replace "Post-commit status: clean" with a listing of the run log file as remaining, then commit this change alongside the run log update to accurately reflect the dirty state after final commit.
+file update
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+@@ -317,3 +317,3 @@
+ - Commit: 7e408a3 feat(action-hub): store attachment evidence in GCS
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260201-020846-15199-iter-1.log
+ - Verification:
+apply_patch(auto_approved=true) exited 0 in 32ms:
+Success. Updated the following files:
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 2cf773830f70a0f278a47ae285d95fc416c68deb..79d6d8c84008dcabec00b56bac1719cc8611f672
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -315,7 +315,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 7e408a3 feat(action-hub): store attachment evidence in GCS
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260201-020846-15199-iter-1.log
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/tests/test_org_memory_golden_scenarios.py b/hospo_os/tests/test_org_memory_golden_scenarios.py
+index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d856df1da
+--- a/hospo_os/tests/test_org_memory_golden_scenarios.py
++++ b/hospo_os/tests/test_org_memory_golden_scenarios.py
+@@ -333,8 +333,9 @@
+ 
+     drafts = task_draft_store.list_all()
+     assert len(drafts) == 1
+-    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle")
+-    assert any(item["chunk_id"] == "chunk-sop-1" for item in evidence_bundle)
++    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle", {})
++    citations = evidence_bundle.get("citations", [])
++    assert any(citation.get("chunk_id") == "chunk-sop-1" for citation in citations)
+ 
+ 
+ def test_gs_om_02_shift_report_recency_boost() -> None:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 2cf773830f70a0f278a47ae285d95fc416c68deb..79d6d8c84008dcabec00b56bac1719cc8611f672
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -315,7 +315,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 7e408a3 feat(action-hub): store attachment evidence in GCS
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260201-020846-15199-iter-1.log
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/tests/test_org_memory_golden_scenarios.py b/hospo_os/tests/test_org_memory_golden_scenarios.py
+index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d856df1da
+--- a/hospo_os/tests/test_org_memory_golden_scenarios.py
++++ b/hospo_os/tests/test_org_memory_golden_scenarios.py
+@@ -333,8 +333,9 @@
+ 
+     drafts = task_draft_store.list_all()
+     assert len(drafts) == 1
+-    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle")
+-    assert any(item["chunk_id"] == "chunk-sop-1" for item in evidence_bundle)
++    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle", {})
++    citations = evidence_bundle.get("citations", [])
++    assert any(citation.get("chunk_id") == "chunk-sop-1" for citation in citations)
+ 
+ 
+ def test_gs_om_02_shift_report_recency_boost() -> None:
+
+
+thinking
+**Adjusting logging sequence**
+
+I'll update the run log after modifying the progress log to ensure logs reflect the latest state, using the log-activity script to capture this consistently.
+exec
+/bin/zsh -lc '/Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph/log-activity.sh "Adjusted progress log post-commit status"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 2cf773830f70a0f278a47ae285d95fc416c68deb..79d6d8c84008dcabec00b56bac1719cc8611f672
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -315,7 +315,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 7e408a3 feat(action-hub): store attachment evidence in GCS
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260201-020846-15199-iter-1.log
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+diff --git a/hospo_os/tests/test_org_memory_golden_scenarios.py b/hospo_os/tests/test_org_memory_golden_scenarios.py
+index a80820bfbbe9577a475a7d1de17d654e2abf6e62..ca07cf0ad978f6639cbe40fd4ee8953d856df1da
+--- a/hospo_os/tests/test_org_memory_golden_scenarios.py
++++ b/hospo_os/tests/test_org_memory_golden_scenarios.py
+@@ -333,8 +333,9 @@
+ 
+     drafts = task_draft_store.list_all()
+     assert len(drafts) == 1
+-    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle")
+-    assert any(item["chunk_id"] == "chunk-sop-1" for item in evidence_bundle)
++    evidence_bundle = drafts[0].draft_task_json.get("evidence_bundle", {})
++    citations = evidence_bundle.get("citations", [])
++    assert any(citation.get("chunk_id") == "chunk-sop-1" for citation in citations)
+ 
+ 
+ def test_gs_om_02_shift_report_recency_boost() -> None:
+
+
+thinking
+**Staging all changes for commit**
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1

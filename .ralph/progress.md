@@ -315,7 +315,7 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - Guardrails reviewed: yes
 - No-commit run: false
 - Commit: 7e408a3 feat(action-hub): store attachment evidence in GCS
-- Post-commit status: clean
+- Post-commit status: .ralph/runs/run-20260201-020846-15199-iter-1.log
 - Verification:
   - Command: ./scripts/validate.sh -> PASS
 - Files changed:
