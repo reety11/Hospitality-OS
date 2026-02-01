@@ -35702,4 +35702,1009 @@ chore(ralph): sync run log
 
 Capture latest run log updates from execution.
 EOF
-)\"" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+)\"" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 140ms:
+[main 01f0788] chore(ralph): sync run log
+ 1 file changed, 1974 insertions(+), 1 deletion(-)
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 0ce7007f4c013a7735aff84ddea1d58aa48611ed..cfb59854637f80d24493b688fc65950a3c09e084
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2165,8 +2165,11 @@
+   - hospo_os/tests/test_org_memory_handoff.py
+   - ralph/prd_org_memory_v0.1.1_loop.json
+ - What was implemented
++  - Added Action Hub task draft handoff from org memory answers with citation evidence bundles and DM confirm buttons.
++  - Enforced idempotent draft creation via TaskDraftStore source lookups and wired draft store into Telegram inbound.
++  - Added org memory handoff tests for draft creation, idempotency, and confirm-to-task flow.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: use Telegram actor_id for draft created_by_provider_user_id to enable confirmation.
++  - Gotchas encountered: fixed clocks can expire drafts before confirmation; use current time in tests.
++  - Useful context: task handoff config lives under agents.org_memory.handoffs.action_hub.
+ ---
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index a84f7807bf49e80815bfcfd140edf4697ceb593c..94de434f19f2af14907158e3c1cbf32f4ef8c46e
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -1353,6 +1353,7 @@
+         config_provider=get_effective_org_memory_config,
+         llm_client=None,
+         candidate_store=candidate_store,
++        task_draft_store=draft_store,
+     )
+     return TelegramWebhookHandler(
+         settings=settings,
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index c845acdc4f2ea4b47659dcb10d2171f5e65552b2..c79c0f4718b85ff3a390944288850c10fd747b02
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -8,6 +8,16 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.candidates import Candidate, CandidateStore, new_candidate_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
++from hospo_os.action_hub.telegram_confirmation import (
++    build_confirmation_buttons,
++    build_task_card_preview,
++)
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import UserContext
+ from hospo_os.llm.gemini import LlmClient, LlmClientError
+@@ -36,6 +46,7 @@
+ DEFAULT_MAX_ANSWER_CHARS = 2200
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ DEFAULT_FEEDBACK_CHANNEL = "telegram"
++DEFAULT_TASK_DRAFT_EXPIRY_DAYS = 1
+ 
+ SCHEMA_PATH = (
+     Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+@@ -44,6 +55,7 @@
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+ FILTER_KEYS = {"site", "source", "from", "to"}
+ ORG_MEMORY_CALLBACK_PREFIX = "org_memory"
++ORG_MEMORY_TASK_SOURCE_TYPE = "org_memory_answer"
+ 
+ SOURCE_FILTER_MAP = {
+     "uploaded_docs": "uploaded_doc",
+@@ -130,6 +142,7 @@
+         answer_store: OrgMemoryAnswerStore | None = None,
+         feedback_store: OrgMemoryFeedbackStore | None = None,
+         candidate_store: CandidateStore | None = None,
++        task_draft_store: TaskDraftStore | None = None,
+     ) -> None:
+         self._telegram = telegram_client
+         self._identity_store = identity_store
+@@ -144,6 +157,7 @@
+         self._answer_store = answer_store or InMemoryOrgMemoryAnswerStore()
+         self._feedback_store = feedback_store or InMemoryOrgMemoryFeedbackStore()
+         self._candidate_store = candidate_store
++        self._task_draft_store = task_draft_store
+ 
+     def handle_command(
+         self,
+@@ -328,7 +342,12 @@
+                 self._telegram.send_message(chat_id=chat_id or actor_id, text="Cancelled.")
+             return {"status": "cancelled"}
+         if action == CREATE_TASK_ACTION:
+-            return {"status": "ignored"}
++            return self._handle_create_task_action(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                answer_id=answer_id,
++            )
+         return {"status": "ignored"}
+ 
+     def _handle_feedback_action(
+@@ -450,6 +469,86 @@
+             self._telegram.send_message(chat_id=chat_id or actor_id, text="Knowledge gap created.")
+         return {"status": "created", "candidate_id": candidate.candidate_id}
+ 
++    def _handle_create_task_action(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        answer_id: str,
++    ) -> dict[str, Any]:
++        if not actor_id:
++            return {"status": "ignored", "reason": "missing_actor"}
++        if not answer_id:
++            return {"status": "invalid", "reason": "missing_answer_id"}
++        if self._task_draft_store is None:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Task handoff is not available.",
++                )
++            return {"status": "disabled", "reason": "missing_task_draft_store"}
++        try:
++            self._identity_store.require_binding(tenant_id, actor_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
++        answer = self._answer_store.get(tenant_id, answer_id)
++        if not answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Answer not found.")
++            return {"status": "not_found", "answer_id": answer_id}
++        config = {}
++        if answer.site_id:
++            config = dict(self._config_provider(tenant_id, answer.site_id) or {})
++        settings = _action_hub_handoff_settings(config)
++        if not settings.allow_create_task_from_answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Task handoff is disabled for this site.",
++                )
++            return {"status": "disabled", "reason": "action_hub_disabled"}
++
++        existing = self._task_draft_store.find_by_source(
++            tenant_id,
++            ORG_MEMORY_TASK_SOURCE_TYPE,
++            answer_id,
++        )
++        if existing:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Task draft already created. Check your DMs to confirm.",
++                )
++            return {"status": "exists", "draft_id": existing.draft_id}
++
++        now = self._clock.now()
++        draft = _build_task_draft_from_answer(
++            tenant_id=tenant_id,
++            site_id=answer.site_id,
++            answer=answer,
++            created_by_provider_user_id=actor_id,
++            settings=settings,
++            created_at=now,
++        )
++        self._task_draft_store.create(draft)
++        if settings.require_dm_confirm:
++            preview = build_task_card_preview(draft)
++            buttons = build_confirmation_buttons(draft.draft_id)
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text=preview,
++                    reply_markup=buttons,
++                )
++            return {"status": "created", "draft_id": draft.draft_id, "confirmation": "dm"}
++        if chat_id or actor_id:
++            self._telegram.send_message(
++                chat_id=chat_id or actor_id,
++                text="Task draft created in Action Hub.",
++            )
++        return {"status": "created", "draft_id": draft.draft_id}
++
+     def _send_no_evidence(self, chat_id: str, *, answer_id: str, config: Mapping[str, Any]) -> None:
+         buttons = _build_no_evidence_buttons(answer_id, config)
+         self._telegram.send_message(chat_id=chat_id, text=NO_EVIDENCE_TEXT, reply_markup=buttons)
+@@ -573,6 +672,13 @@
+     default_due_date_days: int
+ 
+ 
++@dataclass(frozen=True)
++class TaskHandoffSettings:
++    allow_create_task_from_answer: bool
++    require_dm_confirm: bool
++    default_due_date_days: int
++
++
+ def _answer_generation_settings(config: Mapping[str, Any]) -> AnswerGenerationSettings:
+     answer_gen = config.get("answer_generation", {})
+     answer_gen = answer_gen if isinstance(answer_gen, Mapping) else {}
+@@ -607,14 +713,25 @@
+     )
+ 
+ 
+-def _allow_create_task_from_answer(config: Mapping[str, Any]) -> bool:
++def _action_hub_handoff_settings(config: Mapping[str, Any]) -> TaskHandoffSettings:
+     handoffs = config.get("handoffs", {})
+     if not isinstance(handoffs, Mapping):
+-        return True
++        handoffs = {}
+     action_hub = handoffs.get("action_hub", {})
+     if not isinstance(action_hub, Mapping):
+-        return True
+-    return bool(action_hub.get("allow_create_task_from_answer", True))
++        action_hub = {}
++    allow_create = bool(action_hub.get("allow_create_task_from_answer", True))
++    require_dm_confirm = bool(action_hub.get("require_dm_confirm", True))
++    default_due_date_days = int(action_hub.get("default_due_date_days", 2))
++    return TaskHandoffSettings(
++        allow_create_task_from_answer=allow_create,
++        require_dm_confirm=require_dm_confirm,
++        default_due_date_days=default_due_date_days,
++    )
++
++
++def _allow_create_task_from_answer(config: Mapping[str, Any]) -> bool:
++    return _action_hub_handoff_settings(config).allow_create_task_from_answer
+ 
+ 
+ def _safe_max_sources(config: Mapping[str, Any], fallback: int) -> int:
+@@ -1036,6 +1153,114 @@
+     return due_date.isoformat()
+ 
+ 
++def _task_due_date(created_at: datetime, days: int) -> str | None:
++    if days <= 0:
++        return None
++    due_date = (created_at + timedelta(days=days)).date()
++    return due_date.isoformat()
++
++
++def _task_title(question_text: str) -> str:
++    cleaned = " ".join(question_text.strip().split())
++    if not cleaned:
++        return "Task from org memory"
++    if len(cleaned) <= 120:
++        return f"Follow up: {cleaned}"
++    return f"Follow up: {cleaned[:117]}…"
++
++
++def _task_summary(question_text: str, evidence_summary: str | None) -> str:
++    lines = [f"Question: {question_text.strip()}"]
++    if evidence_summary:
++        lines.append("Evidence:")
++        lines.append(evidence_summary)
++    return "\n".join(lines)
++
++
++def _build_action_hub_evidence_bundle(
++    answer: OrgMemoryAnswerRecord,
++) -> dict[str, Any]:
++    citations = list(answer.evidence_bundle or [])
++    evidence_links: list[dict[str, Any]] = []
++    for citation in citations:
++        if not isinstance(citation, Mapping):
++            continue
++        link = _citation_link(citation)
++        if link:
++            evidence_links.append({"type": "other", "uri": link})
++    return {
++        "evidence_links": evidence_links,
++        "source_record_ids": [answer.answer_id],
++        "computed_impact_gbp": 0.0,
++        "confidence": 0.0,
++        "recommended_next_step": "Review org memory citations.",
++        "citations": citations,
++    }
++
++
++def _citation_link(citation: Mapping[str, Any]) -> str | None:
++    chunk_id = citation.get("chunk_id")
++    if not isinstance(chunk_id, str) or not chunk_id.strip():
++        return None
++    source_type = citation.get("source_type")
++    source_id = citation.get("source_id")
++    source_type_value = source_type if isinstance(source_type, str) and source_type else "unknown"
++    source_id_value = source_id if isinstance(source_id, str) and source_id else "unknown"
++    return f"org_memory://{source_type_value}/{source_id_value}#chunk={chunk_id}"
++
++
++def _build_task_draft_from_answer(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    answer: OrgMemoryAnswerRecord,
++    created_by_provider_user_id: str | None,
++    settings: TaskHandoffSettings,
++    created_at: datetime,
++) -> TaskDraft:
++    due_date = _task_due_date(created_at, settings.default_due_date_days)
++    evidence_bundle = _build_action_hub_evidence_bundle(answer)
++    draft_task_json: dict[str, Any] = {
++        "title": _task_title(answer.question_text),
++        "summary": _task_summary(answer.question_text, answer.evidence_summary),
++        "suggested_severity": "P2",
++        "suggested_due_date": due_date,
++        "suggested_due_time_local": None,
++        "suggested_assigned_role": None,
++        "bucket_id": None,
++        "confidence": 0.0,
++        "questions_for_operator": ["Please review and edit task details."],
++        "evidence_excerpt": answer.evidence_summary,
++        "evidence_links": [],
++        "attachment_gcs_uris": [],
++        "evidence_bundle": evidence_bundle,
++        "requires_operator_edit": True,
++        "llm_status": "org_memory",
++        "source_text": answer.question_text,
++        "source": {
++            "source_type": ORG_MEMORY_TASK_SOURCE_TYPE,
++            "source_record_id": answer.answer_id,
++            "created_by_provider": "org_memory",
++            "created_by_provider_user_id": created_by_provider_user_id,
++        },
++    }
++    draft_id = new_draft_id()
++    expires_at = build_expires_at(created_at, DEFAULT_TASK_DRAFT_EXPIRY_DAYS)
++    return TaskDraft(
++        tenant_id=tenant_id,
++        draft_id=draft_id,
++        site_id=site_id,
++        created_by_provider="org_memory",
++        created_by_provider_user_id=created_by_provider_user_id,
++        source_type=ORG_MEMORY_TASK_SOURCE_TYPE,
++        source_record_id=answer.answer_id,
++        draft_task_json=draft_task_json,
++        status="pending_confirm",
++        created_at=created_at,
++        expires_at=expires_at,
++    )
++
++
+ def _build_knowledge_gap_candidate(
+     *,
+     tenant_id: str,
+diff --git a/hospo_os/tests/test_org_memory_handoff.py b/hospo_os/tests/test_org_memory_handoff.py
+index 64138b25e66e60d15d69610d9a2fc118062464ea..6d5fc7c5c7a801e40b45b4a70833a333f16605cf
+--- a/hospo_os/tests/test_org_memory_handoff.py
++++ b/hospo_os/tests/test_org_memory_handoff.py
+@@ -1,6 +1,6 @@
+ from __future__ import annotations
+ 
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+@@ -13,15 +13,15 @@
+ from hospo_os.idempotency.store import IdempotencyStore
+ from hospo_os.org_memory.answers import InMemoryOrgMemoryAnswerStore
+ from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore, OrgMemoryChunkRecord
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
+ from hospo_os.org_memory.embeddings import (
+     EmbeddingResult,
+     InMemoryEmbeddingClient,
+     InMemoryOrgMemoryEmbeddingStore,
+     OrgMemoryEmbeddingRecord,
+ )
+-from hospo_os.org_memory.telegram import OrgMemoryClock, OrgMemoryTelegramService
+-from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
+ from hospo_os.org_memory.retrieval import OrgMemoryRetrievalService
++from hospo_os.org_memory.telegram import OrgMemoryClock, OrgMemoryTelegramService
+ from hospo_os.storage.gcs import InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient
+ 
+@@ -154,17 +154,19 @@
+         return self._now
+ 
+ 
+-def _build_handler() -> (
+-    tuple[
+-        TelegramWebhookHandler,
+-        InMemoryTelegramClient,
+-        IdentityStore,
+-        InMemoryOrgMemoryChunkStore,
+-        InMemoryOrgMemoryEmbeddingStore,
+-        InMemoryTaskDraftStore,
+-        InMemoryTaskStore,
+-    ]
+-):
++def _build_handler(
++    now: datetime | None = None,
++) -> tuple[
++    TelegramWebhookHandler,
++    InMemoryTelegramClient,
++    IdentityStore,
++    InMemoryOrgMemoryChunkStore,
++    InMemoryOrgMemoryEmbeddingStore,
++    InMemoryTaskDraftStore,
++    InMemoryTaskStore,
++]:
++    if now is None:
++        now = datetime.now(timezone.utc)
+     gcs = InMemoryGcsClient()
+     telegram = InMemoryTelegramClient()
+     identity = IdentityStore()
+@@ -200,7 +202,7 @@
+         llm_client=None,
+         answer_store=answer_store,
+         task_draft_store=draft_store,
+-        clock=FixedClock(datetime(2026, 1, 10, tzinfo=timezone.utc)),
++        clock=FixedClock(now),
+     )
+     handler = TelegramWebhookHandler(
+         settings=TelegramWebhookSettings(
+@@ -233,6 +235,7 @@
+ 
+ 
+ def test_org_memory_handoff_creates_draft_and_dm_confirm() -> None:
++    now = datetime.now(timezone.utc)
+     (
+         handler,
+         telegram,
+@@ -241,7 +244,7 @@
+         embedding_store,
+         draft_store,
+         _task_store,
+-    ) = _build_handler()
++    ) = _build_handler(now=now)
+     _seed_identity(identity)
+ 
+     chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
+@@ -281,7 +284,8 @@
+     draft = drafts[0]
+     assert draft.source_type == "org_memory_answer"
+     assert draft.source_record_id == create_task_btn.callback_data.split(":")[-1]
+-    assert draft.draft_task_json["suggested_due_date"] == "2026-01-12"
++    expected_due = (now + timedelta(days=2)).date().isoformat()
++    assert draft.draft_task_json["suggested_due_date"] == expected_due
+     bundle = draft.draft_task_json["evidence_bundle"]
+     assert bundle["citations"][0]["chunk_id"] == "chunk-1"
+ 
+@@ -294,6 +298,7 @@
+ 
+ 
+ def test_org_memory_handoff_is_idempotent() -> None:
++    now = datetime.now(timezone.utc)
+     (
+         handler,
+         telegram,
+@@ -302,7 +307,7 @@
+         embedding_store,
+         draft_store,
+         _task_store,
+-    ) = _build_handler()
++    ) = _build_handler(now=now)
+     _seed_identity(identity)
+ 
+     chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
+@@ -354,6 +359,7 @@
+ 
+ 
+ def test_org_memory_handoff_confirm_creates_task() -> None:
++    now = datetime.now(timezone.utc)
+     (
+         handler,
+         telegram,
+@@ -362,7 +368,7 @@
+         embedding_store,
+         draft_store,
+         task_store,
+-    ) = _build_handler()
++    ) = _build_handler(now=now)
+     _seed_identity(identity)
+ 
+     chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
+
+
+
+thinking
+**Weighing git status impact on run log**
+
+Running git status to confirm a clean working tree after commit would update the run log again, causing it to appear dirty; this creates a catch-22 since verifying cleanliness inherently modifies the run log.
+thinking
+**Preparing final summary and response**
+
+I'll assemble a concise final summary covering key code changes with file references, test commands and results, commit hashes, and a brief security/performance/regression review, then close with the required completion signal.
+codex
+Implemented org_memory task handoff by creating Action Hub drafts with citation evidence bundles, DM confirmation buttons, and idempotent draft creation, then wired the draft store into inbound and added handoff coverage in tests. Key changes are in `hospo_os/org_memory/telegram.py`, `hospo_os/action_hub/telegram_inbound.py`, and `hospo_os/tests/test_org_memory_handoff.py`.
+
+Tests:
+- `python3 -m pytest -k org_memory_handoff`
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+Review:
+- Security: no signed URLs persisted; evidence bundle uses internal citation references only.
+- Performance: lightweight in-memory operations; no new heavy queries or loops.
+- Regression: create-task callback now active but still gated by config and idempotent checks.
+
+Commits:
+- b462d06 feat(org-memory): add task handoff drafts
+- fb8f93a chore(ralph): update progress log
+- 01f0788 chore(ralph): sync run log
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 0ce7007f4c013a7735aff84ddea1d58aa48611ed..cfb59854637f80d24493b688fc65950a3c09e084
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2165,8 +2165,11 @@
+   - hospo_os/tests/test_org_memory_handoff.py
+   - ralph/prd_org_memory_v0.1.1_loop.json
+ - What was implemented
++  - Added Action Hub task draft handoff from org memory answers with citation evidence bundles and DM confirm buttons.
++  - Enforced idempotent draft creation via TaskDraftStore source lookups and wired draft store into Telegram inbound.
++  - Added org memory handoff tests for draft creation, idempotency, and confirm-to-task flow.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: use Telegram actor_id for draft created_by_provider_user_id to enable confirmation.
++  - Gotchas encountered: fixed clocks can expire drafts before confirmation; use current time in tests.
++  - Useful context: task handoff config lives under agents.org_memory.handoffs.action_hub.
+ ---
+diff --git a/hospo_os/action_hub/telegram_inbound.py b/hospo_os/action_hub/telegram_inbound.py
+index a84f7807bf49e80815bfcfd140edf4697ceb593c..94de434f19f2af14907158e3c1cbf32f4ef8c46e
+--- a/hospo_os/action_hub/telegram_inbound.py
++++ b/hospo_os/action_hub/telegram_inbound.py
+@@ -1353,6 +1353,7 @@
+         config_provider=get_effective_org_memory_config,
+         llm_client=None,
+         candidate_store=candidate_store,
++        task_draft_store=draft_store,
+     )
+     return TelegramWebhookHandler(
+         settings=settings,
+diff --git a/hospo_os/org_memory/telegram.py b/hospo_os/org_memory/telegram.py
+index c845acdc4f2ea4b47659dcb10d2171f5e65552b2..c79c0f4718b85ff3a390944288850c10fd747b02
+--- a/hospo_os/org_memory/telegram.py
++++ b/hospo_os/org_memory/telegram.py
+@@ -8,6 +8,16 @@
+ from uuid import uuid4
+ 
+ from hospo_os.action_hub.candidates import Candidate, CandidateStore, new_candidate_id
++from hospo_os.action_hub.task_drafts import (
++    TaskDraft,
++    TaskDraftStore,
++    build_expires_at,
++    new_draft_id,
++)
++from hospo_os.action_hub.telegram_confirmation import (
++    build_confirmation_buttons,
++    build_task_card_preview,
++)
+ from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
+ from hospo_os.auth.rbac import UserContext
+ from hospo_os.llm.gemini import LlmClient, LlmClientError
+@@ -36,6 +46,7 @@
+ DEFAULT_MAX_ANSWER_CHARS = 2200
+ DEFAULT_MAX_OUTPUT_TOKENS = 600
+ DEFAULT_FEEDBACK_CHANNEL = "telegram"
++DEFAULT_TASK_DRAFT_EXPIRY_DAYS = 1
+ 
+ SCHEMA_PATH = (
+     Path(__file__).resolve().parents[2] / "docs" / "schemas" / "org_memory_llm_answer.schema.json"
+@@ -44,6 +55,7 @@
+ ASK_COMMANDS = {"/ask", "/search", "/sop"}
+ FILTER_KEYS = {"site", "source", "from", "to"}
+ ORG_MEMORY_CALLBACK_PREFIX = "org_memory"
++ORG_MEMORY_TASK_SOURCE_TYPE = "org_memory_answer"
+ 
+ SOURCE_FILTER_MAP = {
+     "uploaded_docs": "uploaded_doc",
+@@ -130,6 +142,7 @@
+         answer_store: OrgMemoryAnswerStore | None = None,
+         feedback_store: OrgMemoryFeedbackStore | None = None,
+         candidate_store: CandidateStore | None = None,
++        task_draft_store: TaskDraftStore | None = None,
+     ) -> None:
+         self._telegram = telegram_client
+         self._identity_store = identity_store
+@@ -144,6 +157,7 @@
+         self._answer_store = answer_store or InMemoryOrgMemoryAnswerStore()
+         self._feedback_store = feedback_store or InMemoryOrgMemoryFeedbackStore()
+         self._candidate_store = candidate_store
++        self._task_draft_store = task_draft_store
+ 
+     def handle_command(
+         self,
+@@ -328,7 +342,12 @@
+                 self._telegram.send_message(chat_id=chat_id or actor_id, text="Cancelled.")
+             return {"status": "cancelled"}
+         if action == CREATE_TASK_ACTION:
+-            return {"status": "ignored"}
++            return self._handle_create_task_action(
++                tenant_id=tenant_id,
++                actor_id=actor_id,
++                chat_id=chat_id,
++                answer_id=answer_id,
++            )
+         return {"status": "ignored"}
+ 
+     def _handle_feedback_action(
+@@ -450,6 +469,86 @@
+             self._telegram.send_message(chat_id=chat_id or actor_id, text="Knowledge gap created.")
+         return {"status": "created", "candidate_id": candidate.candidate_id}
+ 
++    def _handle_create_task_action(
++        self,
++        *,
++        tenant_id: str,
++        actor_id: str | None,
++        chat_id: str | None,
++        answer_id: str,
++    ) -> dict[str, Any]:
++        if not actor_id:
++            return {"status": "ignored", "reason": "missing_actor"}
++        if not answer_id:
++            return {"status": "invalid", "reason": "missing_answer_id"}
++        if self._task_draft_store is None:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Task handoff is not available.",
++                )
++            return {"status": "disabled", "reason": "missing_task_draft_store"}
++        try:
++            self._identity_store.require_binding(tenant_id, actor_id)
++        except UnboundUserError:
++            return {"status": "ignored", "reason": "unbound_user"}
++        answer = self._answer_store.get(tenant_id, answer_id)
++        if not answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(chat_id=chat_id or actor_id, text="Answer not found.")
++            return {"status": "not_found", "answer_id": answer_id}
++        config = {}
++        if answer.site_id:
++            config = dict(self._config_provider(tenant_id, answer.site_id) or {})
++        settings = _action_hub_handoff_settings(config)
++        if not settings.allow_create_task_from_answer:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Task handoff is disabled for this site.",
++                )
++            return {"status": "disabled", "reason": "action_hub_disabled"}
++
++        existing = self._task_draft_store.find_by_source(
++            tenant_id,
++            ORG_MEMORY_TASK_SOURCE_TYPE,
++            answer_id,
++        )
++        if existing:
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text="Task draft already created. Check your DMs to confirm.",
++                )
++            return {"status": "exists", "draft_id": existing.draft_id}
++
++        now = self._clock.now()
++        draft = _build_task_draft_from_answer(
++            tenant_id=tenant_id,
++            site_id=answer.site_id,
++            answer=answer,
++            created_by_provider_user_id=actor_id,
++            settings=settings,
++            created_at=now,
++        )
++        self._task_draft_store.create(draft)
++        if settings.require_dm_confirm:
++            preview = build_task_card_preview(draft)
++            buttons = build_confirmation_buttons(draft.draft_id)
++            if chat_id or actor_id:
++                self._telegram.send_message(
++                    chat_id=chat_id or actor_id,
++                    text=preview,
++                    reply_markup=buttons,
++                )
++            return {"status": "created", "draft_id": draft.draft_id, "confirmation": "dm"}
++        if chat_id or actor_id:
++            self._telegram.send_message(
++                chat_id=chat_id or actor_id,
++                text="Task draft created in Action Hub.",
++            )
++        return {"status": "created", "draft_id": draft.draft_id}
++
+     def _send_no_evidence(self, chat_id: str, *, answer_id: str, config: Mapping[str, Any]) -> None:
+         buttons = _build_no_evidence_buttons(answer_id, config)
+         self._telegram.send_message(chat_id=chat_id, text=NO_EVIDENCE_TEXT, reply_markup=buttons)
+@@ -573,6 +672,13 @@
+     default_due_date_days: int
+ 
+ 
++@dataclass(frozen=True)
++class TaskHandoffSettings:
++    allow_create_task_from_answer: bool
++    require_dm_confirm: bool
++    default_due_date_days: int
++
++
+ def _answer_generation_settings(config: Mapping[str, Any]) -> AnswerGenerationSettings:
+     answer_gen = config.get("answer_generation", {})
+     answer_gen = answer_gen if isinstance(answer_gen, Mapping) else {}
+@@ -607,14 +713,25 @@
+     )
+ 
+ 
+-def _allow_create_task_from_answer(config: Mapping[str, Any]) -> bool:
++def _action_hub_handoff_settings(config: Mapping[str, Any]) -> TaskHandoffSettings:
+     handoffs = config.get("handoffs", {})
+     if not isinstance(handoffs, Mapping):
+-        return True
++        handoffs = {}
+     action_hub = handoffs.get("action_hub", {})
+     if not isinstance(action_hub, Mapping):
+-        return True
+-    return bool(action_hub.get("allow_create_task_from_answer", True))
++        action_hub = {}
++    allow_create = bool(action_hub.get("allow_create_task_from_answer", True))
++    require_dm_confirm = bool(action_hub.get("require_dm_confirm", True))
++    default_due_date_days = int(action_hub.get("default_due_date_days", 2))
++    return TaskHandoffSettings(
++        allow_create_task_from_answer=allow_create,
++        require_dm_confirm=require_dm_confirm,
++        default_due_date_days=default_due_date_days,
++    )
++
++
++def _allow_create_task_from_answer(config: Mapping[str, Any]) -> bool:
++    return _action_hub_handoff_settings(config).allow_create_task_from_answer
+ 
+ 
+ def _safe_max_sources(config: Mapping[str, Any], fallback: int) -> int:
+@@ -1036,6 +1153,114 @@
+     return due_date.isoformat()
+ 
+ 
++def _task_due_date(created_at: datetime, days: int) -> str | None:
++    if days <= 0:
++        return None
++    due_date = (created_at + timedelta(days=days)).date()
++    return due_date.isoformat()
++
++
++def _task_title(question_text: str) -> str:
++    cleaned = " ".join(question_text.strip().split())
++    if not cleaned:
++        return "Task from org memory"
++    if len(cleaned) <= 120:
++        return f"Follow up: {cleaned}"
++    return f"Follow up: {cleaned[:117]}…"
++
++
++def _task_summary(question_text: str, evidence_summary: str | None) -> str:
++    lines = [f"Question: {question_text.strip()}"]
++    if evidence_summary:
++        lines.append("Evidence:")
++        lines.append(evidence_summary)
++    return "\n".join(lines)
++
++
++def _build_action_hub_evidence_bundle(
++    answer: OrgMemoryAnswerRecord,
++) -> dict[str, Any]:
++    citations = list(answer.evidence_bundle or [])
++    evidence_links: list[dict[str, Any]] = []
++    for citation in citations:
++        if not isinstance(citation, Mapping):
++            continue
++        link = _citation_link(citation)
++        if link:
++            evidence_links.append({"type": "other", "uri": link})
++    return {
++        "evidence_links": evidence_links,
++        "source_record_ids": [answer.answer_id],
++        "computed_impact_gbp": 0.0,
++        "confidence": 0.0,
++        "recommended_next_step": "Review org memory citations.",
++        "citations": citations,
++    }
++
++
++def _citation_link(citation: Mapping[str, Any]) -> str | None:
++    chunk_id = citation.get("chunk_id")
++    if not isinstance(chunk_id, str) or not chunk_id.strip():
++        return None
++    source_type = citation.get("source_type")
++    source_id = citation.get("source_id")
++    source_type_value = source_type if isinstance(source_type, str) and source_type else "unknown"
++    source_id_value = source_id if isinstance(source_id, str) and source_id else "unknown"
++    return f"org_memory://{source_type_value}/{source_id_value}#chunk={chunk_id}"
++
++
++def _build_task_draft_from_answer(
++    *,
++    tenant_id: str,
++    site_id: str | None,
++    answer: OrgMemoryAnswerRecord,
++    created_by_provider_user_id: str | None,
++    settings: TaskHandoffSettings,
++    created_at: datetime,
++) -> TaskDraft:
++    due_date = _task_due_date(created_at, settings.default_due_date_days)
++    evidence_bundle = _build_action_hub_evidence_bundle(answer)
++    draft_task_json: dict[str, Any] = {
++        "title": _task_title(answer.question_text),
++        "summary": _task_summary(answer.question_text, answer.evidence_summary),
++        "suggested_severity": "P2",
++        "suggested_due_date": due_date,
++        "suggested_due_time_local": None,
++        "suggested_assigned_role": None,
++        "bucket_id": None,
++        "confidence": 0.0,
++        "questions_for_operator": ["Please review and edit task details."],
++        "evidence_excerpt": answer.evidence_summary,
++        "evidence_links": [],
++        "attachment_gcs_uris": [],
++        "evidence_bundle": evidence_bundle,
++        "requires_operator_edit": True,
++        "llm_status": "org_memory",
++        "source_text": answer.question_text,
++        "source": {
++            "source_type": ORG_MEMORY_TASK_SOURCE_TYPE,
++            "source_record_id": answer.answer_id,
++            "created_by_provider": "org_memory",
++            "created_by_provider_user_id": created_by_provider_user_id,
++        },
++    }
++    draft_id = new_draft_id()
++    expires_at = build_expires_at(created_at, DEFAULT_TASK_DRAFT_EXPIRY_DAYS)
++    return TaskDraft(
++        tenant_id=tenant_id,
++        draft_id=draft_id,
++        site_id=site_id,
++        created_by_provider="org_memory",
++        created_by_provider_user_id=created_by_provider_user_id,
++        source_type=ORG_MEMORY_TASK_SOURCE_TYPE,
++        source_record_id=answer.answer_id,
++        draft_task_json=draft_task_json,
++        status="pending_confirm",
++        created_at=created_at,
++        expires_at=expires_at,
++    )
++
++
+ def _build_knowledge_gap_candidate(
+     *,
+     tenant_id: str,
+diff --git a/hospo_os/tests/test_org_memory_handoff.py b/hospo_os/tests/test_org_memory_handoff.py
+index 64138b25e66e60d15d69610d9a2fc118062464ea..6d5fc7c5c7a801e40b45b4a70833a333f16605cf
+--- a/hospo_os/tests/test_org_memory_handoff.py
++++ b/hospo_os/tests/test_org_memory_handoff.py
+@@ -1,6 +1,6 @@
+ from __future__ import annotations
+ 
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta, timezone
+ 
+ from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
+ from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+@@ -13,15 +13,15 @@
+ from hospo_os.idempotency.store import IdempotencyStore
+ from hospo_os.org_memory.answers import InMemoryOrgMemoryAnswerStore
+ from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore, OrgMemoryChunkRecord
++from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
+ from hospo_os.org_memory.embeddings import (
+     EmbeddingResult,
+     InMemoryEmbeddingClient,
+     InMemoryOrgMemoryEmbeddingStore,
+     OrgMemoryEmbeddingRecord,
+ )
+-from hospo_os.org_memory.telegram import OrgMemoryClock, OrgMemoryTelegramService
+-from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
+ from hospo_os.org_memory.retrieval import OrgMemoryRetrievalService
++from hospo_os.org_memory.telegram import OrgMemoryClock, OrgMemoryTelegramService
+ from hospo_os.storage.gcs import InMemoryGcsClient
+ from hospo_os.telegram.client import InMemoryTelegramClient
+ 
+@@ -154,17 +154,19 @@
+         return self._now
+ 
+ 
+-def _build_handler() -> (
+-    tuple[
+-        TelegramWebhookHandler,
+-        InMemoryTelegramClient,
+-        IdentityStore,
+-        InMemoryOrgMemoryChunkStore,
+-        InMemoryOrgMemoryEmbeddingStore,
+-        InMemoryTaskDraftStore,
+-        InMemoryTaskStore,
+-    ]
+-):
++def _build_handler(
++    now: datetime | None = None,
++) -> tuple[
++    TelegramWebhookHandler,
++    InMemoryTelegramClient,
++    IdentityStore,
++    InMemoryOrgMemoryChunkStore,
++    InMemoryOrgMemoryEmbeddingStore,
++    InMemoryTaskDraftStore,
++    InMemoryTaskStore,
++]:
++    if now is None:
++        now = datetime.now(timezone.utc)
+     gcs = InMemoryGcsClient()
+     telegram = InMemoryTelegramClient()
+     identity = IdentityStore()
+@@ -200,7 +202,7 @@
+         llm_client=None,
+         answer_store=answer_store,
+         task_draft_store=draft_store,
+-        clock=FixedClock(datetime(2026, 1, 10, tzinfo=timezone.utc)),
++        clock=FixedClock(now),
+     )
+     handler = TelegramWebhookHandler(
+         settings=TelegramWebhookSettings(
+@@ -233,6 +235,7 @@
+ 
+ 
+ def test_org_memory_handoff_creates_draft_and_dm_confirm() -> None:
++    now = datetime.now(timezone.utc)
+     (
+         handler,
+         telegram,
+@@ -241,7 +244,7 @@
+         embedding_store,
+         draft_store,
+         _task_store,
+-    ) = _build_handler()
++    ) = _build_handler(now=now)
+     _seed_identity(identity)
+ 
+     chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
+@@ -281,7 +284,8 @@
+     draft = drafts[0]
+     assert draft.source_type == "org_memory_answer"
+     assert draft.source_record_id == create_task_btn.callback_data.split(":")[-1]
+-    assert draft.draft_task_json["suggested_due_date"] == "2026-01-12"
++    expected_due = (now + timedelta(days=2)).date().isoformat()
++    assert draft.draft_task_json["suggested_due_date"] == expected_due
+     bundle = draft.draft_task_json["evidence_bundle"]
+     assert bundle["citations"][0]["chunk_id"] == "chunk-1"
+ 
+@@ -294,6 +298,7 @@
+ 
+ 
+ def test_org_memory_handoff_is_idempotent() -> None:
++    now = datetime.now(timezone.utc)
+     (
+         handler,
+         telegram,
+@@ -302,7 +307,7 @@
+         embedding_store,
+         draft_store,
+         _task_store,
+-    ) = _build_handler()
++    ) = _build_handler(now=now)
+     _seed_identity(identity)
+ 
+     chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
+@@ -354,6 +359,7 @@
+ 
+ 
+ def test_org_memory_handoff_confirm_creates_task() -> None:
++    now = datetime.now(timezone.utc)
+     (
+         handler,
+         telegram,
+@@ -362,7 +368,7 @@
+         embedding_store,
+         draft_store,
+         task_store,
+-    ) = _build_handler()
++    ) = _build_handler(now=now)
+     _seed_identity(identity)
+ 
+     chunk = _chunk("chunk-1", "Always sanitize prep areas after service.")
+
+tokens used
+229,015
+Implemented org_memory task handoff by creating Action Hub drafts with citation evidence bundles, DM confirmation buttons, and idempotent draft creation, then wired the draft store into inbound and added handoff coverage in tests. Key changes are in `hospo_os/org_memory/telegram.py`, `hospo_os/action_hub/telegram_inbound.py`, and `hospo_os/tests/test_org_memory_handoff.py`.
+
+Tests:
+- `python3 -m pytest -k org_memory_handoff`
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+Review:
+- Security: no signed URLs persisted; evidence bundle uses internal citation references only.
+- Performance: lightweight in-memory operations; no new heavy queries or loops.
+- Regression: create-task callback now active but still gated by config and idempotent checks.
+
+Commits:
+- b462d06 feat(org-memory): add task handoff drafts
+- fb8f93a chore(ralph): update progress log
+- 01f0788 chore(ralph): sync run log
+
+<promise>COMPLETE</promise>
