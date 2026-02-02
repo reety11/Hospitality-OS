@@ -4976,4 +4976,349 @@ thinking
 
 I'm staging the new activity, progress, and run log files for commit but not adding the errors log since it hasn't changed.
 exec
-/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260202-030946-74566-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/activity.log .ralph/progress.md .ralph/runs/run-20260202-030946-74566-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 79ms:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 5ced041604f4b133b33a8f17ddfcc71d2fa02799..aa4265f6cb79a844eb1b1b12debe1b75c34fd02c
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2916,9 +2916,9 @@
+   - hospo_os/tests/test_virtual_controller_vat_reminders.py
+   - hospo_os/virtual_controller/vat_reminders.py
+   - ralph/prd_virtual_controller_v0.1_loop.json
+-- What was implemented
++- What was implemented: Added vat.reminders job SQL to create VAT deadline reminders and cash buffer risk tasks/alerts with evidence bundles and accountant advisory language; added unit tests for job parameters and query wiring.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: Use BQ JSON config + array defaults to drive reminder offsets per tenant.
++  - Gotchas encountered: Evidence link arrays need typed ARRAY_CONCAT patterns to avoid BigQuery type inference issues.
++  - Useful context: Buffer risk is limited to Xero balance snapshots with configured cash_buffer_rule inputs.
+ ---
+diff --git a/hospo_os/virtual_controller/vat_reminders.py b/hospo_os/virtual_controller/vat_reminders.py
+index a681b749cd34d7b3253a124eed510718ad0e5f82..e95f9902d6512293918917eb59fd7a90a6936e77
+--- a/hospo_os/virtual_controller/vat_reminders.py
++++ b/hospo_os/virtual_controller/vat_reminders.py
+@@ -370,12 +370,12 @@
+     TO_JSON(
+       STRUCT(
+         ARRAY_CONCAT(
+-          IF(
+-            vat.vat_evidence_link IS NOT NULL,
+-            [STRUCT('gcs_uri' AS type, vat.vat_evidence_link AS uri)],
+-            []
+-          ),
+-          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_reminders'))) AS uri)]
++          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_reminders'))) AS uri)],
++          ARRAY(
++            SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
++            FROM UNNEST([vat.vat_evidence_link]) AS uri
++            WHERE uri IS NOT NULL
++          )
+         ) AS evidence_links,
+         COALESCE(vat.vat_due_gbp, 0) AS computed_impact_gbp,
+         0.72 AS confidence,
+@@ -483,12 +483,12 @@
+     TO_JSON(
+       STRUCT(
+         ARRAY_CONCAT(
+-          IF(
+-            vat.vat_evidence_link IS NOT NULL,
+-            [STRUCT('gcs_uri' AS type, vat.vat_evidence_link AS uri)],
+-            []
+-          ),
+-          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_reminders'))) AS uri)]
++          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_reminders'))) AS uri)],
++          ARRAY(
++            SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
++            FROM UNNEST([vat.vat_evidence_link]) AS uri
++            WHERE uri IS NOT NULL
++          )
+         ) AS evidence_links,
+         COALESCE(vat.vat_due_gbp, 0) AS computed_impact_gbp,
+         0.74 AS confidence,
+@@ -588,14 +588,12 @@
+     TO_JSON(
+       STRUCT(
+         ARRAY_CONCAT(
+-          IF(
+-            risk.vat_evidence_link IS NOT NULL,
+-            [STRUCT('gcs_uri' AS type, risk.vat_evidence_link AS uri)],
+-            []
+-          ),
+-          [
+-            STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_buffer_risk'))) AS uri)
+-          ]
++          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_buffer_risk'))) AS uri)],
++          ARRAY(
++            SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
++            FROM UNNEST([risk.vat_evidence_link]) AS uri
++            WHERE uri IS NOT NULL
++          )
+         ) AS evidence_links,
+         COALESCE(risk.buffer_gap_gbp, 0) AS computed_impact_gbp,
+         0.82 AS confidence,
+@@ -713,14 +711,12 @@
+     TO_JSON(
+       STRUCT(
+         ARRAY_CONCAT(
+-          IF(
+-            risk.vat_evidence_link IS NOT NULL,
+-            [STRUCT('gcs_uri' AS type, risk.vat_evidence_link AS uri)],
+-            []
+-          ),
+-          [
+-            STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_buffer_risk'))) AS uri)
+-          ]
++          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_buffer_risk'))) AS uri)],
++          ARRAY(
++            SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
++            FROM UNNEST([risk.vat_evidence_link]) AS uri
++            WHERE uri IS NOT NULL
++          )
+         ) AS evidence_links,
+         COALESCE(risk.buffer_gap_gbp, 0) AS computed_impact_gbp,
+         0.84 AS confidence,
+
+
+thinking
+**Preparing commit messages**
+
+I'm standardizing commit messages using the format `chore(ralph): update progress logs` with type `chore` and scope `ralph`, keeping the subject under 50 characters before committing.
+exec
+/bin/zsh -lc 'git commit -m "$(cat <<'"'EOF'
+chore(ralph): update progress logs
+
+Record VC-021 progress entry and append activity/run logs.
+EOF
+)\"" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 82ms:
+[main c4d4637] chore(ralph): update progress logs
+ 3 files changed, 1430 insertions(+), 1 deletion(-)
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 5ced041604f4b133b33a8f17ddfcc71d2fa02799..aa4265f6cb79a844eb1b1b12debe1b75c34fd02c
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2916,9 +2916,9 @@
+   - hospo_os/tests/test_virtual_controller_vat_reminders.py
+   - hospo_os/virtual_controller/vat_reminders.py
+   - ralph/prd_virtual_controller_v0.1_loop.json
+-- What was implemented
++- What was implemented: Added vat.reminders job SQL to create VAT deadline reminders and cash buffer risk tasks/alerts with evidence bundles and accountant advisory language; added unit tests for job parameters and query wiring.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: Use BQ JSON config + array defaults to drive reminder offsets per tenant.
++  - Gotchas encountered: Evidence link arrays need typed ARRAY_CONCAT patterns to avoid BigQuery type inference issues.
++  - Useful context: Buffer risk is limited to Xero balance snapshots with configured cash_buffer_rule inputs.
+ ---
+diff --git a/hospo_os/virtual_controller/vat_reminders.py b/hospo_os/virtual_controller/vat_reminders.py
+index a681b749cd34d7b3253a124eed510718ad0e5f82..e95f9902d6512293918917eb59fd7a90a6936e77
+--- a/hospo_os/virtual_controller/vat_reminders.py
++++ b/hospo_os/virtual_controller/vat_reminders.py
+@@ -370,12 +370,12 @@
+     TO_JSON(
+       STRUCT(
+         ARRAY_CONCAT(
+-          IF(
+-            vat.vat_evidence_link IS NOT NULL,
+-            [STRUCT('gcs_uri' AS type, vat.vat_evidence_link AS uri)],
+-            []
+-          ),
+-          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_reminders'))) AS uri)]
++          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_reminders'))) AS uri)],
++          ARRAY(
++            SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
++            FROM UNNEST([vat.vat_evidence_link]) AS uri
++            WHERE uri IS NOT NULL
++          )
+         ) AS evidence_links,
+         COALESCE(vat.vat_due_gbp, 0) AS computed_impact_gbp,
+         0.72 AS confidence,
+@@ -483,12 +483,12 @@
+     TO_JSON(
+       STRUCT(
+         ARRAY_CONCAT(
+-          IF(
+-            vat.vat_evidence_link IS NOT NULL,
+-            [STRUCT('gcs_uri' AS type, vat.vat_evidence_link AS uri)],
+-            []
+-          ),
+-          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_reminders'))) AS uri)]
++          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_reminders'))) AS uri)],
++          ARRAY(
++            SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
++            FROM UNNEST([vat.vat_evidence_link]) AS uri
++            WHERE uri IS NOT NULL
++          )
+         ) AS evidence_links,
+         COALESCE(vat.vat_due_gbp, 0) AS computed_impact_gbp,
+         0.74 AS confidence,
+@@ -588,14 +588,12 @@
+     TO_JSON(
+       STRUCT(
+         ARRAY_CONCAT(
+-          IF(
+-            risk.vat_evidence_link IS NOT NULL,
+-            [STRUCT('gcs_uri' AS type, risk.vat_evidence_link AS uri)],
+-            []
+-          ),
+-          [
+-            STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_buffer_risk'))) AS uri)
+-          ]
++          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_buffer_risk'))) AS uri)],
++          ARRAY(
++            SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
++            FROM UNNEST([risk.vat_evidence_link]) AS uri
++            WHERE uri IS NOT NULL
++          )
+         ) AS evidence_links,
+         COALESCE(risk.buffer_gap_gbp, 0) AS computed_impact_gbp,
+         0.82 AS confidence,
+@@ -713,14 +711,12 @@
+     TO_JSON(
+       STRUCT(
+         ARRAY_CONCAT(
+-          IF(
+-            risk.vat_evidence_link IS NOT NULL,
+-            [STRUCT('gcs_uri' AS type, risk.vat_evidence_link AS uri)],
+-            []
+-          ),
+-          [
+-            STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_buffer_risk'))) AS uri)
+-          ]
++          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_buffer_risk'))) AS uri)],
++          ARRAY(
++            SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
++            FROM UNNEST([risk.vat_evidence_link]) AS uri
++            WHERE uri IS NOT NULL
++          )
+         ) AS evidence_links,
+         COALESCE(risk.buffer_gap_gbp, 0) AS computed_impact_gbp,
+         0.84 AS confidence,
+
+
+thinking
+**Checking git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 69ms:
+ M .ralph/runs/run-20260202-030946-74566-iter-1.log
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 5ced041604f4b133b33a8f17ddfcc71d2fa02799..aa4265f6cb79a844eb1b1b12debe1b75c34fd02c
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2916,9 +2916,9 @@
+   - hospo_os/tests/test_virtual_controller_vat_reminders.py
+   - hospo_os/virtual_controller/vat_reminders.py
+   - ralph/prd_virtual_controller_v0.1_loop.json
+-- What was implemented
++- What was implemented: Added vat.reminders job SQL to create VAT deadline reminders and cash buffer risk tasks/alerts with evidence bundles and accountant advisory language; added unit tests for job parameters and query wiring.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: Use BQ JSON config + array defaults to drive reminder offsets per tenant.
++  - Gotchas encountered: Evidence link arrays need typed ARRAY_CONCAT patterns to avoid BigQuery type inference issues.
++  - Useful context: Buffer risk is limited to Xero balance snapshots with configured cash_buffer_rule inputs.
+ ---
+diff --git a/hospo_os/virtual_controller/vat_reminders.py b/hospo_os/virtual_controller/vat_reminders.py
+index a681b749cd34d7b3253a124eed510718ad0e5f82..e95f9902d6512293918917eb59fd7a90a6936e77
+--- a/hospo_os/virtual_controller/vat_reminders.py
++++ b/hospo_os/virtual_controller/vat_reminders.py
+@@ -370,12 +370,12 @@
+     TO_JSON(
+       STRUCT(
+         ARRAY_CONCAT(
+-          IF(
+-            vat.vat_evidence_link IS NOT NULL,
+-            [STRUCT('gcs_uri' AS type, vat.vat_evidence_link AS uri)],
+-            []
+-          ),
+-          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_reminders'))) AS uri)]
++          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_reminders'))) AS uri)],
++          ARRAY(
++            SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
++            FROM UNNEST([vat.vat_evidence_link]) AS uri
++            WHERE uri IS NOT NULL
++          )
+         ) AS evidence_links,
+         COALESCE(vat.vat_due_gbp, 0) AS computed_impact_gbp,
+         0.72 AS confidence,
+@@ -483,12 +483,12 @@
+     TO_JSON(
+       STRUCT(
+         ARRAY_CONCAT(
+-          IF(
+-            vat.vat_evidence_link IS NOT NULL,
+-            [STRUCT('gcs_uri' AS type, vat.vat_evidence_link AS uri)],
+-            []
+-          ),
+-          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_reminders'))) AS uri)]
++          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_reminders'))) AS uri)],
++          ARRAY(
++            SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
++            FROM UNNEST([vat.vat_evidence_link]) AS uri
++            WHERE uri IS NOT NULL
++          )
+         ) AS evidence_links,
+         COALESCE(vat.vat_due_gbp, 0) AS computed_impact_gbp,
+         0.74 AS confidence,
+@@ -588,14 +588,12 @@
+     TO_JSON(
+       STRUCT(
+         ARRAY_CONCAT(
+-          IF(
+-            risk.vat_evidence_link IS NOT NULL,
+-            [STRUCT('gcs_uri' AS type, risk.vat_evidence_link AS uri)],
+-            []
+-          ),
+-          [
+-            STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_buffer_risk'))) AS uri)
+-          ]
++          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_buffer_risk'))) AS uri)],
++          ARRAY(
++            SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
++            FROM UNNEST([risk.vat_evidence_link]) AS uri
++            WHERE uri IS NOT NULL
++          )
+         ) AS evidence_links,
+         COALESCE(risk.buffer_gap_gbp, 0) AS computed_impact_gbp,
+         0.82 AS confidence,
+@@ -713,14 +711,12 @@
+     TO_JSON(
+       STRUCT(
+         ARRAY_CONCAT(
+-          IF(
+-            risk.vat_evidence_link IS NOT NULL,
+-            [STRUCT('gcs_uri' AS type, risk.vat_evidence_link AS uri)],
+-            []
+-          ),
+-          [
+-            STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_buffer_risk'))) AS uri)
+-          ]
++          [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_buffer_risk'))) AS uri)],
++          ARRAY(
++            SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
++            FROM UNNEST([risk.vat_evidence_link]) AS uri
++            WHERE uri IS NOT NULL
++          )
+         ) AS evidence_links,
+         COALESCE(risk.buffer_gap_gbp, 0) AS computed_impact_gbp,
+         0.84 AS confidence,
+
+
+
+thinking
+**Identifying run log update loop**
+
+The run log updates after each command, including commits, likely due to internal logging, causing it to always appear modified. To achieve a clean git status after commit, I must finalize and commit the run log last and avoid running further commands that alter it afterward.
+thinking
+**Planning final run log commit sequence**
+
+To meet the clean working tree requirement, I’ll stage and commit the run log last, then run `git status --porcelain` to confirm cleanliness. If that modifies the run log again, I may need to commit once more, but I’ll avoid running `git show` after to prevent further updates and rely on previously captured commit hashes.
+exec
+/bin/zsh -lc 'git add .ralph/runs/run-20260202-030946-74566-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
