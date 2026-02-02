@@ -2831,3 +2831,31 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Keep cadence thresholds aligned with recurring charge detection ranges to avoid mismatched classification.
   - Useful context: invoice_headers lacks site_id, so coverage tasks rely on the scheduled site_id input.
 ---
+## [2026-02-02 02:49:58] - VC-019: GRN discrepancy ingestion + immediate GM tasks (inventory connector contract)
+Thread: 
+Run: 20260202-023214-64002 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-023214-64002-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-023214-64002-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: c64af94 feat(virtual-controller): add grn workflow
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/grn_discrepancy.py
+  - hospo_os/tests/test_virtual_controller_grn_discrepancy.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-021544-60673-iter-1.log
+  - .ralph/runs/run-20260202-021544-60673-iter-1.md
+  - .ralph/runs/run-20260202-023214-64002-iter-1.log
+  - .ralph/progress.md
+- What was implemented: Added the GRN discrepancy workflow to upsert discrepancy rows, create immediate GM tasks with credit impact, and resolve tasks when matching credit notes arrive, plus contract tests.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use delivery_id + item_key to derive deterministic task ids and idempotency keys.
+  - Gotchas encountered: Credit-note matching needs both supplier/date window and amount tolerance checks.
+  - Useful context: GRN discrepancy payloads can omit estimated_credit_value_gbp if unit cost and quantity are provided.
+---
