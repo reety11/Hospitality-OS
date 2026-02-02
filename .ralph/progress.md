@@ -3468,3 +3468,35 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered
   - Useful context
 ---
+## [2026-02-02 13:44:47 UTC] - XC-007: 429 handling + Retry-After + backoff
+Thread: 
+Run: 20260202-133851-75981 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-133851-75981-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-133851-75981-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 5a44cfc fix(xero): add 429 retry handling
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - hospo_os/connectors/xero/backfill.py
+  - hospo_os/connectors/xero/incremental.py
+  - hospo_os/connectors/xero/oauth.py
+  - hospo_os/connectors/xero/retry.py
+  - hospo_os/tests/test_xero_rate_limit.py
+  - .ralph/activity.log
+- What was implemented
+  - Added a Xero rate-limit retry helper that respects Retry-After with bounded retries.
+  - Wrapped Xero accounting and identity API calls with the retry helper.
+  - Added tests for retry behavior and bounds.
+- **Learnings for future iterations:**
+  - Patterns discovered
+    - Ruff format enforcement requires import order and formatting checks in validate.sh.
+  - Gotchas encountered
+    - validate.sh fails if files need formatting; run ruff format on touched files.
+  - Useful context
+    - Xero SDK raises RateLimitException for 429 and exposes headers via getheaders().
+---
