@@ -3531,3 +3531,36 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Useful context
     - Mapping spec is in docs/connectors/xero/xero_to_canonical_mapping_v0_1_0.md (Path B).
 ---
+## [2026-02-02 14:12:49 GMT] - XC-009: Reports snapshots + bank balances
+Thread: 
+Run: 20260202-133851-75981 (iteration 3)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-133851-75981-iter-3.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-133851-75981-iter-3.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: bdb1e7f feat(xero): ingest report snapshots
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_xero_backfill.py -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .agents/tasks/prd.json
+  - .ralph/activity.log
+  - hospo_os/connectors/xero/__init__.py
+  - hospo_os/connectors/xero/backfill.py
+  - hospo_os/tests/test_xero_backfill.py
+  - hospo_os/virtual_controller/xero_connector.py
+- What was implemented
+  - Added bank summary report ingestion to Xero backfill with raw GCS storage and ledger snapshot index updates.
+  - Parsed bank summary report rows into bank_balance_snapshots and extended bank balance ingestion fields.
+  - Updated Xero backfill tests to cover ledger snapshot indexing and bank balance persistence.
+- **Learnings for future iterations:**
+  - Patterns discovered
+    - Recursively walking report rows plus attribute fallbacks yields stable account ids.
+  - Gotchas encountered
+    - Bank summary values can include commas/parentheses; numeric parsing must normalize.
+  - Useful context
+    - Ledger snapshot idempotency key uses snapshot_type + period_end + as_of.
+---
