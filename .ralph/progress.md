@@ -2602,3 +2602,30 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: `ruff format` must run before `./scripts/validate.sh` passes.
   - Useful context: Statement docs now explicitly skip invoice extraction to avoid spend inclusion.
 ---
+## [2026-02-02 00:32:13 +0000] - VC-011: Statement reconciliation: missing invoices task to GM
+Thread: 
+Run: 20260202-002136-28494 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-002136-28494-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-002136-28494-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 44e56b3 feat(virtual-controller): add statement reconcile
+- Post-commit status: .ralph/runs/run-20260202-002136-28494-iter-1.log
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-000221-24537-iter-1.log
+  - .ralph/runs/run-20260202-000221-24537-iter-1.md
+  - .ralph/runs/run-20260202-002136-28494-iter-1.log
+  - hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+  - hospo_os/virtual_controller/statement_reconciliation.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented: Added a statement reconciliation job that creates P1 GM tasks for missing invoices by merging supplier statement refs against invoice headers, including statement period context and suggested action, plus new reconciliation tests.
+- **Learnings for future iterations:**
+  - Patterns discovered: BigQuery MERGE queries handle idempotent task creation without fetching results.
+  - Gotchas encountered: ruff enforces sorted imports in new tests.
+  - Useful context: statement reconcile tasks should hash tenant + statement doc + invoice number for idempotency.
+---

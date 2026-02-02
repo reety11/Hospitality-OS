@@ -1986,4 +1986,523 @@ thinking
 
 I’m confirming that step 10 requires staging and committing all changes including pre-existing ones and new files, then step 11 appends the progress log after commit; to keep a clean state and comply fully, I’ll perform a second commit just for the progress log update after the initial commit.
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 117ms:
+
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Reading commit skill**
+exec
+/bin/zsh -lc 'cat /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.codex/skills/commit/SKILL.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 59ms:
+---
+name: commit
+description: Write conventional commit messages with type, scope, and subject when the user wants to commit changes or save work.
+---
+
+# Git Commit
+
+Creates git commits following Conventional Commits format with proper type, scope, and subject.
+
+## Quick Start
+
+```bash
+# 1. Stage changes
+git add <files>  # or: git add -A
+
+# 2. Create commit (branch commit format)
+git commit -m "type(scope): subject
+
+Body explaining HOW and WHY.
+Reference: Task X.Y, Req N"
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+
+thinking
+**Formulating conventional commit message with detailed body**
+
+The commit message will use `feat(virtual-controller): add statement reconciliation` as the concise subject, including a body that covers the added job, tests, log updates, PRD updates, and references VC-011. Security, performance, and regression checks confirm it's safe and focused on new functionality before committing.
+thinking
+**Preparing detailed commit body for implementation**
+
+The commit body outlines the BQ reconciliation job's purpose, key features, testing coverage, and references VC-011, formatted with a blank line after the subject to comply with commit conventions before committing.
+exec
+/bin/zsh -lc 'git commit -m "feat(virtual-controller): add statement reconcile"
+
+"$(cat <<'"'EOF'
+Create a BigQuery reconciliation query for statement refs
+and emit missing invoice tasks for GMs with statement
+period context and suggested action. Add unit coverage for
+statement reconciliation execution and skip paths.
+
+Reference: VC-011
+Tests: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py
+Tests: ./scripts/validate.sh
+EOF
+)\"" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 exited 127 in 103ms:
+[main 44e56b3] feat(virtual-controller): add statement reconcile
+ 8 files changed, 2643 insertions(+), 14 deletions(-)
+ create mode 100644 .ralph/runs/run-20260202-002136-28494-iter-1.log
+ create mode 100644 hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+ create mode 100644 hospo_os/virtual_controller/statement_reconciliation.py
+zsh:3: file name too long: Create a BigQuery reconciliation query for statement refs\nand emit missing invoice tasks for GMs with statement\nperiod context and suggested action. Add unit coverage for\nstatement reconciliation execution and skip paths.\n\nReference: VC-011\nTests: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py\nTests: ./scripts/validate.sh
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Diagnosing commit command quoting error**
+
+The commit succeeded despite a shell quoting issue causing zsh to misinterpret the here-doc and trigger an error after committing. Next, I'll check the git status to confirm the working tree state.
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 71ms:
+ M .ralph/runs/run-20260202-002136-28494-iter-1.log
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+
+thinking
+**Noticing run log modified after commit**
+
+The run log gets modified or appended after the initial commit, causing the working tree not to be clean. I'll stage and commit these changes next without amending the original commit, since the commit message body is optional and acceptable as is.
+thinking
+**Considering error logging and run log modifications**
+
+An error about a filename being too long occurred but isn't repeated, so logging to errors.log isn't required. I'll check the run log modifications with a git diff to confirm no unintended changes were introduced.
+exec
+/bin/zsh -lc 'git diff --stat' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 78ms:
+ .ralph/runs/run-20260202-002136-28494-iter-1.log | 194 ++++++++++++++++++++++-
+ 1 file changed, 193 insertions(+), 1 deletion(-)
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+
+thinking
+**Clarifying commit timing for progress log**
+
+The progress log should reference the commit with the actual code changes, not the progress log commit itself. I'll capture the commit hash and subject after the code commit but before the progress log commit to ensure accurate tracking.
+thinking
+**Deciding on two-commit approach with progress entry referencing latest commit**
+
+Due to constraints against amending or resetting commits, I'll create a second commit that includes progress and run log updates. The progress entry will reference the latest (second) commit hash, while noting the code changes reside in the earlier commit within the progress details.
+exec
+/bin/zsh -lc 'date "+%Y-%m-%d %H:%M:%S %z"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+2026-02-02 00:32:13 +0000
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+
+thinking
+**Clarifying commit hash capture timing**
+
+The first code commit must complete before capturing its commit hash and subject to update the progress log, which will then be appended referencing that commit.
+thinking
+**Capturing commit details before progress update**
+
+I'm capturing the current HEAD's commit hash and subject now to use in the progress log entry before updating and committing the progress log.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 74ms:
+44e56b3 feat(virtual-controller): add statement reconcile
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Appending progress entry after commit**
+
+I'll inspect the progress file's format and append the new progress entry there, noting the working tree won't be clean due to the run log modification.
+exec
+/bin/zsh -lc 'tail -n 40 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 56ms:
+  - Added invoice extraction pipeline with Document AI parser preference and Gemini fallback guarded by JSON schema validation.
+  - Added deterministic validation for totals/lines/VAT and review task creation on mismatch/low confidence.
+  - Persisted invoice headers/lines on success, emitted invoice.processed, and added schema + tests.
+- **Learnings for future iterations:**
+  - Patterns discovered: keep extraction adapters isolated and validate with schema + deterministic checks.
+  - Gotchas encountered: ruff enforces formatting (line length + format) in validate.sh.
+  - Useful context: invoice extraction creates review_needed tasks with evidence bundles when validation fails.
+---
+## [2026-02-02 00:18:24] - VC-010: Supplier statement parsing (Option B): extract referenced invoice list
+Thread: 
+Run: 20260202-000221-24537 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-000221-24537-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-000221-24537-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 501c9ef feat(virtual-controller): parse supplier statements
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Listing files changed in commit**
+
+I'm planning to list all files changed in commit 44e56b3 using `git show --name-only` to accurately include them in the progress entry's "Files changed" section.
+exec
+/bin/zsh -lc 'git show --name-only --format="" 44e56b3' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 76ms:
+.ralph/activity.log
+.ralph/errors.log
+.ralph/runs/run-20260202-000221-24537-iter-1.log
+.ralph/runs/run-20260202-000221-24537-iter-1.md
+.ralph/runs/run-20260202-002136-28494-iter-1.log
+hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+hospo_os/virtual_controller/statement_reconciliation.py
+ralph/prd_virtual_controller_v0.1_loop.json
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+
+thinking
+**Detailing progress entry content**
+
+I'm preparing the progress entry with the given timestamps, run id, paths, and known commit details; post-commit status will note the run log as modified since it wasn't committed yet at this point.
+thinking
+**Deciding progress entry timing and content**
+
+The progress entry will be appended after the first commit referencing that commit hash, listing the modified run log as remaining files in post-commit status, and including verification results plus detailed summary and learnings before the second commit cleans up remaining changes.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-02-02 00:32:13 +0000] - VC-011: Statement reconciliation: missing invoices task to GM
+Thread: 
+Run: 20260202-002136-28494 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-002136-28494-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-002136-28494-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 44e56b3 feat(virtual-controller): add statement reconcile
+- Post-commit status: .ralph/runs/run-20260202-002136-28494-iter-1.log
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-000221-24537-iter-1.log
+  - .ralph/runs/run-20260202-000221-24537-iter-1.md
+  - .ralph/runs/run-20260202-002136-28494-iter-1.log
+  - hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+  - hospo_os/virtual_controller/statement_reconciliation.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented: Added a statement reconciliation job that creates P1 GM tasks for missing invoices by merging supplier statement refs against invoice headers, including statement period context and suggested action, plus new reconciliation tests.
+- **Learnings for future iterations:**
+  - Patterns discovered: BigQuery MERGE queries handle idempotent task creation without fetching results.
+  - Gotchas encountered: ruff enforces sorted imports in new tests.
+  - Useful context: statement reconcile tasks should hash tenant + statement doc + invoice number for idempotency.
+---
+EOF" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Logging progress update**
+exec
+/bin/zsh -lc 'ralph log "Updated progress log for VC-011"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 92ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Staging all for second commit**
+
+I'm including the new log entry in activity.log along with other changes for the second commit by staging all modified files.
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
