@@ -549,7 +549,7 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - Guardrails reviewed: yes
 - No-commit run: false
 - Commit: ab5011a feat(telegram): enforce message limits; ce32117 chore(ralph): update run log
-- Post-commit status: clean
+- Post-commit status: .ralph/runs/run-20260202-060205-26758-iter-1.log
 - Verification:
   - Command: ./scripts/validate.sh -> PASS
 - Files changed:
