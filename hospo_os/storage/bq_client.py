@@ -29,11 +29,17 @@ class BqClient:
     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
         raise NotImplementedError
 
+    def query_rows(
+        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
+    ) -> Sequence[Mapping[str, object]]:
+        raise NotImplementedError
+
 
 class InMemoryBqClient(BqClient):
     def __init__(self) -> None:
         self._queries: list[BqQueryRecord] = []
         self._counter = 0
+        self._result_queue: list[list[Mapping[str, object]]] = []
 
     @property
     def queries(self) -> Sequence[BqQueryRecord]:
@@ -44,6 +50,17 @@ class InMemoryBqClient(BqClient):
         self._queries.append(record)
         self._counter += 1
         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+
+    def query_rows(
+        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
+    ) -> Sequence[Mapping[str, object]]:
+        self.query(sql, parameters)
+        if self._result_queue:
+            return self._result_queue.pop(0)
+        return ()
+
+    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
+        self._result_queue.append([dict(row) for row in rows])
 
 
 class BigQueryAdapter:
@@ -73,6 +90,21 @@ class BigQueryAdapter:
     ) -> BqQueryJob:
         normalized = self._normalize_parameters(parameters)
         return self._client.query(sql, normalized)
+
+    def query_rows(
+        self,
+        sql: str,
+        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
+    ) -> list[Mapping[str, object]]:
+        normalized = self._normalize_parameters(parameters)
+        query_rows = getattr(self._client, "query_rows", None)
+        if callable(query_rows):
+            return list(query_rows(sql, normalized))
+        job = self._client.query(sql, normalized)
+        result = getattr(job, "result", None)
+        if callable(result):
+            return [dict(row) for row in result()]
+        return []
 
     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
         self._ensure_primary_keys(table, row)
