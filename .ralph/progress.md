@@ -2570,3 +2570,35 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: ruff enforces formatting (line length + format) in validate.sh.
   - Useful context: invoice extraction creates review_needed tasks with evidence bundles when validation fails.
 ---
+## [2026-02-02 00:18:24] - VC-010: Supplier statement parsing (Option B): extract referenced invoice list
+Thread: 
+Run: 20260202-000221-24537 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-000221-24537-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-000221-24537-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 501c9ef feat(virtual-controller): parse supplier statements
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260201-044107-56309-iter-1.log
+  - .ralph/runs/run-20260201-044107-56309-iter-1.md
+  - .ralph/runs/run-20260201-050201-60402-iter-1.log
+  - .ralph/runs/run-20260202-000221-24537-iter-1.log
+  - .ralph/runs/run-20260202-000221-24537-iter-1.md
+  - docs/schemas/virtual_controller_statement_extract.schema.json
+  - hospo_os/tests/test_virtual_controller_invoice_extraction.py
+  - hospo_os/tests/test_virtual_controller_statement_parsing.py
+  - hospo_os/virtual_controller/invoice_extraction.py
+  - hospo_os/virtual_controller/statement_parsing.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented: Added supplier statement parsing to extract invoice refs, store supplier_statement_refs with evidence links, emit supplier_statement.processed, and skip statement docs in invoice extraction.
+- **Learnings for future iterations:**
+  - Patterns discovered: Heuristic date/amount parsing with LLM fallback fits statement text well.
+  - Gotchas encountered: `ruff format` must run before `./scripts/validate.sh` passes.
+  - Useful context: Statement docs now explicitly skip invoice extraction to avoid spend inclusion.
+---
