@@ -15,6 +15,7 @@ from hospo_os.connectors.xero.bq import (
     RAW_XERO_RUNS_TABLE,
 )
 from hospo_os.connectors.xero.oauth import XeroOAuthSettings, build_xero_accounting_client
+from hospo_os.connectors.xero.retry import call_with_retry
 from hospo_os.storage import BigQueryAdapter
 from hospo_os.storage.gcs import GcsClient, GcsObject
 
@@ -84,7 +85,7 @@ class XeroApiBackfillClient(XeroBackfillClient):
         )
 
     def fetch_contacts(self, *, tenant_id: str) -> XeroBackfillPayload:
-        contacts = self._accounting_api.get_contacts(self._xero_tenant_id)
+        contacts = call_with_retry(lambda: self._accounting_api.get_contacts(self._xero_tenant_id))
         payload = _coerce_payload(contacts)
         records = _extract_records(payload, keys=("Contacts", "contacts"))
         return XeroBackfillPayload(records=records, raw_payload=payload)
@@ -92,7 +93,7 @@ class XeroApiBackfillClient(XeroBackfillClient):
     def fetch_bills(
         self, *, tenant_id: str, start_date: date, end_date: date
     ) -> XeroBackfillPayload:
-        invoices = self._accounting_api.get_invoices(self._xero_tenant_id)
+        invoices = call_with_retry(lambda: self._accounting_api.get_invoices(self._xero_tenant_id))
         payload = _coerce_payload(invoices)
         records = _extract_records(payload, keys=("Invoices", "invoices"))
         filtered = [

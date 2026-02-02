@@ -13,6 +13,7 @@ from xero_python.api_client import ApiClient
 from xero_python.api_client.oauth2 import OAuth2Token, TokenApi
 from xero_python.identity import IdentityApi
 
+from hospo_os.connectors.xero.retry import call_with_retry
 from hospo_os.onboarding.connectors import CONNECTOR_XERO, ConnectorStatus, ConnectorStatusStore
 from hospo_os.storage.secrets import InMemorySecretManager, SecretManager, SecretRecord
 
@@ -359,7 +360,7 @@ def _build_api_client(settings: XeroOAuthSettings, token_payload: Mapping[str, A
 def _fetch_connections(settings: XeroOAuthSettings, token_payload: Mapping[str, Any]) -> list[Any]:
     api_client = _build_api_client(settings, token_payload)
     identity_api = IdentityApi(api_client)
-    connections = identity_api.get_connections()
+    connections = call_with_retry(identity_api.get_connections)
     return list(connections or [])
 
 

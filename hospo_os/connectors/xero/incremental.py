@@ -24,6 +24,7 @@ from hospo_os.connectors.xero.backfill import (
     build_xero_raw_prefix,
 )
 from hospo_os.connectors.xero.oauth import XeroOAuthSettings, build_xero_accounting_client
+from hospo_os.connectors.xero.retry import call_with_retry
 from hospo_os.storage.gcs import GcsClient, GcsObject
 
 XERO_CURSOR_TYPE_IF_MODIFIED_SINCE = "if_modified_since"
@@ -73,10 +74,14 @@ class XeroApiIncrementalClient(XeroIncrementalClient):
         self, *, tenant_id: str, if_modified_since: datetime | None = None
     ) -> XeroBackfillPayload:
         if if_modified_since is None:
-            contacts = self._accounting_api.get_contacts(self._xero_tenant_id)
+            contacts = call_with_retry(
+                lambda: self._accounting_api.get_contacts(self._xero_tenant_id)
+            )
         else:
-            contacts = self._accounting_api.get_contacts(
-                self._xero_tenant_id, if_modified_since=if_modified_since
+            contacts = call_with_retry(
+                lambda: self._accounting_api.get_contacts(
+                    self._xero_tenant_id, if_modified_since=if_modified_since
+                )
             )
         payload = _coerce_payload(contacts)
         records = _extract_records(payload, keys=("Contacts", "contacts"))
@@ -86,10 +91,14 @@ class XeroApiIncrementalClient(XeroIncrementalClient):
         self, *, tenant_id: str, if_modified_since: datetime | None = None
     ) -> XeroBackfillPayload:
         if if_modified_since is None:
-            invoices = self._accounting_api.get_invoices(self._xero_tenant_id)
+            invoices = call_with_retry(
+                lambda: self._accounting_api.get_invoices(self._xero_tenant_id)
+            )
         else:
-            invoices = self._accounting_api.get_invoices(
-                self._xero_tenant_id, if_modified_since=if_modified_since
+            invoices = call_with_retry(
+                lambda: self._accounting_api.get_invoices(
+                    self._xero_tenant_id, if_modified_since=if_modified_since
+                )
             )
         payload = _coerce_payload(invoices)
         records = _extract_records(payload, keys=("Invoices", "invoices"))
