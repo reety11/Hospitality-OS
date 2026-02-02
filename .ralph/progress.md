@@ -2894,3 +2894,31 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Ruff import ordering follows isort; use ruff --fix for I001.
   - Useful context: VAT tables already exist in BQ contracts; schema tests assert idempotent DDLs.
 ---
+## [2026-02-02 03:23:08 +0000] - VC-021: VAT reminders + advisory cash buffer risk (read-only)
+Thread: 
+Run: 20260202-030946-74566 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-030946-74566-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-030946-74566-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 80d2185 feat(virtual-controller): add VAT reminders job
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260202-025400-68221-iter-1.log
+  - .ralph/runs/run-20260202-025400-68221-iter-1.md
+  - .ralph/runs/run-20260202-030946-74566-iter-1.log
+  - hospo_os/tests/test_virtual_controller_vat_reminders.py
+  - hospo_os/virtual_controller/vat_reminders.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented: Added vat.reminders job SQL to create VAT deadline reminders and cash buffer risk tasks/alerts with evidence bundles and accountant advisory language; added unit tests for job parameters and query wiring.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use BQ JSON config + array defaults to drive reminder offsets per tenant.
+  - Gotchas encountered: Evidence link arrays need typed ARRAY_CONCAT patterns to avoid BigQuery type inference issues.
+  - Useful context: Buffer risk is limited to Xero balance snapshots with configured cash_buffer_rule inputs.
+---
