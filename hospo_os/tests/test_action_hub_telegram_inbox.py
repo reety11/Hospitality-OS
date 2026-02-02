@@ -22,14 +22,16 @@ def _policy_provider(_tenant_id: str, _site_id: str | None) -> dict:
     }
 
 
-def _build_handler() -> tuple[
-    TelegramWebhookHandler,
-    InMemoryTaskDraftStore,
-    InMemoryCandidateStore,
-    InMemoryTaskStore,
-    InMemoryTelegramClient,
-    IdentityStore,
-]:
+def _build_handler() -> (
+    tuple[
+        TelegramWebhookHandler,
+        InMemoryTaskDraftStore,
+        InMemoryCandidateStore,
+        InMemoryTaskStore,
+        InMemoryTelegramClient,
+        IdentityStore,
+    ]
+):
     gcs = InMemoryGcsClient()
     idempotency = IdempotencyStore()
     store = InMemorySourceMessageStore()

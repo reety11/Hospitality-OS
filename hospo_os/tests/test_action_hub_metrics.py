@@ -21,13 +21,15 @@ from hospo_os.storage.gcs import InMemoryGcsClient
 from hospo_os.telegram.client import InMemoryTelegramClient
 
 
-def _build_app() -> tuple[
-    TestClient,
-    InMemoryTaskStore,
-    InMemoryCandidateStore,
-    InMemoryTaskDraftStore,
-    InMemoryAuditLogStore,
-]:
+def _build_app() -> (
+    tuple[
+        TestClient,
+        InMemoryTaskStore,
+        InMemoryCandidateStore,
+        InMemoryTaskDraftStore,
+        InMemoryAuditLogStore,
+    ]
+):
     gcs = InMemoryGcsClient()
     idempotency = IdempotencyStore()
     source_messages = InMemorySourceMessageStore()

@@ -222,6 +222,10 @@ def create_app(
     def healthz() -> dict:
         return {"ok": True}
 
+    @app.get("/health_check")
+    def health_check() -> dict:
+        return {"ok": True}
+
     @app.post("/integrations/telegram/webhook")
     async def telegram_webhook(
         request: Request,

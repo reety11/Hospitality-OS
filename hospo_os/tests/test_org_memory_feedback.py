@@ -145,16 +145,18 @@ def _org_memory_config() -> dict[str, object]:
     }
 
 
-def _build_handler() -> tuple[
-    TelegramWebhookHandler,
-    InMemoryTelegramClient,
-    IdentityStore,
-    InMemoryOrgMemoryChunkStore,
-    InMemoryOrgMemoryEmbeddingStore,
-    InMemoryOrgMemoryFeedbackStore,
-    InMemoryOrgMemoryAnswerStore,
-    InMemoryCandidateStore,
-]:
+def _build_handler() -> (
+    tuple[
+        TelegramWebhookHandler,
+        InMemoryTelegramClient,
+        IdentityStore,
+        InMemoryOrgMemoryChunkStore,
+        InMemoryOrgMemoryEmbeddingStore,
+        InMemoryOrgMemoryFeedbackStore,
+        InMemoryOrgMemoryAnswerStore,
+        InMemoryCandidateStore,
+    ]
+):
     gcs = InMemoryGcsClient()
     telegram = InMemoryTelegramClient()
     identity = IdentityStore()
