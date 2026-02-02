@@ -45,6 +45,7 @@ def test_statement_reconciliation_runs_bq_query() -> None:
     assert "supplier_statement_refs" in record.sql
     assert "invoice_headers" in record.sql
     assert "tasks" in record.sql
+    assert "audit_log" in record.sql
     assert TASK_TYPE_MISSING_INVOICE in record.sql
 
     params = {param.name: param.value for param in record.parameters}

@@ -62,6 +62,7 @@ def test_manual_upload_service_writes_gcs_bq_and_events() -> None:
         tenant_id="tenant_001",
         site_id="site_001",
         actor_id="actor-1",
+        actor_roles=["Owner"],
         files=files,
         upload_id="upload-123",
         correlation_id="batch-1",
@@ -79,7 +80,13 @@ def test_manual_upload_service_writes_gcs_bq_and_events() -> None:
         expected_key = build_manual_upload_idempotency_key("tenant_001", "upload-123", sha256)
         assert expected_key in idempotency_keys
 
-    assert len(bq_client.queries) == 3
+    assert len(bq_client.queries) == 5
+    audit_record = next(record for record in bq_client.queries if "audit_log" in record.sql)
+    audit_params = {param.name: param.value for param in audit_record.parameters}
+    metadata = audit_params["metadata_json"]
+    evidence_refs = audit_params["evidence_refs"]
+    assert metadata.get("actor_role") == "Owner" or "Owner" in metadata.get("actor_roles", [])
+    assert any(ref.get("type") == "gcs_uri" for ref in evidence_refs)
     for document in result.documents:
         record = document_store.get("tenant_001", document.document_id)
         assert record.document_id == document.document_id

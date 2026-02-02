@@ -80,6 +80,7 @@ def test_grn_discrepancy_ingest_creates_rows_and_task() -> None:
     )
     assert "grn_discrepancies" in task_record.sql
     assert "tasks" in task_record.sql
+    assert "audit_log" in task_record.sql
 
     task_params = {param.name: param.value for param in task_record.parameters}
     assert task_params["tenant_id"] == "tenant-1"

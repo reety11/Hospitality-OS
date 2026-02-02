@@ -63,6 +63,7 @@ class DuplicateInvoiceDetectionJob:
             dataset=dataset,
             invoice_headers_table=VIRTUAL_CONTROLLER_TABLES["invoice_headers"].name,
             tasks_table=VIRTUAL_CONTROLLER_TABLES["tasks"].name,
+            audit_log_table=VIRTUAL_CONTROLLER_TABLES["audit_log"].name,
             bq=self._bq,
         )
         params = {
@@ -87,10 +88,12 @@ def _build_duplicate_detection_query(
     dataset: str,
     invoice_headers_table: str,
     tasks_table: str,
+    audit_log_table: str,
     bq: BigQueryAdapter,
 ) -> str:
     headers = bq.qualified_table(dataset, invoice_headers_table)
     tasks = bq.qualified_table(dataset, tasks_table)
+    audit_log = bq.qualified_table(dataset, audit_log_table)
 
     return f"""
 WITH base AS (
@@ -131,9 +134,8 @@ matches AS (
   WHERE base.invoice_date IS NOT NULL
     AND other.invoice_date IS NOT NULL
     AND ABS(DATE_DIFF(other.invoice_date, base.invoice_date, DAY)) <= @date_window_days
-)
-MERGE {tasks} AS target
-USING (
+),
+task_source AS (
   SELECT
     match.tenant_id AS tenant_id,
     CONCAT(
@@ -204,7 +206,9 @@ USING (
     NULL AS approval_required,
     NULL AS approver_roles
   FROM matches match
-) AS source
+)
+MERGE {tasks} AS target
+USING task_source AS source
 ON target.tenant_id = source.tenant_id
  AND target.task_id = source.task_id
 WHEN NOT MATCHED THEN
@@ -241,5 +245,62 @@ WHEN NOT MATCHED THEN
     source.evidence_bundle_json,
     source.approval_required,
     source.approver_roles
+  );
+MERGE {audit_log} AS target
+USING (
+  SELECT
+    src.tenant_id AS tenant_id,
+    CONCAT(
+      'audit_',
+      TO_HEX(
+        SHA256(
+          TO_BYTES(CONCAT(src.tenant_id, '|', src.task_id, '|', 'task.created'))
+        )
+      )
+    ) AS audit_id,
+    @now AS occurred_at,
+    'system' AS actor_user_id,
+    'task.created' AS action_type,
+    'task' AS object_type,
+    src.task_id AS object_id,
+    JSON_QUERY(src.evidence_bundle_json, '$.evidence_links') AS evidence_refs,
+    TO_JSON(
+      STRUCT(
+        'system' AS actor_role,
+        src.task_type AS task_type,
+        src.assigned_role AS assigned_role,
+        src.severity AS severity,
+        src.status AS status
+      )
+    ) AS metadata_json,
+    'success' AS status
+  FROM task_source AS src
+) AS source
+ON target.tenant_id = source.tenant_id
+ AND target.audit_id = source.audit_id
+WHEN NOT MATCHED THEN
+  INSERT (
+    tenant_id,
+    audit_id,
+    occurred_at,
+    actor_user_id,
+    action_type,
+    object_type,
+    object_id,
+    evidence_refs,
+    metadata_json,
+    status
+  )
+  VALUES (
+    source.tenant_id,
+    source.audit_id,
+    source.occurred_at,
+    source.actor_user_id,
+    source.action_type,
+    source.object_type,
+    source.object_id,
+    source.evidence_refs,
+    source.metadata_json,
+    source.status
   );
 """

@@ -565,7 +565,7 @@ def create_app(
         site_id = _optional_str(fields.get("site_id"))
         correlation_id = _optional_str(fields.get("correlation_id"))
         upload_id = _optional_str(fields.get("upload_id"))
-        _require_vc_upload_access(actor_id, tenant_id)
+        user = _require_vc_upload_access(actor_id, tenant_id)
         if not files:
             raise HTTPException(status_code=400, detail="No files provided")
         prepared_files: list[ManualUploadFile] = []
@@ -591,6 +591,7 @@ def create_app(
                 tenant_id=tenant_id,
                 site_id=site_id,
                 actor_id=actor_id,
+                actor_roles=user.roles,
                 files=prepared_files,
                 upload_id=upload_id,
                 correlation_id=correlation_id,
@@ -616,7 +617,7 @@ def create_app(
         line_description = _require_str(payload, "line_description")
         category_id = _require_str(payload, "category_id")
         override_reason = _optional_str(payload.get("override_reason"))
-        _require_vc_category_override_access(actor_id, tenant_id)
+        user = _require_vc_category_override_access(actor_id, tenant_id)
         service = app.state.category_override_service
         try:
             result = service.apply_override(
@@ -625,6 +626,7 @@ def create_app(
                 line_id=line_id,
                 category_id=category_id,
                 actor_id=actor_id,
+                actor_roles=user.roles,
                 supplier_key=supplier_key,
                 line_description=line_description,
                 override_reason=override_reason,
@@ -917,6 +919,16 @@ def create_app(
                 status=updated_status,
                 updated_at=datetime.now(timezone.utc),
             )
+        service.log_task_action(
+            tenant_id=tenant_id,
+            task=task,
+            action_type="task.acknowledged",
+            actor_user_id=user.user_id,
+            actor_roles=user.roles,
+            status_before=current_status,
+            status_after=updated_status,
+            occurred_at=datetime.now(timezone.utc),
+        )
         return {"task_id": task_id, "status": updated_status, "acknowledged": True}
 
     @app.post("/dashboard/virtual-controller/tasks/{task_id}/approve")
@@ -940,6 +952,16 @@ def create_app(
             status=updated_status,
             updated_at=datetime.now(timezone.utc),
             approval_required=False,
+        )
+        service.log_task_action(
+            tenant_id=tenant_id,
+            task=task,
+            action_type="task.approved",
+            actor_user_id=user.user_id,
+            actor_roles=user.roles,
+            status_before=str(task.get("status") or ""),
+            status_after=updated_status,
+            occurred_at=datetime.now(timezone.utc),
         )
         return {"task_id": task_id, "status": updated_status, "approved": True}
 

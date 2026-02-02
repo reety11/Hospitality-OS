@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, time, timezone
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -10,7 +10,7 @@ from hospo_os.action_hub.config import get_effective_config
 from hospo_os.notifications.gate import NotificationPolicy, NotifierGate, QueuePolicy, QuietHours
 from hospo_os.notifications.whatsapp import WhatsAppClient, WhatsAppOutboundMessage
 from hospo_os.storage import BigQueryAdapter
-from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+from hospo_os.virtual_controller.audit_log import write_audit_log_entry
 
 DAY_INDEX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 DEFAULT_P1_ALLOWED_DURING_SERVICE = (
@@ -34,6 +34,7 @@ class NotificationRequest:
     object_type: str = "notification"
     object_id: str | None = None
     actor_user_id: str | None = None
+    actor_roles: Sequence[str] | None = None
     evidence_refs: list[dict[str, Any]] | None = None
 
 
@@ -136,11 +137,12 @@ class NotificationService:
         now: datetime,
         message_id: str | None,
     ) -> None:
-        table = VIRTUAL_CONTROLLER_TABLES["audit_log"]
-        audit_id = f"audit_{uuid4().hex}"
         object_id = request.object_id or message_id or f"notification_{uuid4().hex}"
         evidence_refs = request.evidence_refs or []
         action_type = _action_type_for(decision.status)
+        actor_roles = request.actor_roles
+        if actor_roles is None and request.actor_user_id is None:
+            actor_roles = ["system"]
         metadata = {
             "recipient": request.recipient,
             "channel": "whatsapp",
@@ -151,20 +153,19 @@ class NotificationService:
             "queue_strategy": decision.queue_strategy,
             "message_id": message_id,
         }
-        row = {
-            "tenant_id": request.tenant_id,
-            "audit_id": audit_id,
-            "occurred_at": now,
-            "actor_user_id": request.actor_user_id,
-            "action_type": action_type,
-            "object_type": request.object_type,
-            "object_id": object_id,
-            "evidence_refs": evidence_refs,
-            "metadata_json": metadata,
-            "status": _status_for(decision.status),
-        }
-        dataset = self._bq.dataset_for_tenant(request.tenant_id)
-        self._bq.upsert(table, dataset, row)
+        write_audit_log_entry(
+            bq=self._bq,
+            tenant_id=request.tenant_id,
+            actor_user_id=request.actor_user_id,
+            actor_roles=actor_roles,
+            action_type=action_type,
+            object_type=request.object_type,
+            object_id=object_id,
+            occurred_at=now,
+            status=_status_for(decision.status),
+            evidence_refs=evidence_refs,
+            metadata=metadata,
+        )
 
 
 def _action_type_for(status: str) -> str:

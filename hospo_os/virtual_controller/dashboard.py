@@ -6,6 +6,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
 from hospo_os.storage.gcs import GcsClient, InMemoryGcsClient
+from hospo_os.virtual_controller.audit_log import write_audit_log_entry
 from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
 from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
 from hospo_os.virtual_controller.documents import generate_virtual_controller_signed_url
@@ -182,6 +183,46 @@ class VirtualControllerDashboardService:
                 "updated_at": updated_at,
                 "approval_required": approval_required,
             },
+        )
+
+    def log_task_action(
+        self,
+        *,
+        tenant_id: str,
+        task: Mapping[str, Any],
+        action_type: str,
+        actor_user_id: str,
+        actor_roles: Sequence[str] | None,
+        status_before: str | None,
+        status_after: str | None,
+        occurred_at: datetime,
+    ) -> str:
+        task_id = str(task.get("task_id") or "").strip()
+        evidence_bundle = _coerce_json(task.get("evidence_bundle_json"))
+        evidence_links = (
+            evidence_bundle.get("evidence_links") if isinstance(evidence_bundle, dict) else None
+        )
+        evidence_refs = evidence_links if isinstance(evidence_links, list) else []
+        metadata = {
+            "site_id": task.get("site_id"),
+            "task_type": task.get("task_type"),
+            "assigned_role": task.get("assigned_role"),
+            "severity": task.get("severity"),
+            "status_before": status_before,
+            "status_after": status_after,
+        }
+        return write_audit_log_entry(
+            bq=self._bq,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            actor_roles=actor_roles,
+            action_type=action_type,
+            object_type="task",
+            object_id=task_id or "unknown",
+            occurred_at=occurred_at,
+            status="success",
+            evidence_refs=evidence_refs,
+            metadata=metadata,
         )
 
     def resolve_effective_config(self, tenant_id: str, site_id: str | None) -> Mapping[str, Any]:

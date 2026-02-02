@@ -45,6 +45,7 @@ def test_category_override_service_persists_override_and_audit() -> None:
         line_id="line_456",
         category_id="utilities",
         actor_id="user_9",
+        actor_roles=["Owner"],
         supplier_key="Energy Supplier",
         line_description="Electricity supply",
         override_reason="Utility contract",
@@ -55,5 +56,9 @@ def test_category_override_service_persists_override_and_audit() -> None:
     assert any("category_overrides" in sql for sql in sqls)
     assert any("audit_log" in sql for sql in sqls)
     assert any("invoice_lines" in sql for sql in sqls)
+    audit_record = next(record for record in bq_client.queries if "audit_log" in record.sql)
+    audit_params = {param.name: param.value for param in audit_record.parameters}
+    metadata = audit_params["metadata_json"]
+    assert metadata.get("actor_role") == "Owner" or "Owner" in metadata.get("actor_roles", [])
     assert result.audit_id
     assert "electricity" in result.learned_keywords

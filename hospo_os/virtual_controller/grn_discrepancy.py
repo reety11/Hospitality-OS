@@ -175,6 +175,7 @@ class GrnDiscrepancyWorkflow:
             dataset=dataset,
             grn_table=table.name,
             tasks_table=VIRTUAL_CONTROLLER_TABLES["tasks"].name,
+            audit_log_table=VIRTUAL_CONTROLLER_TABLES["audit_log"].name,
             bq=self._bq,
         )
         params = {
@@ -411,10 +412,12 @@ def _build_grn_task_query(
     dataset: str,
     grn_table: str,
     tasks_table: str,
+    audit_log_table: str,
     bq: BigQueryAdapter,
 ) -> str:
     grn = bq.qualified_table(dataset, grn_table)
     tasks = bq.qualified_table(dataset, tasks_table)
+    audit_log = bq.qualified_table(dataset, audit_log_table)
 
     return f"""
 WITH discrepancy AS (
@@ -543,6 +546,131 @@ WHEN NOT MATCHED THEN
     source.evidence_bundle_json,
     source.approval_required,
     source.approver_roles
+  );
+MERGE {audit_log} AS target
+USING (
+  SELECT
+    src.tenant_id AS tenant_id,
+    CONCAT(
+      'audit_',
+      TO_HEX(
+        SHA256(
+          TO_BYTES(CONCAT(src.tenant_id, '|', src.task_id, '|', 'task.created'))
+        )
+      )
+    ) AS audit_id,
+    @now AS occurred_at,
+    'system' AS actor_user_id,
+    'task.created' AS action_type,
+    'task' AS object_type,
+    src.task_id AS object_id,
+    JSON_QUERY(src.evidence_bundle_json, '$.evidence_links') AS evidence_refs,
+    TO_JSON(
+      STRUCT(
+        'system' AS actor_role,
+        src.task_type AS task_type,
+        src.assigned_role AS assigned_role,
+        src.severity AS severity,
+        src.status AS status
+      )
+    ) AS metadata_json,
+    'success' AS status
+  FROM (
+    SELECT
+      d.tenant_id AS tenant_id,
+      CONCAT(
+        'task_',
+        TO_HEX(
+          SHA256(
+            TO_BYTES(
+              CONCAT(
+                d.tenant_id,
+                '|',
+                d.delivery_id,
+                '|',
+                d.item_key,
+                '|',
+                '{TASK_TYPE_GRN_UNDER_DELIVERY}'
+              )
+            )
+          )
+        )
+      ) AS task_id,
+      d.site_id AS site_id,
+      '{TASK_TYPE_GRN_UNDER_DELIVERY}' AS task_type,
+      CONCAT('Under-delivery detected: ', d.item_key) AS title,
+      CONCAT(
+        'Supplier ', d.supplier_key,
+        ' delivery ', d.delivery_id,
+        ' received ',
+        CAST(d.received_qty AS STRING),
+        ' of ',
+        CAST(d.po_qty AS STRING),
+        ' (short ',
+        CAST(d.discrepancy_qty AS STRING),
+        '). Estimated credit GBP ',
+        FORMAT('%.2f', CAST(d.estimated_credit_value_gbp AS FLOAT64)),
+        '. Follow up with supplier for credit note.'
+      ) AS summary,
+      'P1' AS severity,
+      'open' AS status,
+      'GM' AS assigned_role,
+      @now AS created_at,
+      NULL AS updated_at,
+      NULL AS due_at,
+      TO_JSON(
+        STRUCT(
+          [STRUCT('source_message_id' AS type, d.source_record_id AS uri)] AS evidence_links,
+          CAST(d.estimated_credit_value_gbp AS FLOAT64) AS computed_impact_gbp,
+          0.8 AS confidence,
+          CONCAT(
+            'Request credit note for the short-delivered items ',
+            'and reconcile on receipt.'
+          ) AS recommended_next_step,
+          [d.delivery_id, d.item_key, d.source_record_id] AS source_record_ids,
+          NULL AS impact_pct_of_sales,
+          ['grn_discrepancy'] AS confidence_reason_codes,
+          STRUCT(
+            CAST(d.occurred_at AS STRING) AS window_start,
+            CAST(d.occurred_at AS STRING) AS window_end,
+            CAST(d.discrepancy_qty AS FLOAT64) AS discrepancy_qty,
+            CAST(d.unit_cost_estimate_gbp AS FLOAT64) AS unit_cost_estimate_gbp
+          ) AS calculation_snapshot,
+          NULL AS approval_required,
+          NULL AS approver_roles
+        )
+      ) AS evidence_bundle_json,
+      NULL AS approval_required,
+      NULL AS approver_roles
+    FROM discrepancy d
+  ) AS src
+) AS source
+ON target.tenant_id = source.tenant_id
+ AND target.audit_id = source.audit_id
+WHEN NOT MATCHED THEN
+  INSERT (
+    tenant_id,
+    audit_id,
+    occurred_at,
+    actor_user_id,
+    action_type,
+    object_type,
+    object_id,
+    evidence_refs,
+    metadata_json,
+    status
+  )
+  VALUES (
+    source.tenant_id,
+    source.audit_id,
+    source.occurred_at,
+    source.actor_user_id,
+    source.action_type,
+    source.object_type,
+    source.object_id,
+    source.evidence_refs,
+    source.metadata_json,
+    source.status
   );
 """
 

@@ -14,6 +14,7 @@ from hospo_os.llm.gemini import LlmClient, LlmClientError
 from hospo_os.llm.validator import LlmValidationError, validate_with_repair
 from hospo_os.org_memory.chunking import ExtractionError, extract_text_from_bytes
 from hospo_os.storage import BigQueryAdapter
+from hospo_os.virtual_controller.audit_log import write_audit_log_entry
 from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
 from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
 from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
@@ -210,12 +211,27 @@ class InvoiceExtractionPipeline:
         if not cleaned_document:
             raise InvoiceExtractionError("Missing document_id")
 
+        record = self._document_store.get(cleaned_tenant, cleaned_document)
         if document_type == DOCUMENT_TYPE_STATEMENT:
             issues = (
                 ValidationIssue(
                     code="statement_document",
                     message="Supplier statements are excluded from spend calculations",
                 ),
+            )
+            self._log_extraction_outcome(
+                tenant_id=cleaned_tenant,
+                site_id=site_id,
+                document_id=cleaned_document,
+                gcs_uri=record.gcs_uri,
+                document_type=document_type,
+                status="skipped",
+                invoice_id=None,
+                task_id=None,
+                issues=issues,
+                confidence=0.0,
+                source_system=None,
+                occurred_at=now or datetime.now(timezone.utc),
             )
             return InvoiceExtractionOutcome(
                 status="skipped",
@@ -225,7 +241,6 @@ class InvoiceExtractionPipeline:
                 confidence=0.0,
             )
 
-        record = self._document_store.get(cleaned_tenant, cleaned_document)
         timestamp = now or datetime.now(timezone.utc)
         input_payload = InvoiceDocumentInput(
             tenant_id=cleaned_tenant,
@@ -261,6 +276,20 @@ class InvoiceExtractionPipeline:
                 issues=issues,
                 now=timestamp,
             )
+            self._log_extraction_outcome(
+                tenant_id=cleaned_tenant,
+                site_id=site_id,
+                document_id=cleaned_document,
+                gcs_uri=record.gcs_uri,
+                document_type=document_type,
+                status="review_needed",
+                invoice_id=None,
+                task_id=task.task_id,
+                issues=issues,
+                confidence=0.0,
+                source_system=None,
+                occurred_at=timestamp,
+            )
             return InvoiceExtractionOutcome(
                 status="review_needed",
                 invoice_id=None,
@@ -280,6 +309,20 @@ class InvoiceExtractionPipeline:
                 confidence=extraction.extraction_confidence,
                 issues=issues,
                 now=timestamp,
+            )
+            self._log_extraction_outcome(
+                tenant_id=cleaned_tenant,
+                site_id=site_id,
+                document_id=cleaned_document,
+                gcs_uri=record.gcs_uri,
+                document_type=document_type,
+                status="review_needed",
+                invoice_id=None,
+                task_id=task.task_id,
+                issues=issues,
+                confidence=extraction.extraction_confidence,
+                source_system=extraction.source_system,
+                occurred_at=timestamp,
             )
             return InvoiceExtractionOutcome(
                 status="review_needed",
@@ -328,6 +371,20 @@ class InvoiceExtractionPipeline:
             received_at=timestamp,
         )
         self._record_event(envelope)
+        self._log_extraction_outcome(
+            tenant_id=cleaned_tenant,
+            site_id=site_id,
+            document_id=cleaned_document,
+            gcs_uri=record.gcs_uri,
+            document_type=document_type,
+            status="processed",
+            invoice_id=invoice_id,
+            task_id=None,
+            issues=(),
+            confidence=extraction.extraction_confidence,
+            source_system=extraction.source_system,
+            occurred_at=timestamp,
+        )
         return InvoiceExtractionOutcome(
             status="processed",
             invoice_id=invoice_id,
@@ -379,6 +436,7 @@ class InvoiceExtractionPipeline:
         )
         dataset = self._bq.dataset_for_tenant(tenant_id)
         self._write_task(dataset=dataset, task=task)
+        self._log_task_created(task=task)
         return task
 
     def _write_invoice_header(self, *, dataset: str, header: InvoiceHeader) -> None:
@@ -452,6 +510,75 @@ class InvoiceExtractionPipeline:
             payload=envelope.payload,
         )
         self._event_store.record(entry)
+
+    def _log_task_created(self, *, task: Task) -> None:
+        evidence_refs = [
+            {"type": link.type, "uri": link.uri} for link in task.evidence_bundle.evidence_links
+        ]
+        metadata = {
+            "task_type": task.task_type,
+            "assigned_role": task.assigned_role,
+            "severity": task.severity,
+            "status": task.status,
+            "document_id": task.evidence_bundle.source_record_ids[0]
+            if task.evidence_bundle.source_record_ids
+            else None,
+        }
+        write_audit_log_entry(
+            bq=self._bq,
+            tenant_id=task.tenant_id,
+            actor_user_id="system",
+            actor_roles=["system"],
+            action_type="task.created",
+            object_type="task",
+            object_id=task.task_id,
+            occurred_at=task.created_at,
+            status="success",
+            evidence_refs=evidence_refs,
+            metadata=metadata,
+        )
+
+    def _log_extraction_outcome(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str | None,
+        document_id: str,
+        gcs_uri: str,
+        document_type: str | None,
+        status: str,
+        invoice_id: str | None,
+        task_id: str | None,
+        issues: Iterable[ValidationIssue],
+        confidence: float,
+        source_system: str | None,
+        occurred_at: datetime,
+    ) -> None:
+        issue_payload = [{"code": issue.code, "message": issue.message} for issue in issues]
+        metadata = {
+            "site_id": site_id,
+            "document_id": document_id,
+            "document_type": document_type,
+            "invoice_id": invoice_id,
+            "task_id": task_id,
+            "issues": issue_payload,
+            "confidence": confidence,
+            "source_system": source_system,
+        }
+        evidence_refs = [{"type": "gcs_uri", "uri": gcs_uri}]
+        write_audit_log_entry(
+            bq=self._bq,
+            tenant_id=tenant_id,
+            actor_user_id="system",
+            actor_roles=["system"],
+            action_type="invoice.extraction.outcome",
+            object_type="invoice_document",
+            object_id=document_id,
+            occurred_at=occurred_at,
+            status=status,
+            evidence_refs=evidence_refs,
+            metadata=metadata,
+        )
 
 
 def load_invoice_extraction_schema() -> dict[str, Any]:

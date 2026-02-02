@@ -13,6 +13,10 @@ from typing import Any, Mapping, Sequence
 from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
 from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
 from hospo_os.storage.gcs import GcsClient, GcsObject, InMemoryGcsClient
+from hospo_os.virtual_controller.audit_log import (
+    deterministic_audit_id,
+    write_audit_log_entry,
+)
 from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
 from hospo_os.virtual_controller.document_classification import (
     DocumentTypeClassifier,
@@ -188,6 +192,23 @@ class InboundEmailIngestService:
                 document_type=classification.document_type,
                 classification_confidence=classification.confidence,
             )
+            self._write_audit_log(
+                dataset=dataset,
+                tenant_id=cleaned_tenant,
+                site_id=site_id,
+                message_id=payload.message_id,
+                attachment_id=attachment.attachment_id,
+                ingest_event_id=ingest_event_id,
+                idempotency_key=idempotency_key,
+                document_id=document_id,
+                document_type=classification.document_type,
+                classification_confidence=classification.confidence,
+                gcs_uri=stored.record.gcs_uri,
+                sha256=stored.record.sha256,
+                file_name=attachment.file_name,
+                raw_payload_gcs_uri=raw_payload_obj.gs_uri,
+                occurred_at=timestamp,
+            )
             envelope = _build_invoice_received_event(
                 event_id=event_id,
                 tenant_id=cleaned_tenant,
@@ -321,6 +342,60 @@ class InboundEmailIngestService:
             payload=envelope.payload,
         )
         self._event_store.record(entry)
+
+    def _write_audit_log(
+        self,
+        *,
+        dataset: str,
+        tenant_id: str,
+        site_id: str | None,
+        message_id: str,
+        attachment_id: str,
+        ingest_event_id: str,
+        idempotency_key: str,
+        document_id: str,
+        document_type: str,
+        classification_confidence: float,
+        gcs_uri: str,
+        sha256: str,
+        file_name: str | None,
+        raw_payload_gcs_uri: str,
+        occurred_at: datetime,
+    ) -> None:
+        evidence_refs = [
+            {"type": "gcs_uri", "uri": gcs_uri},
+            {"type": "gcs_uri", "uri": raw_payload_gcs_uri},
+            {"type": "source_message_id", "uri": message_id},
+        ]
+        metadata = {
+            "site_id": site_id,
+            "message_id": message_id,
+            "attachment_id": attachment_id,
+            "ingest_event_id": ingest_event_id,
+            "idempotency_key": idempotency_key,
+            "document_id": document_id,
+            "document_type": document_type,
+            "classification_confidence": classification_confidence,
+            "gcs_uri": gcs_uri,
+            "sha256": sha256,
+            "file_name": file_name,
+            "raw_payload_gcs_uri": raw_payload_gcs_uri,
+        }
+        write_audit_log_entry(
+            bq=self._bq,
+            dataset=dataset,
+            tenant_id=tenant_id,
+            actor_user_id="system",
+            actor_roles=["system"],
+            action_type="document.ingested",
+            object_type="invoice_document",
+            object_id=document_id,
+            occurred_at=occurred_at,
+            status="success",
+            evidence_refs=evidence_refs,
+            metadata=metadata,
+            audit_id=deterministic_audit_id(tenant_id, document_id, "document.ingested"),
+        )
 
 
 def build_default_email_ingest_service() -> InboundEmailIngestService:

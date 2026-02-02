@@ -177,3 +177,48 @@ def test_dashboard_task_ack_updates_status() -> None:
     payload = response.json()
     assert payload["status"] == "in_progress"
     assert any("UPDATE" in record.sql for record in bq_client.queries)
+    assert any("audit_log" in record.sql for record in bq_client.queries)
+
+
+def test_dashboard_task_approve_logs_audit() -> None:
+    client, bq_client, identity_store = _build_app()
+    _bind_user(
+        identity_store,
+        tenant_id="tenant-1",
+        actor_id="owner-1",
+        roles=["owner"],
+        sites=["site-1"],
+    )
+
+    bq_client.push_query_results(
+        [
+            {
+                "tenant_id": "tenant-1",
+                "task_id": "task-2",
+                "site_id": "site-1",
+                "task_type": "invoice.missing_from_statement",
+                "title": "Missing invoice",
+                "summary": "",
+                "severity": "P1",
+                "status": "open",
+                "assigned_role": "GM",
+                "created_at": "2026-02-01T09:00:00Z",
+                "updated_at": None,
+                "due_at": None,
+                "evidence_bundle_json": {"evidence_links": []},
+                "approval_required": True,
+                "approver_roles": ["Owner"],
+            }
+        ]
+    )
+
+    response = client.post(
+        "/dashboard/virtual-controller/tasks/task-2/approve",
+        params={"tenant_id": "tenant-1", "actor_id": "owner-1"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "resolved"
+    assert any("UPDATE" in record.sql for record in bq_client.queries)
+    assert any("audit_log" in record.sql for record in bq_client.queries)

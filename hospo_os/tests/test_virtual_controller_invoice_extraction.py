@@ -127,6 +127,7 @@ def test_invoice_extraction_prefers_document_ai_and_emits_event() -> None:
     assert prediction_params["predictor"] == "deterministic"
     assert prediction_params["predictor_version"] == "v1"
     assert "line_keyword:milk" in prediction_params["reason_codes"]
+    assert any("audit_log" in record.sql for record in bq_client.queries)
     events = event_store.list_all()
     assert len(events) == 1
     assert events[0].event_type == "invoice.processed"
@@ -185,6 +186,7 @@ def test_invoice_extraction_falls_back_to_gemini() -> None:
 
     assert outcome.status == "processed"
     assert any("invoice_headers" in record.sql for record in bq_client.queries)
+    assert any("audit_log" in record.sql for record in bq_client.queries)
     assert event_store.list_all()[0].event_type == "invoice.processed"
 
 
@@ -232,6 +234,7 @@ def test_invoice_extraction_creates_review_task_on_mismatch() -> None:
     params = {param.name: param.value for param in task_query.parameters}
     bundle = params["evidence_bundle_json"]
     assert "totals_mismatch" in bundle["confidence_reason_codes"]
+    assert any("audit_log" in record.sql for record in bq_client.queries)
     assert event_store.list_all() == []
 
 
@@ -263,6 +266,7 @@ def test_invoice_extraction_flags_low_confidence() -> None:
     params = {param.name: param.value for param in task_query.parameters}
     bundle = params["evidence_bundle_json"]
     assert "low_confidence" in bundle["confidence_reason_codes"]
+    assert any("audit_log" in record.sql for record in bq_client.queries)
 
 
 def test_invoice_extraction_skips_supplier_statement() -> None:
@@ -284,4 +288,5 @@ def test_invoice_extraction_skips_supplier_statement() -> None:
     )
 
     assert outcome.status == "skipped"
-    assert bq_client.queries == ()
+    assert len(bq_client.queries) == 1
+    assert any("audit_log" in record.sql for record in bq_client.queries)

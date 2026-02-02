@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Sequence
 
 from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+from hospo_os.virtual_controller.audit_log import write_audit_log_entry
 from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
 from hospo_os.virtual_controller.line_categorization import (
     DEFAULT_OVERRIDE_STORE,
@@ -62,6 +62,7 @@ class CategoryOverrideService:
         line_id: str,
         category_id: str,
         actor_id: str,
+        actor_roles: Sequence[str] | None = None,
         supplier_key: str | None,
         line_description: str | None,
         override_reason: str | None = None,
@@ -112,6 +113,7 @@ class CategoryOverrideService:
             dataset=dataset,
             tenant_id=cleaned_tenant,
             actor_id=cleaned_actor,
+            actor_roles=actor_roles,
             invoice_id=cleaned_invoice,
             line_id=cleaned_line,
             category_id=cleaned_category,
@@ -191,6 +193,7 @@ class CategoryOverrideService:
         dataset: str,
         tenant_id: str,
         actor_id: str,
+        actor_roles: Sequence[str] | None,
         invoice_id: str,
         line_id: str,
         category_id: str,
@@ -198,8 +201,6 @@ class CategoryOverrideService:
         learned_keywords: tuple[str, ...],
         occurred_at: datetime,
     ) -> str:
-        audit_id = f"audit_{uuid.uuid4().hex}"
-        table = VIRTUAL_CONTROLLER_TABLES["audit_log"]
         metadata = {
             "invoice_id": invoice_id,
             "line_id": line_id,
@@ -208,20 +209,20 @@ class CategoryOverrideService:
             "learned_keywords": list(learned_keywords),
         }
         evidence_refs = [{"type": "invoice_line", "invoice_id": invoice_id, "line_id": line_id}]
-        row = {
-            "tenant_id": tenant_id,
-            "audit_id": audit_id,
-            "occurred_at": occurred_at,
-            "actor_user_id": actor_id,
-            "action_type": "category_override",
-            "object_type": "invoice_line",
-            "object_id": f"{invoice_id}:{line_id}",
-            "evidence_refs": evidence_refs,
-            "metadata_json": metadata,
-            "status": "success",
-        }
-        self._bq.upsert(table, dataset, row)
-        return audit_id
+        return write_audit_log_entry(
+            bq=self._bq,
+            dataset=dataset,
+            tenant_id=tenant_id,
+            actor_user_id=actor_id,
+            actor_roles=actor_roles,
+            action_type="category_override",
+            object_type="invoice_line",
+            object_id=f"{invoice_id}:{line_id}",
+            occurred_at=occurred_at,
+            status="success",
+            evidence_refs=evidence_refs,
+            metadata=metadata,
+        )
 
 
 def build_default_category_override_service() -> CategoryOverrideService:

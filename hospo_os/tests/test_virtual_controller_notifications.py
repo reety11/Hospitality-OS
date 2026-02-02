@@ -61,7 +61,10 @@ def test_notification_p0_always_sends_during_service() -> None:
 
     assert decision.status == "sent"
     assert whatsapp.list_sent()
-    assert any("audit_log" in record.sql for record in bq_client.queries)
+    audit_record = next(record for record in bq_client.queries if "audit_log" in record.sql)
+    audit_params = {param.name: param.value for param in audit_record.parameters}
+    metadata = audit_params["metadata_json"]
+    assert metadata.get("actor_role") == "system" or "system" in metadata.get("actor_roles", [])
 
 
 def test_notification_p2_is_queued() -> None:
@@ -81,7 +84,10 @@ def test_notification_p2_is_queued() -> None:
 
     assert decision.status == "queued"
     assert whatsapp.list_sent() == []
-    assert any("audit_log" in record.sql for record in bq_client.queries)
+    audit_record = next(record for record in bq_client.queries if "audit_log" in record.sql)
+    audit_params = {param.name: param.value for param in audit_record.parameters}
+    metadata = audit_params["metadata_json"]
+    assert metadata.get("actor_role") == "system" or "system" in metadata.get("actor_roles", [])
 
 
 def test_notification_p1_allowed_category_sends_during_service() -> None:
@@ -101,7 +107,10 @@ def test_notification_p1_allowed_category_sends_during_service() -> None:
 
     assert decision.status == "sent"
     assert whatsapp.list_sent()
-    assert any("audit_log" in record.sql for record in bq_client.queries)
+    audit_record = next(record for record in bq_client.queries if "audit_log" in record.sql)
+    audit_params = {param.name: param.value for param in audit_record.parameters}
+    metadata = audit_params["metadata_json"]
+    assert metadata.get("actor_role") == "system" or "system" in metadata.get("actor_roles", [])
 
 
 def test_notification_p1_blocked_category_queues_during_service() -> None:
@@ -121,4 +130,7 @@ def test_notification_p1_blocked_category_queues_during_service() -> None:
 
     assert decision.status == "queued"
     assert whatsapp.list_sent() == []
-    assert any("audit_log" in record.sql for record in bq_client.queries)
+    audit_record = next(record for record in bq_client.queries if "audit_log" in record.sql)
+    audit_params = {param.name: param.value for param in audit_record.parameters}
+    metadata = audit_params["metadata_json"]
+    assert metadata.get("actor_role") == "system" or "system" in metadata.get("actor_roles", [])

@@ -49,6 +49,7 @@ def test_invoice_coverage_monitor_runs_queries_and_emits_event() -> None:
     summary_record = bq_client.queries[1]
     assert "invoice_headers" in task_record.sql
     assert "tasks" in task_record.sql
+    assert "audit_log" in task_record.sql
     assert TASK_TYPE_CADENCE_MISSING in task_record.sql
     assert "invoice_headers" in summary_record.sql
 

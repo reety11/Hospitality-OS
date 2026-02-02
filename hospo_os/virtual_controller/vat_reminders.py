@@ -86,6 +86,7 @@ class VatRemindersJob:
             tenant_config_table=VIRTUAL_CONTROLLER_TABLES["tenant_config"].name,
             tasks_table=VIRTUAL_CONTROLLER_TABLES["tasks"].name,
             alerts_table=VIRTUAL_CONTROLLER_TABLES["alerts"].name,
+            audit_log_table=VIRTUAL_CONTROLLER_TABLES["audit_log"].name,
             bq=self._bq,
         )
         params = {
@@ -120,6 +121,7 @@ def _build_vat_reminders_query(
     tenant_config_table: str,
     tasks_table: str,
     alerts_table: str,
+    audit_log_table: str,
     bq: BigQueryAdapter,
 ) -> str:
     vat_periods = bq.qualified_table(dataset, vat_periods_table)
@@ -129,6 +131,7 @@ def _build_vat_reminders_query(
     tenant_config = bq.qualified_table(dataset, tenant_config_table)
     tasks = bq.qualified_table(dataset, tasks_table)
     alerts = bq.qualified_table(dataset, alerts_table)
+    audit_log = bq.qualified_table(dataset, audit_log_table)
 
     return f"""
 WITH config AS (
@@ -442,6 +445,141 @@ WHEN NOT MATCHED THEN
     source.approval_required,
     source.approver_roles
   );
+MERGE {audit_log} AS target
+USING (
+  SELECT
+    src.tenant_id AS tenant_id,
+    CONCAT(
+      'audit_',
+      TO_HEX(
+        SHA256(
+          TO_BYTES(CONCAT(src.tenant_id, '|', src.task_id, '|', 'task.created'))
+        )
+      )
+    ) AS audit_id,
+    @now AS occurred_at,
+    'system' AS actor_user_id,
+    'task.created' AS action_type,
+    'task' AS object_type,
+    src.task_id AS object_id,
+    JSON_QUERY(src.evidence_bundle_json, '$.evidence_links') AS evidence_refs,
+    TO_JSON(
+      STRUCT(
+        'system' AS actor_role,
+        src.task_type AS task_type,
+        src.assigned_role AS assigned_role,
+        src.severity AS severity,
+        src.status AS status
+      )
+    ) AS metadata_json,
+    'success' AS status
+  FROM (
+    SELECT
+      vat.tenant_id AS tenant_id,
+      CONCAT(
+        'task_',
+        TO_HEX(
+          SHA256(
+            TO_BYTES(
+              CONCAT(
+                vat.tenant_id,
+                '|',
+                vat.vat_period_id,
+                '|',
+                CAST(vat.due_date AS STRING),
+                '|',
+                CAST(vat.days_to_due AS STRING),
+                '|',
+                '{TASK_TYPE_VAT_DEADLINE_RISK}'
+              )
+            )
+          )
+        )
+      ) AS task_id,
+      @site_id AS site_id,
+      '{TASK_TYPE_VAT_DEADLINE_RISK}' AS task_type,
+      CONCAT('VAT due in ', CAST(vat.days_to_due AS STRING), ' days') AS title,
+      CONCAT(
+        'VAT due date ', CAST(vat.due_date AS STRING),
+        ' (', CAST(vat.days_to_due AS STRING), ' days). ',
+        'Estimated net VAT position GBP ',
+        COALESCE(FORMAT('%.2f', vat.net_vat_position_gbp), 'unknown'),
+        '. ',
+        IF(vat.vat_scheme IS NULL, 'Advisory only; scheme not configured. ', ''),
+        'No filing or payment is initiated by Hospo OS.'
+      ) AS summary,
+      vat.severity AS severity,
+      'open' AS status,
+      'Owner' AS assigned_role,
+      @now AS created_at,
+      NULL AS updated_at,
+      TIMESTAMP(vat.due_date) AS due_at,
+      TO_JSON(
+        STRUCT(
+          ARRAY_CONCAT(
+            [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_reminders'))) AS uri)],
+            ARRAY(
+              SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
+              FROM UNNEST([vat.vat_evidence_link]) AS uri
+              WHERE uri IS NOT NULL
+            )
+          ) AS evidence_links,
+          COALESCE(vat.vat_due_gbp, 0) AS computed_impact_gbp,
+          0.72 AS confidence,
+          'Review VAT figures and check with accountant before any filing or payment.'
+            AS recommended_next_step,
+          [vat.vat_period_id] AS source_record_ids,
+          NULL AS impact_pct_of_sales,
+          [
+            CONCAT('days_to_due_', CAST(vat.days_to_due AS STRING))
+          ] AS confidence_reason_codes,
+          STRUCT(
+            CAST(vat.period_start AS STRING) AS window_start,
+            CAST(vat.period_end AS STRING) AS window_end,
+            CAST(vat.due_date AS STRING) AS due_date,
+            vat.days_to_due AS days_to_due,
+            vat.vat_snapshot_source AS vat_snapshot_source,
+            CAST(vat.vat_snapshot_as_of AS STRING) AS vat_snapshot_as_of,
+            vat.net_vat_position_gbp AS net_vat_position_gbp,
+            vat.vat_due_gbp AS vat_due_gbp,
+            vat.reminder_offsets AS reminder_offsets
+          ) AS calculation_snapshot,
+          NULL AS approval_required,
+          NULL AS approver_roles
+        )
+      ) AS evidence_bundle_json,
+      NULL AS approval_required,
+      NULL AS approver_roles
+    FROM vat_reminders AS vat
+  ) AS src
+) AS source
+ON target.tenant_id = source.tenant_id
+ AND target.audit_id = source.audit_id
+WHEN NOT MATCHED THEN
+  INSERT (
+    tenant_id,
+    audit_id,
+    occurred_at,
+    actor_user_id,
+    action_type,
+    object_type,
+    object_id,
+    evidence_refs,
+    metadata_json,
+    status
+  )
+  VALUES (
+    source.tenant_id,
+    source.audit_id,
+    source.occurred_at,
+    source.actor_user_id,
+    source.action_type,
+    source.object_type,
+    source.object_id,
+    source.evidence_refs,
+    source.metadata_json,
+    source.status
+  );
 MERGE {alerts} AS target
 USING (
   SELECT
@@ -667,6 +805,151 @@ WHEN NOT MATCHED THEN
     source.evidence_bundle_json,
     source.approval_required,
     source.approver_roles
+  );
+MERGE {audit_log} AS target
+USING (
+  SELECT
+    src.tenant_id AS tenant_id,
+    CONCAT(
+      'audit_',
+      TO_HEX(
+        SHA256(
+          TO_BYTES(CONCAT(src.tenant_id, '|', src.task_id, '|', 'task.created'))
+        )
+      )
+    ) AS audit_id,
+    @now AS occurred_at,
+    'system' AS actor_user_id,
+    'task.created' AS action_type,
+    'task' AS object_type,
+    src.task_id AS object_id,
+    JSON_QUERY(src.evidence_bundle_json, '$.evidence_links') AS evidence_refs,
+    TO_JSON(
+      STRUCT(
+        'system' AS actor_role,
+        src.task_type AS task_type,
+        src.assigned_role AS assigned_role,
+        src.severity AS severity,
+        src.status AS status
+      )
+    ) AS metadata_json,
+    'success' AS status
+  FROM (
+    SELECT
+      risk.tenant_id AS tenant_id,
+      CONCAT(
+        'task_',
+        TO_HEX(
+          SHA256(
+            TO_BYTES(
+              CONCAT(
+                risk.tenant_id,
+                '|',
+                risk.vat_period_id,
+                '|',
+                CAST(risk.due_date AS STRING),
+                '|',
+                CAST(risk.days_to_due AS STRING),
+                '|',
+                '{TASK_TYPE_CASHFLOW_BUFFER_RISK}'
+              )
+            )
+          )
+        )
+      ) AS task_id,
+      @site_id AS site_id,
+      '{TASK_TYPE_CASHFLOW_BUFFER_RISK}' AS task_type,
+      CONCAT('Cash buffer risk for VAT due in ', CAST(risk.days_to_due AS STRING), ' days')
+        AS title,
+      CONCAT(
+        'Projected balance after VAT due GBP ',
+        COALESCE(FORMAT('%.2f', risk.projected_balance_gbp), 'unknown'),
+        ' vs buffer target GBP ',
+        COALESCE(FORMAT('%.2f', risk.buffer_target_gbp), 'unknown'),
+        '. VAT due date ',
+        CAST(risk.due_date AS STRING),
+        ' (', CAST(risk.days_to_due AS STRING), ' days). ',
+        'No filing or payment is initiated by Hospo OS.'
+      ) AS summary,
+      risk.severity AS severity,
+      'open' AS status,
+      'Owner' AS assigned_role,
+      @now AS created_at,
+      NULL AS updated_at,
+      TIMESTAMP(risk.due_date) AS due_at,
+      TO_JSON(
+        STRUCT(
+          ARRAY_CONCAT(
+            [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('vat_buffer_risk'))) AS uri)],
+            ARRAY(
+              SELECT AS STRUCT 'gcs_uri' AS type, uri AS uri
+              FROM UNNEST([risk.vat_evidence_link]) AS uri
+              WHERE uri IS NOT NULL
+            )
+          ) AS evidence_links,
+          COALESCE(risk.buffer_gap_gbp, 0) AS computed_impact_gbp,
+          0.82 AS confidence,
+          'Ring-fence cash buffer and check with accountant before any filing or payment.'
+            AS recommended_next_step,
+          [risk.vat_period_id] AS source_record_ids,
+          NULL AS impact_pct_of_sales,
+          [
+            'buffer_rule',
+            CONCAT('days_to_due_', CAST(risk.days_to_due AS STRING))
+          ] AS confidence_reason_codes,
+          STRUCT(
+            CAST(risk.due_date AS STRING) AS due_date,
+            risk.days_to_due AS days_to_due,
+            risk.vat_snapshot_source AS vat_snapshot_source,
+            CAST(risk.vat_snapshot_as_of AS STRING) AS vat_snapshot_as_of,
+            risk.net_vat_position_gbp AS net_vat_position_gbp,
+            risk.vat_due_gbp AS vat_due_gbp,
+            risk.total_balance_gbp AS total_balance_gbp,
+            CAST(risk.balance_as_of AS STRING) AS balance_as_of,
+            risk.projected_balance_gbp AS projected_balance_gbp,
+            risk.buffer_target_gbp AS buffer_target_gbp,
+            risk.buffer_mode AS buffer_mode,
+            risk.buffer_value AS buffer_value,
+            risk.weekly_sales_gbp AS weekly_sales_gbp,
+            risk.monthly_sales_gbp AS monthly_sales_gbp,
+            risk.buffer_gap_gbp AS buffer_gap_gbp
+          ) AS calculation_snapshot,
+          NULL AS approval_required,
+          NULL AS approver_roles
+        )
+      ) AS evidence_bundle_json,
+      NULL AS approval_required,
+      NULL AS approver_roles
+    FROM buffer_risks AS risk
+    WHERE risk.buffer_risk = TRUE
+  ) AS src
+) AS source
+ON target.tenant_id = source.tenant_id
+ AND target.audit_id = source.audit_id
+WHEN NOT MATCHED THEN
+  INSERT (
+    tenant_id,
+    audit_id,
+    occurred_at,
+    actor_user_id,
+    action_type,
+    object_type,
+    object_id,
+    evidence_refs,
+    metadata_json,
+    status
+  )
+  VALUES (
+    source.tenant_id,
+    source.audit_id,
+    source.occurred_at,
+    source.actor_user_id,
+    source.action_type,
+    source.object_type,
+    source.object_id,
+    source.evidence_refs,
+    source.metadata_json,
+    source.status
   );
 MERGE {alerts} AS target
 USING (

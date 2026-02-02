@@ -52,6 +52,7 @@ def test_overhead_anomaly_detection_runs_bq_query() -> None:
     assert "covers_daily" in record.sql
     assert "tenant_config" in record.sql
     assert "tasks" in record.sql
+    assert "audit_log" in record.sql
     assert "alerts" in record.sql
     assert TASK_TYPE_OVERHEAD_ANOMALY in record.sql
     assert ALERT_TYPE_OVERHEAD_ANOMALY in record.sql

@@ -44,6 +44,7 @@ def test_vat_reminders_runs_bq_query() -> None:
     assert "bank_balance_snapshots" in record.sql
     assert "sales_daily" in record.sql
     assert "tasks" in record.sql
+    assert "audit_log" in record.sql
     assert "alerts" in record.sql
     assert TASK_TYPE_VAT_DEADLINE_RISK in record.sql
     assert TASK_TYPE_CASHFLOW_BUFFER_RISK in record.sql

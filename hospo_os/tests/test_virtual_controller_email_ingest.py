@@ -90,7 +90,13 @@ def test_email_ingest_service_writes_gcs_bq_and_events() -> None:
         expected_key = build_ingest_idempotency_key("tenant_001", "sg_msg_123", sha)
         assert expected_key in idempotency_keys
 
-    assert len(bq_client.queries) == 4
+    assert len(bq_client.queries) == 6
+    audit_record = next(record for record in bq_client.queries if "audit_log" in record.sql)
+    audit_params = {param.name: param.value for param in audit_record.parameters}
+    metadata = audit_params["metadata_json"]
+    evidence_refs = audit_params["evidence_refs"]
+    assert metadata.get("actor_role") == "system" or "system" in metadata.get("actor_roles", [])
+    assert any(ref.get("type") == "gcs_uri" for ref in evidence_refs)
     document_ids = {attachment.document_id for attachment in result.attachments}
     for document_id in document_ids:
         record = document_store.get("tenant_001", document_id)
