@@ -3359,3 +3359,29 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Useful context
     - XC-001 satisfied by existing /health_check endpoint in hospo_os/app.py.
 ---
+## [2026-02-02 12:00:41 GMT] - XC-003: OAuth2 start/callback + token storage
+Thread: 
+Run: 20260202-114323-61605 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-114323-61605-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-114323-61605-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: f7106aa feat(xero-auth): add OAuth start and callback
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/progress.md
+  - hospo_os/app.py
+  - hospo_os/connectors/xero/oauth.py
+  - pyproject.toml
+  - requirements.txt
+- What was implemented: Added Xero OAuth service with state tracking, token exchange/refresh rotation via xero-python, and FastAPI start/callback endpoints; wired connector status updates and dependencies.
+- **Learnings for future iterations:**
+  - Patterns discovered: Xero SDK token exchange/refresh uses TokenApi + ApiClient with token saver/getter callbacks; auth URL must be constructed manually.
+  - Gotchas encountered: OAuth2Token.refresh_access_token requires token getter/saver wiring to capture rotated refresh tokens.
+  - Useful context: Provide a fallback connector status store when onboarding service is injected.
+---
