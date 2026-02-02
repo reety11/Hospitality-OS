@@ -18,11 +18,23 @@ from hospo_os.connectors.xero.bq import (
     xero_connector_merge_statements,
     xero_connector_table_ddls,
 )
+from hospo_os.connectors.xero.incremental import (
+    XERO_CURSOR_TYPE_IF_MODIFIED_SINCE,
+    XERO_ENTITY_BILLS,
+    XERO_ENTITY_CONTACTS,
+    InMemoryXeroIncrementalClient,
+    XeroApiIncrementalClient,
+    XeroIncrementalClient,
+    XeroIncrementalRunResult,
+    XeroIncrementalSyncService,
+)
 
 __all__ = [
     "BigQueryXeroIndexStore",
     "InMemoryXeroBackfillClient",
     "InMemoryXeroIndexStore",
+    "InMemoryXeroIncrementalClient",
+    "XeroApiIncrementalClient",
     "XeroApiBackfillClient",
     "XeroBackfillClient",
     "XeroBackfillPayload",
@@ -30,7 +42,13 @@ __all__ = [
     "XeroBackfillService",
     "XeroBackfillWindow",
     "XeroIndexStore",
+    "XeroIncrementalClient",
+    "XeroIncrementalRunResult",
+    "XeroIncrementalSyncService",
     "XERO_CONNECTOR_TABLES",
+    "XERO_CURSOR_TYPE_IF_MODIFIED_SINCE",
+    "XERO_ENTITY_BILLS",
+    "XERO_ENTITY_CONTACTS",
     "build_xero_raw_object_path",
     "build_xero_raw_prefix",
     "resolve_xero_backfill_window",
