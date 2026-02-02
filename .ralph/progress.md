@@ -3385,3 +3385,27 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: OAuth2Token.refresh_access_token requires token getter/saver wiring to capture rotated refresh tokens.
   - Useful context: Provide a fallback connector status store when onboarding service is injected.
 ---
+## [2026-02-02 12:53:26 +0000] - XC-004: Tenant discovery /connections + tenantId persistence
+Thread: 
+Run: 20260202-114323-61605 (iteration 2)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-114323-61605-iter-2.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-114323-61605-iter-2.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: eb69877 feat(xero): persist tenant ID after oauth
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .agents/tasks/prd.json
+  - .ralph/activity.log
+  - hospo_os/app.py
+  - hospo_os/connectors/xero/oauth.py
+- What was implemented: Added Xero /connections discovery in the OAuth callback, persisted the selected tenant ID in secrets/connector status, and introduced an accounting client helper that enforces xero-tenant-id usage while preserving tenant ID across token refresh.
+- **Learnings for future iterations:**
+  - Patterns discovered: IdentityApi.get_connections provides tenant_id plus updated/created timestamps to select a default tenant when multiple exist.
+  - Gotchas encountered: Refresh rotation overwrites token payloads; tenant ID must be re-attached to refreshed secrets.
+  - Useful context: Store xero_tenant_id in secret payload to feed downstream Accounting API calls that require the xero-tenant-id header.
+---
