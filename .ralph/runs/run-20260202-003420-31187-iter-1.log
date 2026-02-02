@@ -5128,4 +5128,628 @@ thinking
 
 I'm choosing a concise commit message with scope and a brief body referencing the taxonomy, predictions, tests, and ticket VC-012 before staging all changes and committing.
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 96ms:
+
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_invoice_extraction.py b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+index b7f2598de51fe8f737f57c8f41f6b55733720ceb..76724fa47543911524768de61769dde769dae323
+--- a/hospo_os/tests/test_virtual_controller_invoice_extraction.py
++++ b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+@@ -106,6 +106,27 @@
+     sqls = [record.sql for record in bq_client.queries]
+     assert any("invoice_headers" in sql for sql in sqls)
+     assert any("invoice_lines" in sql for sql in sqls)
++    assert any("category_predictions" in sql for sql in sqls)
++    line_query = next(
++        record
++        for record in bq_client.queries
++        if "invoice_lines" in record.sql
++        and any(
++            param.name == "line_description" and param.value == "Milk"
++            for param in record.parameters
++        )
++    )
++    line_params = {param.name: param.value for param in line_query.parameters}
++    assert line_params["category_id"] == "food"
++    assert line_params["category_confidence"] is not None
++    prediction_query = next(
++        record for record in bq_client.queries if "category_predictions" in record.sql
++    )
++    prediction_params = {param.name: param.value for param in prediction_query.parameters}
++    assert prediction_params["category_id"] == "food"
++    assert prediction_params["predictor"] == "deterministic"
++    assert prediction_params["predictor_version"] == "v1"
++    assert "line_keyword:milk" in prediction_params["reason_codes"]
+     events = event_store.list_all()
+     assert len(events) == 1
+     assert events[0].event_type == "invoice.processed"
+diff --git a/hospo_os/virtual_controller/invoice_extraction.py b/hospo_os/virtual_controller/invoice_extraction.py
+index 19d595789e74f307f9c1b8bbc9e53c9b7af5ca8e..ad2531b12f1b122409ad2ffa806592eae53d5ab2
+--- a/hospo_os/virtual_controller/invoice_extraction.py
++++ b/hospo_os/virtual_controller/invoice_extraction.py
+@@ -17,6 +17,10 @@
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+ from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
+ from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
++from hospo_os.virtual_controller.line_categorization import (
++    DeterministicLineCategorizer,
++    LineCategoryPrediction,
++)
+ from hospo_os.virtual_controller.schemas import (
+     EventEnvelope,
+     EvidenceBundle,
+@@ -174,6 +178,7 @@
+         document_ai: DocumentAiInvoiceParser | None = None,
+         gemini: GeminiInvoiceExtractor | None = None,
+         settings: InvoiceExtractionSettings | None = None,
++        line_categorizer: DeterministicLineCategorizer | None = None,
+     ) -> None:
+         self._bq = bq
+         self._document_store = document_store
+@@ -181,6 +186,7 @@
+         self._document_ai = document_ai
+         self._gemini = gemini
+         self._settings = settings or InvoiceExtractionSettings()
++        self._line_categorizer = line_categorizer or DeterministicLineCategorizer()
+ 
+     def extract(
+         self,
+@@ -292,10 +298,12 @@
+             document_id=cleaned_document,
+             evidence_gcs_uri=record.gcs_uri,
+         )
+-        lines = _build_invoice_lines(
++        lines, predictions = _build_invoice_lines(
+             extraction=extraction,
+             invoice_id=invoice_id,
+             tenant_id=cleaned_tenant,
++            line_categorizer=self._line_categorizer,
++            created_at=timestamp,
+         )
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+         self._write_invoice_header(dataset=dataset, header=header)
+@@ -305,6 +313,7 @@
+             invoice_id=invoice_id,
+             lines=lines,
+         )
++        self._write_category_predictions(dataset=dataset, predictions=predictions)
+         envelope = _build_invoice_processed_event(
+             tenant_id=cleaned_tenant,
+             site_id=site_id,
+@@ -389,6 +398,19 @@
+             row["invoice_id"] = invoice_id
+             self._bq.upsert(table, dataset, row)
+ 
++    def _write_category_predictions(
++        self,
++        *,
++        dataset: str,
++        predictions: tuple[dict[str, Any], ...],
++    ) -> None:
++        if not predictions:
++            return
++        table = VIRTUAL_CONTROLLER_TABLES["category_predictions"]
++        for prediction in predictions:
++            row = dict(prediction)
++            self._bq.upsert(table, dataset, row)
++
+     def _write_task(self, *, dataset: str, task: Task) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["tasks"]
+         row = {
+@@ -477,30 +499,73 @@
+     extraction: ExtractedInvoice,
+     invoice_id: str,
+     tenant_id: str,
+-) -> tuple[InvoiceLine, ...]:
++    line_categorizer: DeterministicLineCategorizer | None = None,
++    created_at: datetime | None = None,
++) -> tuple[tuple[InvoiceLine, ...], tuple[dict[str, Any], ...]]:
+     lines: list[InvoiceLine] = []
++    predictions: list[dict[str, Any]] = []
+     for index, line in enumerate(extraction.lines, start=1):
+         line_id = build_line_id(
+             invoice_id=invoice_id,
+             index=index,
+             description=line.line_description,
+         )
+-        lines.append(
+-            InvoiceLine(
+-                tenant_id=tenant_id,
+-                invoice_id=invoice_id,
+-                line_id=line_id,
++        invoice_line = InvoiceLine(
++            tenant_id=tenant_id,
++            invoice_id=invoice_id,
++            line_id=line_id,
++            line_description=line.line_description,
++            quantity=line.quantity,
++            uom=line.uom,
++            unit_price_gbp=line.unit_price_gbp,
++            line_total_gbp=line.line_total_gbp,
++            vat_rate=line.vat_rate,
++            category_id=None,
++            category_confidence=None,
++        )
++        if line_categorizer is not None:
++            prediction = line_categorizer.predict_line(
++                supplier_key=extraction.supplier_key,
+                 line_description=line.line_description,
+-                quantity=line.quantity,
+-                uom=line.uom,
+-                unit_price_gbp=line.unit_price_gbp,
+-                line_total_gbp=line.line_total_gbp,
+-                vat_rate=line.vat_rate,
+-                category_id=None,
+-                category_confidence=None,
+             )
+-        )
+-    return tuple(lines)
++            invoice_line = invoice_line.model_copy(
++                update={
++                    "category_id": prediction.category_id,
++                    "category_confidence": prediction.confidence,
++                }
++            )
++            predictions.append(
++                _build_prediction_row(
++                    tenant_id=tenant_id,
++                    invoice_id=invoice_id,
++                    line_id=line_id,
++                    prediction=prediction,
++                    created_at=created_at,
++                )
++            )
++        lines.append(invoice_line)
++    return tuple(lines), tuple(predictions)
++
++
++def _build_prediction_row(
++    *,
++    tenant_id: str,
++    invoice_id: str,
++    line_id: str,
++    prediction: LineCategoryPrediction,
++    created_at: datetime | None,
++) -> dict[str, Any]:
++    return {
++        "tenant_id": tenant_id,
++        "invoice_id": invoice_id,
++        "line_id": line_id,
++        "predictor_version": prediction.predictor_version,
++        "category_id": prediction.category_id,
++        "confidence": prediction.confidence,
++        "predictor": prediction.predictor,
++        "created_at": created_at or datetime.now(timezone.utc),
++        "reason_codes": list(prediction.reason_codes) if prediction.reason_codes else None,
++    }
+ 
+ 
+ def _build_invoice_processed_event(
+
+
+thinking
+**Committing new feature**
+
+I'm committing the line categorization v1 feature with details on taxonomy, rules, predictions integration, and tests using a structured commit message.
+exec
+/bin/zsh -lc 'git commit -m "feat(virtual-controller): add line categorization v1" -m "Define overhead taxonomy + deterministic rules for invoice lines.
+Write category_predictions with reason codes and update line categories.
+Add coverage for categorizer and extraction pipeline.
+
+Reference: VC-012"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 94ms:
+[main c9dbac3] feat(virtual-controller): add line categorization v1
+ 10 files changed, 6223 insertions(+), 21 deletions(-)
+ create mode 100644 .ralph/runs/run-20260202-002136-28494-iter-1.md
+ create mode 100644 .ralph/runs/run-20260202-003420-31187-iter-1.log
+ create mode 100644 hospo_os/tests/test_virtual_controller_line_categorization.py
+ create mode 100644 hospo_os/virtual_controller/line_categorization.py
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_invoice_extraction.py b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+index b7f2598de51fe8f737f57c8f41f6b55733720ceb..76724fa47543911524768de61769dde769dae323
+--- a/hospo_os/tests/test_virtual_controller_invoice_extraction.py
++++ b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+@@ -106,6 +106,27 @@
+     sqls = [record.sql for record in bq_client.queries]
+     assert any("invoice_headers" in sql for sql in sqls)
+     assert any("invoice_lines" in sql for sql in sqls)
++    assert any("category_predictions" in sql for sql in sqls)
++    line_query = next(
++        record
++        for record in bq_client.queries
++        if "invoice_lines" in record.sql
++        and any(
++            param.name == "line_description" and param.value == "Milk"
++            for param in record.parameters
++        )
++    )
++    line_params = {param.name: param.value for param in line_query.parameters}
++    assert line_params["category_id"] == "food"
++    assert line_params["category_confidence"] is not None
++    prediction_query = next(
++        record for record in bq_client.queries if "category_predictions" in record.sql
++    )
++    prediction_params = {param.name: param.value for param in prediction_query.parameters}
++    assert prediction_params["category_id"] == "food"
++    assert prediction_params["predictor"] == "deterministic"
++    assert prediction_params["predictor_version"] == "v1"
++    assert "line_keyword:milk" in prediction_params["reason_codes"]
+     events = event_store.list_all()
+     assert len(events) == 1
+     assert events[0].event_type == "invoice.processed"
+diff --git a/hospo_os/virtual_controller/invoice_extraction.py b/hospo_os/virtual_controller/invoice_extraction.py
+index 19d595789e74f307f9c1b8bbc9e53c9b7af5ca8e..ad2531b12f1b122409ad2ffa806592eae53d5ab2
+--- a/hospo_os/virtual_controller/invoice_extraction.py
++++ b/hospo_os/virtual_controller/invoice_extraction.py
+@@ -17,6 +17,10 @@
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+ from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
+ from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
++from hospo_os.virtual_controller.line_categorization import (
++    DeterministicLineCategorizer,
++    LineCategoryPrediction,
++)
+ from hospo_os.virtual_controller.schemas import (
+     EventEnvelope,
+     EvidenceBundle,
+@@ -174,6 +178,7 @@
+         document_ai: DocumentAiInvoiceParser | None = None,
+         gemini: GeminiInvoiceExtractor | None = None,
+         settings: InvoiceExtractionSettings | None = None,
++        line_categorizer: DeterministicLineCategorizer | None = None,
+     ) -> None:
+         self._bq = bq
+         self._document_store = document_store
+@@ -181,6 +186,7 @@
+         self._document_ai = document_ai
+         self._gemini = gemini
+         self._settings = settings or InvoiceExtractionSettings()
++        self._line_categorizer = line_categorizer or DeterministicLineCategorizer()
+ 
+     def extract(
+         self,
+@@ -292,10 +298,12 @@
+             document_id=cleaned_document,
+             evidence_gcs_uri=record.gcs_uri,
+         )
+-        lines = _build_invoice_lines(
++        lines, predictions = _build_invoice_lines(
+             extraction=extraction,
+             invoice_id=invoice_id,
+             tenant_id=cleaned_tenant,
++            line_categorizer=self._line_categorizer,
++            created_at=timestamp,
+         )
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+         self._write_invoice_header(dataset=dataset, header=header)
+@@ -305,6 +313,7 @@
+             invoice_id=invoice_id,
+             lines=lines,
+         )
++        self._write_category_predictions(dataset=dataset, predictions=predictions)
+         envelope = _build_invoice_processed_event(
+             tenant_id=cleaned_tenant,
+             site_id=site_id,
+@@ -389,6 +398,19 @@
+             row["invoice_id"] = invoice_id
+             self._bq.upsert(table, dataset, row)
+ 
++    def _write_category_predictions(
++        self,
++        *,
++        dataset: str,
++        predictions: tuple[dict[str, Any], ...],
++    ) -> None:
++        if not predictions:
++            return
++        table = VIRTUAL_CONTROLLER_TABLES["category_predictions"]
++        for prediction in predictions:
++            row = dict(prediction)
++            self._bq.upsert(table, dataset, row)
++
+     def _write_task(self, *, dataset: str, task: Task) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["tasks"]
+         row = {
+@@ -477,30 +499,73 @@
+     extraction: ExtractedInvoice,
+     invoice_id: str,
+     tenant_id: str,
+-) -> tuple[InvoiceLine, ...]:
++    line_categorizer: DeterministicLineCategorizer | None = None,
++    created_at: datetime | None = None,
++) -> tuple[tuple[InvoiceLine, ...], tuple[dict[str, Any], ...]]:
+     lines: list[InvoiceLine] = []
++    predictions: list[dict[str, Any]] = []
+     for index, line in enumerate(extraction.lines, start=1):
+         line_id = build_line_id(
+             invoice_id=invoice_id,
+             index=index,
+             description=line.line_description,
+         )
+-        lines.append(
+-            InvoiceLine(
+-                tenant_id=tenant_id,
+-                invoice_id=invoice_id,
+-                line_id=line_id,
++        invoice_line = InvoiceLine(
++            tenant_id=tenant_id,
++            invoice_id=invoice_id,
++            line_id=line_id,
++            line_description=line.line_description,
++            quantity=line.quantity,
++            uom=line.uom,
++            unit_price_gbp=line.unit_price_gbp,
++            line_total_gbp=line.line_total_gbp,
++            vat_rate=line.vat_rate,
++            category_id=None,
++            category_confidence=None,
++        )
++        if line_categorizer is not None:
++            prediction = line_categorizer.predict_line(
++                supplier_key=extraction.supplier_key,
+                 line_description=line.line_description,
+-                quantity=line.quantity,
+-                uom=line.uom,
+-                unit_price_gbp=line.unit_price_gbp,
+-                line_total_gbp=line.line_total_gbp,
+-                vat_rate=line.vat_rate,
+-                category_id=None,
+-                category_confidence=None,
+             )
+-        )
+-    return tuple(lines)
++            invoice_line = invoice_line.model_copy(
++                update={
++                    "category_id": prediction.category_id,
++                    "category_confidence": prediction.confidence,
++                }
++            )
++            predictions.append(
++                _build_prediction_row(
++                    tenant_id=tenant_id,
++                    invoice_id=invoice_id,
++                    line_id=line_id,
++                    prediction=prediction,
++                    created_at=created_at,
++                )
++            )
++        lines.append(invoice_line)
++    return tuple(lines), tuple(predictions)
++
++
++def _build_prediction_row(
++    *,
++    tenant_id: str,
++    invoice_id: str,
++    line_id: str,
++    prediction: LineCategoryPrediction,
++    created_at: datetime | None,
++) -> dict[str, Any]:
++    return {
++        "tenant_id": tenant_id,
++        "invoice_id": invoice_id,
++        "line_id": line_id,
++        "predictor_version": prediction.predictor_version,
++        "category_id": prediction.category_id,
++        "confidence": prediction.confidence,
++        "predictor": prediction.predictor,
++        "created_at": created_at or datetime.now(timezone.utc),
++        "reason_codes": list(prediction.reason_codes) if prediction.reason_codes else None,
++    }
+ 
+ 
+ def _build_invoice_processed_event(
+
+
+thinking
+**Verifying clean git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 70ms:
+ M .ralph/runs/run-20260202-003420-31187-iter-1.log
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_invoice_extraction.py b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+index b7f2598de51fe8f737f57c8f41f6b55733720ceb..76724fa47543911524768de61769dde769dae323
+--- a/hospo_os/tests/test_virtual_controller_invoice_extraction.py
++++ b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+@@ -106,6 +106,27 @@
+     sqls = [record.sql for record in bq_client.queries]
+     assert any("invoice_headers" in sql for sql in sqls)
+     assert any("invoice_lines" in sql for sql in sqls)
++    assert any("category_predictions" in sql for sql in sqls)
++    line_query = next(
++        record
++        for record in bq_client.queries
++        if "invoice_lines" in record.sql
++        and any(
++            param.name == "line_description" and param.value == "Milk"
++            for param in record.parameters
++        )
++    )
++    line_params = {param.name: param.value for param in line_query.parameters}
++    assert line_params["category_id"] == "food"
++    assert line_params["category_confidence"] is not None
++    prediction_query = next(
++        record for record in bq_client.queries if "category_predictions" in record.sql
++    )
++    prediction_params = {param.name: param.value for param in prediction_query.parameters}
++    assert prediction_params["category_id"] == "food"
++    assert prediction_params["predictor"] == "deterministic"
++    assert prediction_params["predictor_version"] == "v1"
++    assert "line_keyword:milk" in prediction_params["reason_codes"]
+     events = event_store.list_all()
+     assert len(events) == 1
+     assert events[0].event_type == "invoice.processed"
+diff --git a/hospo_os/virtual_controller/invoice_extraction.py b/hospo_os/virtual_controller/invoice_extraction.py
+index 19d595789e74f307f9c1b8bbc9e53c9b7af5ca8e..ad2531b12f1b122409ad2ffa806592eae53d5ab2
+--- a/hospo_os/virtual_controller/invoice_extraction.py
++++ b/hospo_os/virtual_controller/invoice_extraction.py
+@@ -17,6 +17,10 @@
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+ from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
+ from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
++from hospo_os.virtual_controller.line_categorization import (
++    DeterministicLineCategorizer,
++    LineCategoryPrediction,
++)
+ from hospo_os.virtual_controller.schemas import (
+     EventEnvelope,
+     EvidenceBundle,
+@@ -174,6 +178,7 @@
+         document_ai: DocumentAiInvoiceParser | None = None,
+         gemini: GeminiInvoiceExtractor | None = None,
+         settings: InvoiceExtractionSettings | None = None,
++        line_categorizer: DeterministicLineCategorizer | None = None,
+     ) -> None:
+         self._bq = bq
+         self._document_store = document_store
+@@ -181,6 +186,7 @@
+         self._document_ai = document_ai
+         self._gemini = gemini
+         self._settings = settings or InvoiceExtractionSettings()
++        self._line_categorizer = line_categorizer or DeterministicLineCategorizer()
+ 
+     def extract(
+         self,
+@@ -292,10 +298,12 @@
+             document_id=cleaned_document,
+             evidence_gcs_uri=record.gcs_uri,
+         )
+-        lines = _build_invoice_lines(
++        lines, predictions = _build_invoice_lines(
+             extraction=extraction,
+             invoice_id=invoice_id,
+             tenant_id=cleaned_tenant,
++            line_categorizer=self._line_categorizer,
++            created_at=timestamp,
+         )
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+         self._write_invoice_header(dataset=dataset, header=header)
+@@ -305,6 +313,7 @@
+             invoice_id=invoice_id,
+             lines=lines,
+         )
++        self._write_category_predictions(dataset=dataset, predictions=predictions)
+         envelope = _build_invoice_processed_event(
+             tenant_id=cleaned_tenant,
+             site_id=site_id,
+@@ -389,6 +398,19 @@
+             row["invoice_id"] = invoice_id
+             self._bq.upsert(table, dataset, row)
+ 
++    def _write_category_predictions(
++        self,
++        *,
++        dataset: str,
++        predictions: tuple[dict[str, Any], ...],
++    ) -> None:
++        if not predictions:
++            return
++        table = VIRTUAL_CONTROLLER_TABLES["category_predictions"]
++        for prediction in predictions:
++            row = dict(prediction)
++            self._bq.upsert(table, dataset, row)
++
+     def _write_task(self, *, dataset: str, task: Task) -> None:
+         table = VIRTUAL_CONTROLLER_TABLES["tasks"]
+         row = {
+@@ -477,30 +499,73 @@
+     extraction: ExtractedInvoice,
+     invoice_id: str,
+     tenant_id: str,
+-) -> tuple[InvoiceLine, ...]:
++    line_categorizer: DeterministicLineCategorizer | None = None,
++    created_at: datetime | None = None,
++) -> tuple[tuple[InvoiceLine, ...], tuple[dict[str, Any], ...]]:
+     lines: list[InvoiceLine] = []
++    predictions: list[dict[str, Any]] = []
+     for index, line in enumerate(extraction.lines, start=1):
+         line_id = build_line_id(
+             invoice_id=invoice_id,
+             index=index,
+             description=line.line_description,
+         )
+-        lines.append(
+-            InvoiceLine(
+-                tenant_id=tenant_id,
+-                invoice_id=invoice_id,
+-                line_id=line_id,
++        invoice_line = InvoiceLine(
++            tenant_id=tenant_id,
++            invoice_id=invoice_id,
++            line_id=line_id,
++            line_description=line.line_description,
++            quantity=line.quantity,
++            uom=line.uom,
++            unit_price_gbp=line.unit_price_gbp,
++            line_total_gbp=line.line_total_gbp,
++            vat_rate=line.vat_rate,
++            category_id=None,
++            category_confidence=None,
++        )
++        if line_categorizer is not None:
++            prediction = line_categorizer.predict_line(
++                supplier_key=extraction.supplier_key,
+                 line_description=line.line_description,
+-                quantity=line.quantity,
+-                uom=line.uom,
+-                unit_price_gbp=line.unit_price_gbp,
+-                line_total_gbp=line.line_total_gbp,
+-                vat_rate=line.vat_rate,
+-                category_id=None,
+-                category_confidence=None,
+             )
+-        )
+-    return tuple(lines)
++            invoice_line = invoice_line.model_copy(
++                update={
++                    "category_id": prediction.category_id,
++                    "category_confidence": prediction.confidence,
++                }
++            )
++            predictions.append(
++                _build_prediction_row(
++                    tenant_id=tenant_id,
++                    invoice_id=invoice_id,
++                    line_id=line_id,
++                    prediction=prediction,
++                    created_at=created_at,
++                )
++            )
++        lines.append(invoice_line)
++    return tuple(lines), tuple(predictions)
++
++
++def _build_prediction_row(
++    *,
++    tenant_id: str,
++    invoice_id: str,
++    line_id: str,
++    prediction: LineCategoryPrediction,
++    created_at: datetime | None,
++) -> dict[str, Any]:
++    return {
++        "tenant_id": tenant_id,
++        "invoice_id": invoice_id,
++        "line_id": line_id,
++        "predictor_version": prediction.predictor_version,
++        "category_id": prediction.category_id,
++        "confidence": prediction.confidence,
++        "predictor": prediction.predictor,
++        "created_at": created_at or datetime.now(timezone.utc),
++        "reason_codes": list(prediction.reason_codes) if prediction.reason_codes else None,
++    }
+ 
+ 
+ def _build_invoice_processed_event(
+
+
+
+thinking
+**Deciding on post-commit log changes**
+
+The run log updated after the commit, likely due to appending during the run, so I'll stage and create a separate commit to include this change, following the instruction not to amend commits but ensuring all changes are committed.
+thinking
+**Committing run log update separately**
+
+Decided to stage the updated run log file and commit it using a chore-type commit message scoped to the run log, following commit guidelines for focused commits.
+exec
+/bin/zsh -lc 'git add /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-003420-31187-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
