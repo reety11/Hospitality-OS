@@ -36,6 +36,24 @@ def _sample_bill() -> dict[str, object]:
         "CurrencyCode": "GBP",
         "Total": 120.50,
         "AmountDue": 40.25,
+        "LineItems": [
+            {
+                "Description": "Electricity",
+                "Quantity": 1,
+                "UnitAmount": 100.0,
+                "AccountCode": "400",
+                "TaxType": "INPUT",
+                "LineAmount": 100.0,
+            },
+            {
+                "Description": "Service fee",
+                "Quantity": 1,
+                "UnitAmount": 20.5,
+                "AccountCode": "401",
+                "TaxType": "INPUT",
+                "LineAmount": 20.5,
+            },
+        ],
     }
 
 
@@ -75,6 +93,19 @@ def test_xero_backfill_stores_raw_and_indexes() -> None:
 
     assert len(store.list_records("raw_xero_contacts_index")) == 1
     assert len(store.list_records("raw_xero_bills_index")) == 1
+    xero_bills = store.list_records("xero_bills")
+    xero_bill_lines = store.list_records("xero_bill_lines")
+    assert len(xero_bills) == 1
+    assert len(xero_bill_lines) == 2
+    bill_row = xero_bills[0]
+    assert bill_row["xero_bill_id"] == "bill-1"
+    assert bill_row["contact_name"] == "Acme Supplies"
+    assert bill_row["raw_gcs_uri"] == bills_uri
+    assert bill_row["source_system"] == "xero"
+    assert bill_row["source_record_id"] == "bill-1"
+    assert all(line["xero_bill_id"] == "bill-1" for line in xero_bill_lines)
+    assert all(line["raw_gcs_uri"] == bills_uri for line in xero_bill_lines)
+    assert all(line["source_record_id"].startswith("bill-1:") for line in xero_bill_lines)
     assert len(store.list_records("raw_xero_runs")) == 1
 
 
@@ -105,3 +136,5 @@ def test_xero_backfill_idempotent_merges() -> None:
 
     assert len(store.list_records("raw_xero_contacts_index")) == 1
     assert len(store.list_records("raw_xero_bills_index")) == 1
+    assert len(store.list_records("xero_bills")) == 1
+    assert len(store.list_records("xero_bill_lines")) == 2

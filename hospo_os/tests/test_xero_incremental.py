@@ -37,6 +37,24 @@ def _sample_bill(updated_at: str) -> dict[str, object]:
         "CurrencyCode": "GBP",
         "Total": 120.50,
         "AmountDue": 40.25,
+        "LineItems": [
+            {
+                "Description": "Electricity",
+                "Quantity": 1,
+                "UnitAmount": 100.0,
+                "AccountCode": "400",
+                "TaxType": "INPUT",
+                "LineAmount": 100.0,
+            },
+            {
+                "Description": "Service fee",
+                "Quantity": 1,
+                "UnitAmount": 20.5,
+                "AccountCode": "401",
+                "TaxType": "INPUT",
+                "LineAmount": 20.5,
+            },
+        ],
     }
 
 
@@ -69,6 +87,8 @@ def test_xero_incremental_updates_cursor_and_uses_if_modified_since() -> None:
     calls = client.list_calls()
     assert calls[0] == (XERO_ENTITY_CONTACTS, "tenant-1", None)
     assert calls[1] == (XERO_ENTITY_BILLS, "tenant-1", None)
+    assert len(index_store.list_records("xero_bills")) == 1
+    assert len(index_store.list_records("xero_bill_lines")) == 2
 
     contacts_cursor = cursor_store.get(
         tenant_id="tenant-1",
@@ -136,3 +156,5 @@ def test_xero_incremental_no_duplicates_on_repeat() -> None:
 
     assert len(index_store.list_records("raw_xero_contacts_index")) == 1
     assert len(index_store.list_records("raw_xero_bills_index")) == 1
+    assert len(index_store.list_records("xero_bills")) == 1
+    assert len(index_store.list_records("xero_bill_lines")) == 2

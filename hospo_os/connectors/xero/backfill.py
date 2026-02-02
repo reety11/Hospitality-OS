@@ -13,6 +13,8 @@ from hospo_os.connectors.xero.bq import (
     RAW_XERO_BILLS_INDEX_TABLE,
     RAW_XERO_CONTACTS_INDEX_TABLE,
     RAW_XERO_RUNS_TABLE,
+    XERO_BILL_LINES_TABLE,
+    XERO_BILLS_TABLE,
 )
 from hospo_os.connectors.xero.oauth import XeroOAuthSettings, build_xero_accounting_client
 from hospo_os.connectors.xero.retry import call_with_retry
@@ -139,6 +141,12 @@ class XeroIndexStore:
     def upsert_bills_index(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
         raise NotImplementedError
 
+    def upsert_xero_bill(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
+        raise NotImplementedError
+
+    def upsert_xero_bill_line(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
+        raise NotImplementedError
+
 
 class BigQueryXeroIndexStore(XeroIndexStore):
     def __init__(self, *, bq: BigQueryAdapter) -> None:
@@ -156,6 +164,14 @@ class BigQueryXeroIndexStore(XeroIndexStore):
         dataset = self._bq.dataset_for_tenant(tenant_id)
         self._bq.upsert(RAW_XERO_BILLS_INDEX_TABLE, dataset, record)
 
+    def upsert_xero_bill(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
+        dataset = self._bq.dataset_for_tenant(tenant_id)
+        self._bq.upsert(XERO_BILLS_TABLE, dataset, record)
+
+    def upsert_xero_bill_line(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
+        dataset = self._bq.dataset_for_tenant(tenant_id)
+        self._bq.upsert(XERO_BILL_LINES_TABLE, dataset, record)
+
 
 class InMemoryXeroIndexStore(XeroIndexStore):
     def __init__(self) -> None:
@@ -163,6 +179,8 @@ class InMemoryXeroIndexStore(XeroIndexStore):
             RAW_XERO_RUNS_TABLE.name: {},
             RAW_XERO_CONTACTS_INDEX_TABLE.name: {},
             RAW_XERO_BILLS_INDEX_TABLE.name: {},
+            XERO_BILLS_TABLE.name: {},
+            XERO_BILL_LINES_TABLE.name: {},
         }
 
     def upsert_run(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
@@ -173,6 +191,12 @@ class InMemoryXeroIndexStore(XeroIndexStore):
 
     def upsert_bills_index(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
         self._upsert(RAW_XERO_BILLS_INDEX_TABLE, record)
+
+    def upsert_xero_bill(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
+        self._upsert(XERO_BILLS_TABLE, record)
+
+    def upsert_xero_bill_line(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
+        self._upsert(XERO_BILL_LINES_TABLE, record)
 
     def list_records(self, table_name: str) -> list[Mapping[str, Any]]:
         return list(self._tables.get(table_name, {}).values())
@@ -257,6 +281,23 @@ class XeroBackfillService:
                 if index_row is None:
                     continue
                 self._index_store.upsert_bills_index(tenant_id=cleaned_tenant, record=index_row)
+                bill_row = _build_xero_bill_row(
+                    tenant_id=cleaned_tenant,
+                    record=record,
+                    raw_gcs_uri=bills_obj.gs_uri,
+                )
+                if bill_row is None:
+                    continue
+                self._index_store.upsert_xero_bill(tenant_id=cleaned_tenant, record=bill_row)
+                for line_row in _build_xero_bill_line_rows(
+                    tenant_id=cleaned_tenant,
+                    record=record,
+                    raw_gcs_uri=bills_obj.gs_uri,
+                    bill_id=bill_row["xero_bill_id"],
+                ):
+                    self._index_store.upsert_xero_bill_line(
+                        tenant_id=cleaned_tenant, record=line_row
+                    )
         except Exception as exc:  # pragma: no cover - defensive logging
             status = "failed"
             error_summary = str(exc)
@@ -425,6 +466,81 @@ def _build_bill_index_row(
     }
 
 
+def _build_xero_bill_row(
+    *,
+    tenant_id: str,
+    record: Mapping[str, Any],
+    raw_gcs_uri: str,
+) -> dict[str, Any] | None:
+    if not _is_ap_bill(record):
+        return None
+    bill_id = _extract_invoice_id(record)
+    updated_at = _parse_xero_datetime(record.get("UpdatedDateUTC") or record.get("updated_at"))
+    bill_date = _parse_xero_date(record.get("Date") or record.get("bill_date"))
+    due_date = _parse_xero_date(record.get("DueDate") or record.get("due_date"))
+    contact_id = _extract_contact_id_from_invoice(record)
+    contact_name = _extract_contact_name_from_invoice(record)
+    return {
+        "tenant_id": tenant_id,
+        "xero_bill_id": bill_id,
+        "updated_at": updated_at,
+        "status": _coerce_str(record.get("Status") or record.get("status")),
+        "bill_date": bill_date,
+        "due_date": due_date,
+        "contact_id": contact_id,
+        "contact_name": _coerce_str(contact_name),
+        "currency": _coerce_str(record.get("CurrencyCode") or record.get("currency")),
+        "total": record.get("Total") if record.get("Total") is not None else record.get("total"),
+        "amount_due": record.get("AmountDue")
+        if record.get("AmountDue") is not None
+        else record.get("amount_due"),
+        "raw_gcs_uri": raw_gcs_uri,
+        "source_system": DEFAULT_XERO_SOURCE_SYSTEM,
+        "source_record_id": bill_id,
+    }
+
+
+def _build_xero_bill_line_rows(
+    *,
+    tenant_id: str,
+    record: Mapping[str, Any],
+    raw_gcs_uri: str,
+    bill_id: str | None = None,
+) -> list[dict[str, Any]]:
+    if not _is_ap_bill(record):
+        return []
+    bill_id = bill_id or _extract_invoice_id(record)
+    rows: list[dict[str, Any]] = []
+    for line_index, line_item in enumerate(_extract_line_items(record)):
+        line_id = _build_line_id(bill_id, line_index, line_item)
+        description = _coerce_str(line_item.get("Description") or line_item.get("description"))
+        rows.append(
+            {
+                "tenant_id": tenant_id,
+                "xero_bill_id": bill_id,
+                "line_id": line_id,
+                "description": description,
+                "quantity": line_item.get("Quantity")
+                if line_item.get("Quantity") is not None
+                else line_item.get("quantity"),
+                "unit_amount": line_item.get("UnitAmount")
+                if line_item.get("UnitAmount") is not None
+                else line_item.get("unit_amount"),
+                "account_code": _coerce_str(
+                    line_item.get("AccountCode") or line_item.get("account_code")
+                ),
+                "tax_type": _coerce_str(line_item.get("TaxType") or line_item.get("tax_type")),
+                "line_amount": line_item.get("LineAmount")
+                if line_item.get("LineAmount") is not None
+                else line_item.get("line_amount"),
+                "raw_gcs_uri": raw_gcs_uri,
+                "source_system": DEFAULT_XERO_SOURCE_SYSTEM,
+                "source_record_id": f"{bill_id}:{line_id}",
+            }
+        )
+    return rows
+
+
 def _build_idempotency_key(
     *, tenant_id: str, entity: str, record_id: str, updated_at: datetime | None
 ) -> str:
@@ -455,6 +571,15 @@ def _extract_contact_id_from_invoice(record: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _extract_contact_name_from_invoice(record: Mapping[str, Any]) -> str | None:
+    contact = record.get("Contact") or record.get("contact")
+    if isinstance(contact, Mapping):
+        name = contact.get("Name") or contact.get("name")
+        if name:
+            return str(name)
+    return None
+
+
 def _extract_contact_id(record: Mapping[str, Any]) -> str:
     for key in ("ContactID", "contact_id", "id", "SupplierID", "supplier_id"):
         value = record.get(key)
@@ -477,6 +602,26 @@ def _extract_invoice_id(record: Mapping[str, Any]) -> str:
             return value_str
     fingerprint = json.dumps(record, sort_keys=True, default=str).encode("utf-8")
     return f"invoice:{sha1(fingerprint).hexdigest()[:12]}"
+
+
+def _extract_line_items(record: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    for key in ("LineItems", "line_items", "LineItem", "line_item"):
+        value = record.get(key)
+        if isinstance(value, list):
+            return [_coerce_record(item) for item in value]
+    return []
+
+
+def _build_line_id(bill_id: str, line_index: int, line_item: Mapping[str, Any]) -> str:
+    description = _coerce_str(line_item.get("Description") or line_item.get("description"))
+    if description:
+        fingerprint = f"{bill_id}|{line_index}|{description}"
+    else:
+        line_amount = line_item.get("LineAmount")
+        if line_amount is None:
+            line_amount = line_item.get("line_amount")
+        fingerprint = f"{bill_id}|{line_index}|{line_amount}"
+    return sha1(fingerprint.encode("utf-8")).hexdigest()
 
 
 def _is_ap_bill(record: Mapping[str, Any]) -> bool:

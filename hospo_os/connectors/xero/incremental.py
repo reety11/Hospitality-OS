@@ -15,6 +15,8 @@ from hospo_os.connectors.xero.backfill import (
     XeroIndexStore,
     _build_bill_index_row,
     _build_contact_index_row,
+    _build_xero_bill_line_rows,
+    _build_xero_bill_row,
     _clean_required,
     _coerce_payload,
     _extract_records,
@@ -254,6 +256,23 @@ class XeroIncrementalSyncService:
                 if index_row is None:
                     continue
                 self._index_store.upsert_bills_index(tenant_id=cleaned_tenant, record=index_row)
+                bill_row = _build_xero_bill_row(
+                    tenant_id=cleaned_tenant,
+                    record=record,
+                    raw_gcs_uri=bills_obj.gs_uri,
+                )
+                if bill_row is None:
+                    continue
+                self._index_store.upsert_xero_bill(tenant_id=cleaned_tenant, record=bill_row)
+                for line_row in _build_xero_bill_line_rows(
+                    tenant_id=cleaned_tenant,
+                    record=record,
+                    raw_gcs_uri=bills_obj.gs_uri,
+                    bill_id=bill_row["xero_bill_id"],
+                ):
+                    self._index_store.upsert_xero_bill_line(
+                        tenant_id=cleaned_tenant, record=line_row
+                    )
             next_bills_cursor = _resolve_next_cursor(
                 records=bills_payload.records,
                 fallback=started_at,
