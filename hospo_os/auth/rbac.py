@@ -29,6 +29,14 @@ _ACTION_ROLES: dict[str, tuple[str, ...]] = {
     "onboarding_clarification_provider": ("provider_onboarding_admin",),
     "onboarding_clarification_client": ("client_admin",),
     "onboarding_status_view": ("provider_onboarding_admin",),
+    "vc_dashboard_invoices_view": ("owner", "finance"),
+    "vc_dashboard_invoice_lines_view": ("owner", "finance"),
+    "vc_dashboard_statements_view": ("owner", "finance", "gm"),
+    "vc_dashboard_statement_refs_view": ("owner", "finance", "gm"),
+    "vc_dashboard_tasks_view": ("owner", "finance", "gm", "ops_director"),
+    "vc_dashboard_alerts_view": ("owner", "finance", "gm", "ops_director"),
+    "vc_dashboard_task_ack": ("owner", "finance", "gm", "ops_director"),
+    "vc_dashboard_task_approve": ("owner", "finance", "ops_director"),
 }
 
 

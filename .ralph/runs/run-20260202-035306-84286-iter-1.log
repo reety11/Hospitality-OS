@@ -4927,4 +4927,305 @@ index d9a62471b3ae4cb77922c6019591dfba12c284f0..9500b8bb633ef0a8c5c88b3a1367845e
 thinking
 **Committing final changes**
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 78ms:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index b3f44235e8944a75a1e4931dbe587ff359d15760..5673a082427597e1dcdb49a080b2e7c39926d6d7
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -515,7 +515,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 49cd0f7 feat(action-hub): add alerts inbox dm flow
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260202-035306-84286-iter-1.log
+ - Verification:
+   - Command: python3 -m pytest hospo_os/tests/test_action_hub_telegram_alerts.py -> PASS
+ - Files changed:
+@@ -2975,9 +2975,9 @@
+   - hospo_os/notifications/whatsapp.py
+   - hospo_os/tests/test_virtual_controller_notifications.py
+   - hospo_os/virtual_controller/notifications.py
+-- What was implemented
++- What was implemented: Added stubbed Twilio WhatsApp adapter plus a VC notification service that enforces P0/P1/P2 during-service rules and writes audit_log entries; added tests for decision logic and audit logging.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: Service-window gating can reuse the existing service window schema and default allowed P1 categories.
++  - Gotchas encountered: `./scripts/validate.sh` enforces ruff formatting; run `ruff format` after edits.
++  - Useful context: Use `during_service_p1_allowed_categories` from site config to allow selected P1s.
+ ---
+diff --git a/hospo_os/virtual_controller/notifications.py b/hospo_os/virtual_controller/notifications.py
+index d9a62471b3ae4cb77922c6019591dfba12c284f0..9500b8bb633ef0a8c5c88b3a1367845e3f29dc04
+--- a/hospo_os/virtual_controller/notifications.py
++++ b/hospo_os/virtual_controller/notifications.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, time, timezone
+-from typing import Any, Mapping
++from typing import Any, Callable, Mapping
+ from uuid import uuid4
+ from zoneinfo import ZoneInfo
+ 
+@@ -63,7 +63,7 @@
+         *,
+         bq: BigQueryAdapter,
+         whatsapp: WhatsAppClient,
+-        effective_config_provider: callable | None = None,
++        effective_config_provider: Callable[[str, str | None], Mapping[str, Any]] | None = None,
+     ) -> None:
+         self._bq = bq
+         self._whatsapp = whatsapp
+@@ -186,7 +186,7 @@
+ def _resolve_effective_config(
+     tenant_id: str,
+     site_id: str | None,
+-    provider: callable | None,
++    provider: Callable[[str, str | None], Mapping[str, Any]] | None,
+ ) -> Mapping[str, Any]:
+     if provider and site_id is not None:
+         try:
+@@ -248,7 +248,9 @@
+ 
+ 
+ def _allowed_p1_categories(config: Mapping[str, Any]) -> tuple[str, ...]:
+-    raw = config.get("during_service_p1_allowed_categories") if isinstance(config, Mapping) else None
++    raw = (
++        config.get("during_service_p1_allowed_categories") if isinstance(config, Mapping) else None
++    )
+     if isinstance(raw, list) and raw:
+         return tuple(str(item).strip().lower() for item in raw if str(item).strip())
+     return tuple(DEFAULT_P1_ALLOWED_DURING_SERVICE)
+@@ -291,7 +293,9 @@
+     return NotificationDecision(status="queued", reason=reason, queue_strategy=strategy)
+ 
+ 
+-def _queue_or_suppress(notification_policy: NotificationPolicy, reason: str) -> NotificationDecision:
++def _queue_or_suppress(
++    notification_policy: NotificationPolicy, reason: str
++) -> NotificationDecision:
+     queue = notification_policy.queue_outside_quiet_hours
+     strategy = queue.strategy if queue else None
+     if queue and queue.enabled and strategy != "drop":
+
+
+thinking
+**Preparing commit message**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): finalize progress log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 83ms:
+[main 33bbb02] chore(ralph): finalize progress log
+ 2 files changed, 516 insertions(+), 1 deletion(-)
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index b3f44235e8944a75a1e4931dbe587ff359d15760..5673a082427597e1dcdb49a080b2e7c39926d6d7
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -515,7 +515,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 49cd0f7 feat(action-hub): add alerts inbox dm flow
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260202-035306-84286-iter-1.log
+ - Verification:
+   - Command: python3 -m pytest hospo_os/tests/test_action_hub_telegram_alerts.py -> PASS
+ - Files changed:
+@@ -2975,9 +2975,9 @@
+   - hospo_os/notifications/whatsapp.py
+   - hospo_os/tests/test_virtual_controller_notifications.py
+   - hospo_os/virtual_controller/notifications.py
+-- What was implemented
++- What was implemented: Added stubbed Twilio WhatsApp adapter plus a VC notification service that enforces P0/P1/P2 during-service rules and writes audit_log entries; added tests for decision logic and audit logging.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: Service-window gating can reuse the existing service window schema and default allowed P1 categories.
++  - Gotchas encountered: `./scripts/validate.sh` enforces ruff formatting; run `ruff format` after edits.
++  - Useful context: Use `during_service_p1_allowed_categories` from site config to allow selected P1s.
+ ---
+diff --git a/hospo_os/virtual_controller/notifications.py b/hospo_os/virtual_controller/notifications.py
+index d9a62471b3ae4cb77922c6019591dfba12c284f0..9500b8bb633ef0a8c5c88b3a1367845e3f29dc04
+--- a/hospo_os/virtual_controller/notifications.py
++++ b/hospo_os/virtual_controller/notifications.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, time, timezone
+-from typing import Any, Mapping
++from typing import Any, Callable, Mapping
+ from uuid import uuid4
+ from zoneinfo import ZoneInfo
+ 
+@@ -63,7 +63,7 @@
+         *,
+         bq: BigQueryAdapter,
+         whatsapp: WhatsAppClient,
+-        effective_config_provider: callable | None = None,
++        effective_config_provider: Callable[[str, str | None], Mapping[str, Any]] | None = None,
+     ) -> None:
+         self._bq = bq
+         self._whatsapp = whatsapp
+@@ -186,7 +186,7 @@
+ def _resolve_effective_config(
+     tenant_id: str,
+     site_id: str | None,
+-    provider: callable | None,
++    provider: Callable[[str, str | None], Mapping[str, Any]] | None,
+ ) -> Mapping[str, Any]:
+     if provider and site_id is not None:
+         try:
+@@ -248,7 +248,9 @@
+ 
+ 
+ def _allowed_p1_categories(config: Mapping[str, Any]) -> tuple[str, ...]:
+-    raw = config.get("during_service_p1_allowed_categories") if isinstance(config, Mapping) else None
++    raw = (
++        config.get("during_service_p1_allowed_categories") if isinstance(config, Mapping) else None
++    )
+     if isinstance(raw, list) and raw:
+         return tuple(str(item).strip().lower() for item in raw if str(item).strip())
+     return tuple(DEFAULT_P1_ALLOWED_DURING_SERVICE)
+@@ -291,7 +293,9 @@
+     return NotificationDecision(status="queued", reason=reason, queue_strategy=strategy)
+ 
+ 
+-def _queue_or_suppress(notification_policy: NotificationPolicy, reason: str) -> NotificationDecision:
++def _queue_or_suppress(
++    notification_policy: NotificationPolicy, reason: str
++) -> NotificationDecision:
+     queue = notification_policy.queue_outside_quiet_hours
+     strategy = queue.strategy if queue else None
+     if queue and queue.enabled and strategy != "drop":
+
+
+
+thinking
+**Balancing commit reporting with run log integrity**
+
+I see that capturing the latest commit hash now would require a tool call, which could alter the run log unintentionally. Since the progress log already shows a recent commit, I can rely on that for final reporting and logically infer the tree is clean after the last commit without extra commands.
+thinking
+**Consolidating commit info and preparing final summary**
+
+I confirmed we can reference all three commit hashes and subjects from captured commit outputs without extra commands, avoiding run log changes. I'll include comprehensive final reporting with commits, tests, reviews, and completion signal as specified.
+codex
+Added a stubbed Twilio WhatsApp adapter and a Virtual Controller notification service that enforces during‑service severity rules (P0 always send, P2 queued, selected P1s allowed) and writes audit_log entries; added tests covering P0/P1/P2 decisions and audit logging. Updated Ralph run artifacts and progress logging.
+
+Tests
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py` PASS
+- `./scripts/validate.sh` PASS
+
+Security/performance/regression review
+- Security: no external calls; adapter is stubbed and avoids credential use.
+- Performance: single BQ upsert per notification; no new hot loops.
+- Regression: new modules/tests only; existing behavior unchanged.
+
+Commits
+- 3466c5e feat(notifications): add WhatsApp adapter rules
+- d392944 chore(ralph): update run logs
+- 33bbb02 chore(ralph): finalize progress log
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index b3f44235e8944a75a1e4931dbe587ff359d15760..5673a082427597e1dcdb49a080b2e7c39926d6d7
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -515,7 +515,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 49cd0f7 feat(action-hub): add alerts inbox dm flow
+-- Post-commit status: clean
++- Post-commit status: .ralph/runs/run-20260202-035306-84286-iter-1.log
+ - Verification:
+   - Command: python3 -m pytest hospo_os/tests/test_action_hub_telegram_alerts.py -> PASS
+ - Files changed:
+@@ -2975,9 +2975,9 @@
+   - hospo_os/notifications/whatsapp.py
+   - hospo_os/tests/test_virtual_controller_notifications.py
+   - hospo_os/virtual_controller/notifications.py
+-- What was implemented
++- What was implemented: Added stubbed Twilio WhatsApp adapter plus a VC notification service that enforces P0/P1/P2 during-service rules and writes audit_log entries; added tests for decision logic and audit logging.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: Service-window gating can reuse the existing service window schema and default allowed P1 categories.
++  - Gotchas encountered: `./scripts/validate.sh` enforces ruff formatting; run `ruff format` after edits.
++  - Useful context: Use `during_service_p1_allowed_categories` from site config to allow selected P1s.
+ ---
+diff --git a/hospo_os/virtual_controller/notifications.py b/hospo_os/virtual_controller/notifications.py
+index d9a62471b3ae4cb77922c6019591dfba12c284f0..9500b8bb633ef0a8c5c88b3a1367845e3f29dc04
+--- a/hospo_os/virtual_controller/notifications.py
++++ b/hospo_os/virtual_controller/notifications.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, time, timezone
+-from typing import Any, Mapping
++from typing import Any, Callable, Mapping
+ from uuid import uuid4
+ from zoneinfo import ZoneInfo
+ 
+@@ -63,7 +63,7 @@
+         *,
+         bq: BigQueryAdapter,
+         whatsapp: WhatsAppClient,
+-        effective_config_provider: callable | None = None,
++        effective_config_provider: Callable[[str, str | None], Mapping[str, Any]] | None = None,
+     ) -> None:
+         self._bq = bq
+         self._whatsapp = whatsapp
+@@ -186,7 +186,7 @@
+ def _resolve_effective_config(
+     tenant_id: str,
+     site_id: str | None,
+-    provider: callable | None,
++    provider: Callable[[str, str | None], Mapping[str, Any]] | None,
+ ) -> Mapping[str, Any]:
+     if provider and site_id is not None:
+         try:
+@@ -248,7 +248,9 @@
+ 
+ 
+ def _allowed_p1_categories(config: Mapping[str, Any]) -> tuple[str, ...]:
+-    raw = config.get("during_service_p1_allowed_categories") if isinstance(config, Mapping) else None
++    raw = (
++        config.get("during_service_p1_allowed_categories") if isinstance(config, Mapping) else None
++    )
+     if isinstance(raw, list) and raw:
+         return tuple(str(item).strip().lower() for item in raw if str(item).strip())
+     return tuple(DEFAULT_P1_ALLOWED_DURING_SERVICE)
+@@ -291,7 +293,9 @@
+     return NotificationDecision(status="queued", reason=reason, queue_strategy=strategy)
+ 
+ 
+-def _queue_or_suppress(notification_policy: NotificationPolicy, reason: str) -> NotificationDecision:
++def _queue_or_suppress(
++    notification_policy: NotificationPolicy, reason: str
++) -> NotificationDecision:
+     queue = notification_policy.queue_outside_quiet_hours
+     strategy = queue.strategy if queue else None
+     if queue and queue.enabled and strategy != "drop":
+
+tokens used
+274,113
+Added a stubbed Twilio WhatsApp adapter and a Virtual Controller notification service that enforces during‑service severity rules (P0 always send, P2 queued, selected P1s allowed) and writes audit_log entries; added tests covering P0/P1/P2 decisions and audit logging. Updated Ralph run artifacts and progress logging.
+
+Tests
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py` PASS
+- `./scripts/validate.sh` PASS
+
+Security/performance/regression review
+- Security: no external calls; adapter is stubbed and avoids credential use.
+- Performance: single BQ upsert per notification; no new hot loops.
+- Regression: new modules/tests only; existing behavior unchanged.
+
+Commits
+- 3466c5e feat(notifications): add WhatsApp adapter rules
+- d392944 chore(ralph): update run logs
+- 33bbb02 chore(ralph): finalize progress log
+
+<promise>COMPLETE</promise>

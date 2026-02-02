@@ -1,5 +1,5 @@
-from datetime import date
-from typing import Any, Mapping
+from datetime import date, datetime, timezone
+from typing import Any, Callable, Mapping
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse
@@ -16,7 +16,7 @@ from hospo_os.action_hub.telegram_inbound import (
     build_default_telegram_handler,
 )
 from hospo_os.auth.identity import IdentityStore
-from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed
+from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed, normalize_role
 from hospo_os.cadence_engine.booking_pace import InMemoryBookingSnapshotStore
 from hospo_os.cadence_engine.config import get_effective_cadence_config
 from hospo_os.cadence_engine.forecast_ui import render_forecast_page
@@ -68,6 +68,14 @@ from hospo_os.virtual_controller.controller_packs import (
     PACK_TYPES,
     ControllerPackService,
     build_default_controller_pack_service,
+)
+from hospo_os.virtual_controller.dashboard import (
+    VirtualControllerDashboardService,
+    apply_document_access,
+    build_default_dashboard_service,
+    coerce_alert_row,
+    coerce_task_row,
+    scrub_evidence_bundle,
 )
 from hospo_os.virtual_controller.email_ingest import (
     InboundEmailAttachment,
@@ -123,6 +131,7 @@ def create_app(
     manual_upload_service: ManualUploadIngestService | None = None,
     category_override_service: CategoryOverrideService | None = None,
     controller_pack_service: ControllerPackService | None = None,
+    dashboard_service: VirtualControllerDashboardService | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Hospo-OS", version="0.1.0")
     handler = telegram_handler or build_default_telegram_handler()
@@ -193,6 +202,8 @@ def create_app(
         controller_pack_service or build_default_controller_pack_service()
     )
     app.state.controller_pack_service = resolved_controller_pack_service
+    resolved_dashboard_service = dashboard_service or build_default_dashboard_service()
+    app.state.vc_dashboard_service = resolved_dashboard_service
     onboarding_telegram = getattr(handler, "_onboarding_service", None)
     onboarding_mapping = getattr(onboarding_telegram, "_xero_mapping", None)
     clarification_store = getattr(onboarding_mapping, "_clarifications", None)
@@ -403,6 +414,128 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         return user
 
+    def _require_vc_dashboard_user(actor_id: str | None, tenant_id: str) -> UserContext:
+        if not actor_id:
+            raise HTTPException(status_code=401, detail="Missing actor_id")
+        identity_store = getattr(app.state.telegram_handler, "_identity_store", None)
+        if identity_store is None:
+            raise HTTPException(status_code=503, detail="Identity store unavailable")
+        binding = identity_store.lookup_binding(tenant_id, actor_id)
+        if not binding or not binding.active:
+            raise HTTPException(status_code=403, detail="Forbidden")
+        return UserContext(
+            tenant_id=binding.tenant_id,
+            user_id=binding.hospo_user_id,
+            roles=binding.roles,
+            site_ids=binding.site_ids,
+            active=binding.active,
+        )
+
+    def _role_set(user: UserContext) -> set[str]:
+        return {normalize_role(role) for role in user.roles}
+
+    def _require_dashboard_action(action: str, user: UserContext) -> None:
+        try:
+            assert_role_allowed(action, user)
+        except RBACError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    def _resolve_site_filter(
+        user: UserContext,
+        site_id: str | None,
+    ) -> tuple[str, ...] | None:
+        roles = _role_set(user)
+        is_tenant = bool(roles & {"owner", "finance", "ops_director"})
+        if is_tenant:
+            return (site_id,) if site_id else None
+        if "gm" in roles:
+            allowed_sites = tuple(site for site in user.site_ids if site)
+            if site_id:
+                if site_id not in allowed_sites:
+                    raise HTTPException(status_code=403, detail="Forbidden")
+                return (site_id,)
+            return allowed_sites
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    def _resolve_config_site_id(user: UserContext, site_id: str | None) -> str | None:
+        if site_id:
+            return site_id
+        for candidate in user.site_ids:
+            if candidate:
+                return candidate
+        return None
+
+    def _allow_financial_pdfs(user: UserContext, config: Mapping[str, Any]) -> bool:
+        roles = _role_set(user)
+        if roles & {"owner", "finance"}:
+            return True
+        if "gm" in roles and bool(config.get("allow_gm_view_financial_pdfs", False)):
+            return True
+        return False
+
+    def _parse_filter_list(value: str | None) -> list[str] | None:
+        if not value:
+            return None
+        items = [part.strip() for part in value.split(",")]
+        cleaned = [item for item in items if item]
+        return cleaned or None
+
+    def _require_task_site_access(user: UserContext, task_site_id: str | None) -> None:
+        roles = _role_set(user)
+        if roles & {"owner", "finance", "ops_director"}:
+            return
+        if "gm" in roles and task_site_id and task_site_id in user.site_ids:
+            return
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    def _require_task_role(user: UserContext, assigned_role: str | None) -> None:
+        if not assigned_role:
+            return
+        roles = _role_set(user)
+        if roles & {"owner", "finance", "ops_director"}:
+            return
+        if normalize_role(assigned_role) not in roles:
+            raise HTTPException(status_code=403, detail="Forbidden")
+
+    def _require_task_approval_access(user: UserContext, approver_roles: list[str] | None) -> None:
+        roles = _role_set(user)
+        if approver_roles:
+            allowed = {normalize_role(role) for role in approver_roles}
+            if roles & allowed:
+                return
+            raise HTTPException(status_code=403, detail="Forbidden")
+        if roles & {"owner", "finance", "ops_director"}:
+            return
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    def _sanitize_task_payload(
+        task: Mapping[str, Any],
+        *,
+        allow_financial: bool,
+        signed_url_provider: Callable[[str], str] | None,
+    ) -> dict[str, Any]:
+        payload = coerce_task_row(task)
+        payload["evidence_bundle"] = scrub_evidence_bundle(
+            payload.get("evidence_bundle"),
+            allow_financial=allow_financial,
+            signed_url_provider=signed_url_provider,
+        )
+        return payload
+
+    def _sanitize_alert_payload(
+        alert: Mapping[str, Any],
+        *,
+        allow_financial: bool,
+        signed_url_provider: Callable[[str], str] | None,
+    ) -> dict[str, Any]:
+        payload = coerce_alert_row(alert)
+        payload["evidence_bundle"] = scrub_evidence_bundle(
+            payload.get("evidence_bundle"),
+            allow_financial=allow_financial,
+            signed_url_provider=signed_url_provider,
+        )
+        return payload
+
     def _is_pdf(content_type: str | None, file_name: str | None) -> bool:
         if content_type and content_type.lower() == "application/pdf":
             return True
@@ -574,6 +707,241 @@ def create_app(
             return {"pack": pack.as_dict()}
         packs = service.list_latest_packs(tenant_id=tenant_id, site_id=site_id, limit=6)
         return {"packs": [pack.as_dict() for pack in packs]}
+
+    @app.get("/dashboard/virtual-controller/invoices")
+    def vc_dashboard_invoices(
+        tenant_id: str,
+        actor_id: str,
+        site_id: str | None = None,
+        limit: int | None = None,
+    ) -> dict:
+        user = _require_vc_dashboard_user(actor_id, tenant_id)
+        _require_dashboard_action("vc_dashboard_invoices_view", user)
+        service = app.state.vc_dashboard_service
+        config_site_id = _resolve_config_site_id(user, site_id)
+        config = service.resolve_effective_config(tenant_id, config_site_id)
+        allow_pdfs = _allow_financial_pdfs(user, config)
+        ttl_seconds = service.signed_url_ttl_seconds(config)
+
+        def _signed_url(uri: str) -> str:
+            return service.signed_url(uri, ttl_seconds)
+
+        invoices = [
+            apply_document_access(
+                invoice,
+                gcs_field="evidence_gcs_uri",
+                allow_financial=allow_pdfs,
+                signed_url_provider=_signed_url if allow_pdfs else None,
+            )
+            for invoice in service.list_invoices(tenant_id=tenant_id, limit=limit)
+        ]
+        return {"invoices": invoices}
+
+    @app.get("/dashboard/virtual-controller/invoices/{invoice_id}/lines")
+    def vc_dashboard_invoice_lines(
+        invoice_id: str,
+        tenant_id: str,
+        actor_id: str,
+        limit: int | None = None,
+    ) -> dict:
+        user = _require_vc_dashboard_user(actor_id, tenant_id)
+        _require_dashboard_action("vc_dashboard_invoice_lines_view", user)
+        service = app.state.vc_dashboard_service
+        lines = service.list_invoice_lines(
+            tenant_id=tenant_id,
+            invoice_id=invoice_id,
+            limit=limit,
+        )
+        return {"invoice_id": invoice_id, "lines": lines}
+
+    @app.get("/dashboard/virtual-controller/statements")
+    def vc_dashboard_statements(
+        tenant_id: str,
+        actor_id: str,
+        site_id: str | None = None,
+        limit: int | None = None,
+    ) -> dict:
+        user = _require_vc_dashboard_user(actor_id, tenant_id)
+        _require_dashboard_action("vc_dashboard_statements_view", user)
+        service = app.state.vc_dashboard_service
+        config_site_id = _resolve_config_site_id(user, site_id)
+        config = service.resolve_effective_config(tenant_id, config_site_id)
+        allow_pdfs = _allow_financial_pdfs(user, config)
+        ttl_seconds = service.signed_url_ttl_seconds(config)
+
+        def _signed_url(uri: str) -> str:
+            return service.signed_url(uri, ttl_seconds)
+
+        statements = [
+            apply_document_access(
+                statement,
+                gcs_field="gcs_uri",
+                allow_financial=allow_pdfs,
+                signed_url_provider=_signed_url if allow_pdfs else None,
+            )
+            for statement in service.list_statements(tenant_id=tenant_id, limit=limit)
+        ]
+        return {"statements": statements}
+
+    @app.get("/dashboard/virtual-controller/statements/{statement_document_id}/refs")
+    def vc_dashboard_statement_refs(
+        statement_document_id: str,
+        tenant_id: str,
+        actor_id: str,
+        site_id: str | None = None,
+        limit: int | None = None,
+    ) -> dict:
+        user = _require_vc_dashboard_user(actor_id, tenant_id)
+        _require_dashboard_action("vc_dashboard_statement_refs_view", user)
+        service = app.state.vc_dashboard_service
+        config_site_id = _resolve_config_site_id(user, site_id)
+        config = service.resolve_effective_config(tenant_id, config_site_id)
+        allow_pdfs = _allow_financial_pdfs(user, config)
+        ttl_seconds = service.signed_url_ttl_seconds(config)
+
+        def _signed_url(uri: str) -> str:
+            return service.signed_url(uri, ttl_seconds)
+
+        refs = [
+            apply_document_access(
+                ref,
+                gcs_field="evidence_gcs_uri",
+                allow_financial=allow_pdfs,
+                signed_url_provider=_signed_url if allow_pdfs else None,
+            )
+            for ref in service.list_statement_refs(
+                tenant_id=tenant_id,
+                statement_document_id=statement_document_id,
+                limit=limit,
+            )
+        ]
+        return {"statement_document_id": statement_document_id, "refs": refs}
+
+    @app.get("/dashboard/virtual-controller/tasks")
+    def vc_dashboard_tasks(
+        tenant_id: str,
+        actor_id: str,
+        site_id: str | None = None,
+        status: str | None = None,
+        limit: int | None = None,
+    ) -> dict:
+        user = _require_vc_dashboard_user(actor_id, tenant_id)
+        _require_dashboard_action("vc_dashboard_tasks_view", user)
+        service = app.state.vc_dashboard_service
+        site_ids = _resolve_site_filter(user, site_id)
+        if site_ids is not None and not site_ids:
+            return {"tasks": []}
+        statuses = _parse_filter_list(status)
+        config_site_id = _resolve_config_site_id(user, site_id)
+        config = service.resolve_effective_config(tenant_id, config_site_id)
+        allow_pdfs = _allow_financial_pdfs(user, config)
+        ttl_seconds = service.signed_url_ttl_seconds(config)
+
+        def _signed_url(uri: str) -> str:
+            return service.signed_url(uri, ttl_seconds)
+
+        tasks = [
+            _sanitize_task_payload(
+                task,
+                allow_financial=allow_pdfs,
+                signed_url_provider=_signed_url if allow_pdfs else None,
+            )
+            for task in service.list_tasks(
+                tenant_id=tenant_id,
+                site_ids=site_ids,
+                statuses=statuses,
+                limit=limit,
+            )
+        ]
+        return {"tasks": tasks}
+
+    @app.get("/dashboard/virtual-controller/alerts")
+    def vc_dashboard_alerts(
+        tenant_id: str,
+        actor_id: str,
+        site_id: str | None = None,
+        severity: str | None = None,
+        limit: int | None = None,
+    ) -> dict:
+        user = _require_vc_dashboard_user(actor_id, tenant_id)
+        _require_dashboard_action("vc_dashboard_alerts_view", user)
+        service = app.state.vc_dashboard_service
+        site_ids = _resolve_site_filter(user, site_id)
+        if site_ids is not None and not site_ids:
+            return {"alerts": []}
+        severities = _parse_filter_list(severity)
+        config_site_id = _resolve_config_site_id(user, site_id)
+        config = service.resolve_effective_config(tenant_id, config_site_id)
+        allow_pdfs = _allow_financial_pdfs(user, config)
+        ttl_seconds = service.signed_url_ttl_seconds(config)
+
+        def _signed_url(uri: str) -> str:
+            return service.signed_url(uri, ttl_seconds)
+
+        alerts = [
+            _sanitize_alert_payload(
+                alert,
+                allow_financial=allow_pdfs,
+                signed_url_provider=_signed_url if allow_pdfs else None,
+            )
+            for alert in service.list_alerts(
+                tenant_id=tenant_id,
+                site_ids=site_ids,
+                severities=severities,
+                limit=limit,
+            )
+        ]
+        return {"alerts": alerts}
+
+    @app.post("/dashboard/virtual-controller/tasks/{task_id}/ack")
+    def vc_dashboard_task_ack(
+        task_id: str,
+        tenant_id: str,
+        actor_id: str,
+    ) -> dict:
+        user = _require_vc_dashboard_user(actor_id, tenant_id)
+        _require_dashboard_action("vc_dashboard_task_ack", user)
+        service = app.state.vc_dashboard_service
+        task = service.get_task(tenant_id=tenant_id, task_id=task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        _require_task_site_access(user, task.get("site_id"))
+        _require_task_role(user, task.get("assigned_role"))
+        current_status = str(task.get("status") or "")
+        updated_status = current_status
+        if current_status == "open":
+            updated_status = "in_progress"
+            service.update_task_status(
+                tenant_id=tenant_id,
+                task_id=task_id,
+                status=updated_status,
+                updated_at=datetime.now(timezone.utc),
+            )
+        return {"task_id": task_id, "status": updated_status, "acknowledged": True}
+
+    @app.post("/dashboard/virtual-controller/tasks/{task_id}/approve")
+    def vc_dashboard_task_approve(
+        task_id: str,
+        tenant_id: str,
+        actor_id: str,
+    ) -> dict:
+        user = _require_vc_dashboard_user(actor_id, tenant_id)
+        _require_dashboard_action("vc_dashboard_task_approve", user)
+        service = app.state.vc_dashboard_service
+        task = service.get_task(tenant_id=tenant_id, task_id=task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        _require_task_site_access(user, task.get("site_id"))
+        _require_task_approval_access(user, coerce_task_row(task).get("approver_roles"))
+        updated_status = "resolved"
+        service.update_task_status(
+            tenant_id=tenant_id,
+            task_id=task_id,
+            status=updated_status,
+            updated_at=datetime.now(timezone.utc),
+            approval_required=False,
+        )
+        return {"task_id": task_id, "status": updated_status, "approved": True}
 
     @app.get("/action_hub/metrics")
     def action_hub_metrics(tenant_id: str, site_id: str | None = None) -> dict:
