@@ -8,6 +8,28 @@ LINE_CATEGORY_PREDICTOR = "deterministic"
 LINE_CATEGORY_PREDICTOR_VERSION = "v1"
 FALLBACK_CATEGORY_ID = "other"
 FALLBACK_CONFIDENCE = 0.2
+OVERRIDE_PREDICTOR = "override"
+OVERRIDE_PREDICTOR_VERSION = "v1"
+OVERRIDE_CONFIDENCE = 0.98
+OVERRIDE_MAX_KEYWORDS = 4
+OVERRIDE_STOPWORDS = {
+    "and",
+    "for",
+    "the",
+    "with",
+    "from",
+    "invoice",
+    "item",
+    "items",
+    "service",
+    "services",
+    "charge",
+    "charges",
+    "fee",
+    "fees",
+    "ltd",
+    "limited",
+}
 
 
 @dataclass(frozen=True)
@@ -34,6 +56,14 @@ class LineCategoryPrediction:
     reason_codes: tuple[str, ...]
     predictor: str
     predictor_version: str
+
+
+@dataclass(frozen=True)
+class CategoryOverrideRule:
+    supplier_key: str
+    keyword: str
+    category_id: str
+    confidence: float
 
 
 OVERHEAD_TAXONOMY: tuple[CategoryDefinition, ...] = (
@@ -533,6 +563,7 @@ class DeterministicLineCategorizer:
     def predict_line(
         self,
         *,
+        tenant_id: str | None = None,
         supplier_key: str | None,
         line_description: str | None,
     ) -> LineCategoryPrediction:
@@ -570,6 +601,125 @@ class DeterministicLineCategorizer:
             predictor=self.predictor,
             predictor_version=self.predictor_version,
         )
+
+
+class CategoryOverrideStore:
+    def __init__(
+        self,
+        *,
+        max_keywords: int = OVERRIDE_MAX_KEYWORDS,
+        confidence: float = OVERRIDE_CONFIDENCE,
+    ) -> None:
+        self._rules: dict[str, dict[str, dict[str, CategoryOverrideRule]]] = {}
+        self._max_keywords = max_keywords
+        self._confidence = confidence
+
+    def learn_override(
+        self,
+        *,
+        tenant_id: str | None,
+        supplier_key: str | None,
+        line_description: str | None,
+        category_id: str,
+    ) -> tuple[str, ...]:
+        tenant_key = _normalize_tenant_id(tenant_id)
+        if not tenant_key:
+            return ()
+        supplier_text = _normalize_text(supplier_key)
+        if not supplier_text:
+            return ()
+        keywords = _extract_override_keywords(
+            line_description,
+            max_keywords=self._max_keywords,
+        )
+        if not keywords:
+            return ()
+        tenant_bucket = self._rules.setdefault(tenant_key, {})
+        bucket = tenant_bucket.setdefault(supplier_text, {})
+        for keyword in keywords:
+            bucket[keyword] = CategoryOverrideRule(
+                supplier_key=supplier_text,
+                keyword=keyword,
+                category_id=category_id,
+                confidence=self._confidence,
+            )
+        return keywords
+
+    def match_override(
+        self,
+        *,
+        tenant_id: str | None,
+        supplier_key: str | None,
+        line_description: str | None,
+    ) -> LineCategoryPrediction | None:
+        tenant_key = _normalize_tenant_id(tenant_id)
+        if not tenant_key:
+            return None
+        supplier_text = _normalize_text(supplier_key)
+        line_text = _normalize_text(line_description)
+        if not supplier_text or not line_text:
+            return None
+        tenant_bucket = self._rules.get(tenant_key)
+        if not tenant_bucket:
+            return None
+        rules = tenant_bucket.get(supplier_text)
+        if not rules:
+            return None
+        padded = f" {line_text} "
+        matches = [rule for keyword, rule in rules.items() if f" {keyword} " in padded]
+        if not matches:
+            return None
+        best = max(matches, key=lambda rule: len(rule.keyword))
+        reason_codes = (
+            "override:learned",
+            f"override_keyword:{best.keyword}",
+            f"override_supplier:{supplier_text}",
+        )
+        return LineCategoryPrediction(
+            category_id=best.category_id,
+            confidence=best.confidence,
+            reason_codes=reason_codes,
+            predictor=OVERRIDE_PREDICTOR,
+            predictor_version=OVERRIDE_PREDICTOR_VERSION,
+        )
+
+
+class OverrideAwareLineCategorizer:
+    def __init__(
+        self,
+        *,
+        base: DeterministicLineCategorizer | None = None,
+        override_store: CategoryOverrideStore | None = None,
+    ) -> None:
+        self._base = base or DeterministicLineCategorizer()
+        self._override_store = override_store or DEFAULT_OVERRIDE_STORE
+
+    @property
+    def override_store(self) -> CategoryOverrideStore:
+        return self._override_store
+
+    def predict_line(
+        self,
+        *,
+        tenant_id: str | None = None,
+        supplier_key: str | None,
+        line_description: str | None,
+    ) -> LineCategoryPrediction:
+        override = self._override_store.match_override(
+            tenant_id=tenant_id,
+            supplier_key=supplier_key,
+            line_description=line_description,
+        )
+        if override is not None:
+            return override
+        return self._base.predict_line(
+            tenant_id=tenant_id,
+            supplier_key=supplier_key,
+            line_description=line_description,
+        )
+
+
+DEFAULT_OVERRIDE_STORE = CategoryOverrideStore()
 
 
 @dataclass(frozen=True)
@@ -621,6 +771,32 @@ def _normalize_text(text: str | None) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+def _normalize_tenant_id(tenant_id: str | None) -> str:
+    if not tenant_id:
+        return ""
+    return tenant_id.strip()
+
+
+def _extract_override_keywords(
+    text: str | None,
+    *,
+    max_keywords: int,
+) -> tuple[str, ...]:
+    normalized = _normalize_text(text)
+    if not normalized:
+        return ()
+    tokens = [
+        token
+        for token in normalized.split()
+        if len(token) >= 3 and not token.isdigit() and token not in OVERRIDE_STOPWORDS
+    ]
+    if not tokens:
+        return ()
+    unique_tokens = list(dict.fromkeys(tokens))
+    ranked = sorted(unique_tokens, key=len, reverse=True)
+    return tuple(ranked[:max_keywords])
+
+
 def _match_keywords(text: str, keywords: Iterable[str]) -> tuple[str, ...]:
     if not text:
         return ()
@@ -630,14 +806,21 @@ def _match_keywords(text: str, keywords: Iterable[str]) -> tuple[str, ...]:
 
 
 __all__ = [
+    "CategoryOverrideRule",
+    "CategoryOverrideStore",
     "CategoryDefinition",
     "CategoryRule",
+    "DEFAULT_OVERRIDE_STORE",
     "DEFAULT_CATEGORY_RULES",
     "DeterministicLineCategorizer",
     "FALLBACK_CATEGORY_ID",
     "FALLBACK_CONFIDENCE",
     "LINE_CATEGORY_PREDICTOR",
     "LINE_CATEGORY_PREDICTOR_VERSION",
+    "OVERRIDE_CONFIDENCE",
+    "OVERRIDE_PREDICTOR",
+    "OVERRIDE_PREDICTOR_VERSION",
+    "OverrideAwareLineCategorizer",
     "LineCategoryPrediction",
     "OVERHEAD_TAXONOMY",
 ]

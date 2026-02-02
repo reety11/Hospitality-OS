@@ -18,8 +18,9 @@ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
 from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
 from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
 from hospo_os.virtual_controller.line_categorization import (
-    DeterministicLineCategorizer,
+    DEFAULT_OVERRIDE_STORE,
     LineCategoryPrediction,
+    OverrideAwareLineCategorizer,
 )
 from hospo_os.virtual_controller.schemas import (
     EventEnvelope,
@@ -178,7 +179,7 @@ class InvoiceExtractionPipeline:
         document_ai: DocumentAiInvoiceParser | None = None,
         gemini: GeminiInvoiceExtractor | None = None,
         settings: InvoiceExtractionSettings | None = None,
-        line_categorizer: DeterministicLineCategorizer | None = None,
+        line_categorizer: OverrideAwareLineCategorizer | None = None,
     ) -> None:
         self._bq = bq
         self._document_store = document_store
@@ -186,7 +187,9 @@ class InvoiceExtractionPipeline:
         self._document_ai = document_ai
         self._gemini = gemini
         self._settings = settings or InvoiceExtractionSettings()
-        self._line_categorizer = line_categorizer or DeterministicLineCategorizer()
+        self._line_categorizer = line_categorizer or OverrideAwareLineCategorizer(
+            override_store=DEFAULT_OVERRIDE_STORE
+        )
 
     def extract(
         self,
@@ -499,7 +502,7 @@ def _build_invoice_lines(
     extraction: ExtractedInvoice,
     invoice_id: str,
     tenant_id: str,
-    line_categorizer: DeterministicLineCategorizer | None = None,
+    line_categorizer: OverrideAwareLineCategorizer | None = None,
     created_at: datetime | None = None,
 ) -> tuple[tuple[InvoiceLine, ...], tuple[dict[str, Any], ...]]:
     lines: list[InvoiceLine] = []
@@ -525,6 +528,7 @@ def _build_invoice_lines(
         )
         if line_categorizer is not None:
             prediction = line_categorizer.predict_line(
+                tenant_id=tenant_id,
                 supplier_key=extraction.supplier_key,
                 line_description=line.line_description,
             )

@@ -57,6 +57,12 @@ from hospo_os.onboarding.status_dashboard import (
     render_onboarding_status_page,
     render_tenant_detail_page,
 )
+from hospo_os.virtual_controller.category_override_ui import render_category_override_page
+from hospo_os.virtual_controller.category_overrides import (
+    CategoryOverrideError,
+    CategoryOverrideService,
+    build_default_category_override_service,
+)
 from hospo_os.virtual_controller.email_ingest import (
     InboundEmailAttachment,
     InboundEmailIngestService,
@@ -109,6 +115,7 @@ def create_app(
     gate_runner: CleanroomGateRunner | None = None,
     email_ingest_service: InboundEmailIngestService | None = None,
     manual_upload_service: ManualUploadIngestService | None = None,
+    category_override_service: CategoryOverrideService | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Hospo-OS", version="0.1.0")
     handler = telegram_handler or build_default_telegram_handler()
@@ -171,6 +178,10 @@ def create_app(
     app.state.email_ingest_service = resolved_email_ingest_service
     resolved_manual_upload_service = manual_upload_service or build_default_manual_upload_service()
     app.state.manual_upload_service = resolved_manual_upload_service
+    resolved_category_override_service = (
+        category_override_service or build_default_category_override_service()
+    )
+    app.state.category_override_service = resolved_category_override_service
     onboarding_telegram = getattr(handler, "_onboarding_service", None)
     onboarding_mapping = getattr(onboarding_telegram, "_xero_mapping", None)
     clarification_store = getattr(onboarding_mapping, "_clarifications", None)
@@ -359,6 +370,28 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         return user
 
+    def _require_vc_category_override_access(actor_id: str | None, tenant_id: str) -> UserContext:
+        if not actor_id:
+            raise HTTPException(status_code=401, detail="Missing actor_id")
+        identity_store = getattr(app.state.telegram_handler, "_identity_store", None)
+        if identity_store is None:
+            raise HTTPException(status_code=503, detail="Identity store unavailable")
+        binding = identity_store.lookup_binding(tenant_id, actor_id)
+        if not binding:
+            raise HTTPException(status_code=403, detail="Forbidden")
+        user = UserContext(
+            tenant_id=binding.tenant_id,
+            user_id=binding.hospo_user_id,
+            roles=binding.roles,
+            site_ids=binding.site_ids,
+            active=binding.active,
+        )
+        try:
+            assert_role_allowed("invoice_category_override", user)
+        except RBACError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return user
+
     def _is_pdf(content_type: str | None, file_name: str | None) -> bool:
         if content_type and content_type.lower() == "application/pdf":
             return True
@@ -419,6 +452,40 @@ def create_app(
                 correlation_id=correlation_id,
             )
         except ManualUploadError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return result.as_dict()
+
+    @app.get("/virtual-controller/category-override", response_class=HTMLResponse)
+    def category_override_page() -> HTMLResponse:
+        return HTMLResponse(render_category_override_page())
+
+    @app.post("/virtual-controller/category-override")
+    async def category_override_endpoint(request: Request) -> dict:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Payload must be a JSON object")
+        tenant_id = _require_str(payload, "tenant_id")
+        actor_id = _require_str(payload, "actor_id")
+        invoice_id = _require_str(payload, "invoice_id")
+        line_id = _require_str(payload, "line_id")
+        supplier_key = _require_str(payload, "supplier_key")
+        line_description = _require_str(payload, "line_description")
+        category_id = _require_str(payload, "category_id")
+        override_reason = _optional_str(payload.get("override_reason"))
+        _require_vc_category_override_access(actor_id, tenant_id)
+        service = app.state.category_override_service
+        try:
+            result = service.apply_override(
+                tenant_id=tenant_id,
+                invoice_id=invoice_id,
+                line_id=line_id,
+                category_id=category_id,
+                actor_id=actor_id,
+                supplier_key=supplier_key,
+                line_description=line_description,
+                override_reason=override_reason,
+            )
+        except CategoryOverrideError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return result.as_dict()
 
