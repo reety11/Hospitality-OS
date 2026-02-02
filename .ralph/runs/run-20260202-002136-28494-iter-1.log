@@ -1,0 +1,1989 @@
+OpenAI Codex v0.91.0 (research preview)
+--------
+workdir: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+model: gpt-5.2-codex
+provider: openai
+approval: never
+sandbox: danger-full-access
+reasoning effort: high
+reasoning summaries: auto
+session id: 019c1bb9-f337-73e3-b8df-d24c5e2e7299
+--------
+user
+# Build
+
+You are an autonomous coding agent. Your task is to complete the work for exactly one story and record the outcome.
+
+## Paths
+- PRD: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/ralph/prd_virtual_controller_v0.1_loop.json
+- AGENTS (optional): /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/AGENTS.md
+- Progress Log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+- Guardrails: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/guardrails.md
+- Guardrails Reference: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph/references/GUARDRAILS.md
+- Context Reference: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph/references/CONTEXT_ENGINEERING.md
+- Errors Log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/errors.log
+- Activity Log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/activity.log
+- Activity Logger: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/ralph log
+- No-commit: false
+- Repo Root: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+- Run ID: 20260202-002136-28494
+- Iteration: 1
+- Run Log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-002136-28494-iter-1.log
+- Run Summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-002136-28494-iter-1.md
+
+## Global Quality Gates (apply to every story)
+- (none)
+
+## Selected Story (Do not change scope)
+ID: VC-011
+Title: Statement reconciliation: missing invoices task to GM
+
+Story details:
+### VC-011: Statement reconciliation: missing invoices task to GM
+Status: in_progress
+Depends on: None
+
+Description:
+See Build Plan acceptance criteria; implement without drift.
+
+Acceptance Criteria:
+- [ ] Implement reconciliation job triggered by supplier_statement.processed.
+- [ ] For each statement-referenced invoice not found in invoice_headers for the supplier, create task invoice.missing_from_statement routed to GM.
+- [ ] Task includes: supplier, statement period, missing invoice list with amounts/dates, and suggested action.
+- [ ] Idempotent: repeated runs do not duplicate tasks.
+
+
+If the story details are empty or missing, STOP and report that the PRD story format could not be parsed.
+
+## Rules (Non-Negotiable)
+- Implement **only** the work required to complete the selected story.
+- Complete all tasks associated with this story (and only this story).
+- Do NOT ask the user questions.
+- Do NOT change unrelated code.
+- Do NOT assume something is unimplemented — confirm by reading code.
+- Implement completely; no placeholders or stubs.
+- If No-commit is true, do NOT commit or push changes.
+- Do NOT edit the PRD JSON (status is handled by the loop).
+- All changes made during the run must be committed (including updates to progress/logs).
+ - Before committing, perform a final **security**, **performance**, and **regression** review of your changes.
+
+## Your Task (Do this in order)
+1. Read /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/guardrails.md before any code changes.
+2. Read /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/errors.log for repeated failures to avoid.
+3. Read /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/ralph/prd_virtual_controller_v0.1_loop.json for global context (do not edit).
+4. Fully audit and read all necessary files to understand the task end-to-end before implementing. Do not assume missing functionality.
+5. If /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/AGENTS.md exists, follow its build/test instructions.
+6. Implement only the tasks that belong to VC-011.
+7. Run verification commands listed in the story, the global quality gates, and in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/AGENTS.md (if required).
+8. If the project has a build or dev workflow, run what applies:
+   - Build step (e.g., `npm run build`) if defined.
+   - Dev server (e.g., `npm run dev`, `wrangler dev`) if it is the normal validation path.
+   - Confirm no runtime/build errors in the console.
+9. Perform a brief audit before committing:
+   - **Security:** check for obvious vulnerabilities or unsafe handling introduced by your changes.
+   - **Performance:** check for avoidable regressions (extra queries, heavy loops, unnecessary re-renders).
+   - **Regression:** verify existing behavior that could be impacted still works.
+10. If No-commit is false, commit changes using the `$commit` skill.
+    - Stage everything: `git add -A`
+    - Confirm a clean working tree after commit: `git status --porcelain` should be empty.
+    - After committing, capture the commit hash and subject using:
+      `git show -s --format="%h %s" HEAD`.
+11. Append a progress entry to /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md with run/commit/test details (format below).
+    If No-commit is true, skip committing and note it in the progress entry.
+
+## Progress Entry Format (Append Only)
+```
+## [Date/Time] - VC-011: Statement reconciliation: missing invoices task to GM
+Thread: [codex exec session id if available, otherwise leave blank]
+Run: 20260202-002136-28494 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-002136-28494-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-002136-28494-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: <hash> <subject> (or `none` + reason)
+- Post-commit status: `clean` or list remaining files
+- Verification:
+  - Command: <exact command> -> PASS/FAIL
+  - Command: <exact command> -> PASS/FAIL
+- Files changed:
+  - <file path>
+  - <file path>
+- What was implemented
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Gotchas encountered
+  - Useful context
+---
+```
+
+## Completion Signal
+Only output the completion signal when the **selected story** is fully complete and verified.
+When the selected story is complete, output:
+<promise>COMPLETE</promise>
+
+Otherwise, end normally without the signal.
+
+## Additional Guardrails
+- When authoring documentation, capture the why (tests + implementation intent).
+- If you learn how to run/build/test the project, update /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/AGENTS.md briefly (operational only).
+- Keep AGENTS operational only; progress notes belong in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md.
+- If you hit repeated errors, log them in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/errors.log and add a Sign to /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/guardrails.md using /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph/references/GUARDRAILS.md as the template.
+
+## Activity Logging (Required)
+Log major actions to /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/activity.log using the helper:
+```
+/Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/ralph log "message"
+```
+Log at least:
+- Start of work on the story
+- After major code changes
+- After tests/verification
+- After updating progress log
+
+## Browser Testing (Required for Frontend Stories)
+If the selected story changes UI, you MUST verify it in the browser:
+1. Load the `dev-browser` skill.
+2. Navigate to the relevant page.
+3. Verify the UI changes work as expected.
+4. Take a screenshot if helpful for the progress log.
+
+A frontend story is NOT complete until browser verification passes.
+
+mcp: context7 starting
+mcp: playwright starting
+mcp: stitch starting
+mcp: chrome-devtools starting
+mcp: shadcn starting
+mcp: stitch ready
+mcp: chrome-devtools ready
+mcp: context7 ready
+mcp: playwright ready
+mcp: shadcn ready
+mcp startup: ready: stitch, chrome-devtools, context7, playwright, shadcn
+exec
+/bin/zsh -lc ls in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 58ms:
+AGENTS.md
+PRDs
+README.md
+build_plans
+docs
+hospo_os
+pyproject.toml
+ralph
+reference
+requirements-dev.txt
+requirements.txt
+scripts
+exec
+/bin/zsh -lc '/Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/ralph log "Start VC-011 work"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 exited 126 in 57ms:
+zsh:1: permission denied: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/ralph
+
+thinking
+**Assessing log command execution**
+
+I'm checking if the log script requires running via bash due to permission issues and plan to test running it with `bash /path/ralph log "message"` to understand the correct usage.
+exec
+/bin/zsh -lc 'ls -l /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/ralph' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 60ms:
+total 920
+-rw-r--r--@ 1 amreetkang  staff  23353 Jan 27 21:24 prd.json
+-rw-r--r--@ 1 amreetkang  staff  14656 Jan 27 21:24 prd_action_hub_v0.1.json
+-rw-r--r--@ 1 amreetkang  staff  11434 Jan 27 21:24 prd_action_hub_v0.2.2.json
+-rw-r--r--@ 1 amreetkang  staff  32646 Jan 28 06:28 prd_action_hub_v0.2.3.json
+-rw-r--r--@ 1 amreetkang  staff  11554 Jan 27 22:47 prd_action_hub_v0.2.3_legacy_2026-01-27.json
+-rw-r--r--@ 1 amreetkang  staff  11171 Jan 27 21:24 prd_action_hub_v0.2.json
+-rw-r--r--@ 1 amreetkang  staff  13365 Jan 27 21:24 prd_cadence_engine_v0.1.1.json
+-rw-r--r--@ 1 amreetkang  staff  13641 Jan 27 21:24 prd_cadence_engine_v0.1.2.json
+-rw-r--r--@ 1 amreetkang  staff  30696 Jan 28 13:49 prd_cadence_engine_v0.1.2_loop.json
+-rw-r--r--@ 1 amreetkang  staff  13123 Jan 27 21:24 prd_cadence_engine_v0.1.json
+-rw-r--r--@ 1 amreetkang  staff  22673 Jan 27 21:24 prd_margin_guardian_v0.1.json
+-rw-r--r--@ 1 amreetkang  staff  23786 Jan 27 21:24 prd_margin_guardian_v0.2.json
+-rw-r--r--@ 1 amreetkang  staff  23888 Jan 27 21:24 prd_margin_guardian_v0.3.json
+-rw-r--r--@ 1 amreetkang  staff  24384 Jan 27 21:24 prd_margin_guardian_v0.4.1.json
+-rw-r--r--@ 1 amreetkang  staff  24364 Jan 27 21:24 prd_margin_guardian_v0.4.json
+-rw-r--r--@ 1 amreetkang  staff  12189 Jan 27 21:24 prd_onboarding_v0.1.1.json
+-rw-r--r--@ 1 amreetkang  staff  12452 Jan 27 21:24 prd_onboarding_v0.1.2.json
+-rw-r--r--@ 1 amreetkang  staff  27098 Jan 31 12:19 prd_onboarding_v0.1.2_loop.json
+-rw-r--r--@ 1 amreetkang  staff  10942 Jan 27 21:24 prd_onboarding_v0.1.json
+
+thinking
+**Checking root for runnable script**
+
+I'm verifying if a runnable script named like the command exists at the repo root since the `ralph` directory contains only documents, but usage suggests an executable named `ralph` at the root.
+exec
+/bin/zsh -lc "rg --files -g 'ralph' -g 'ralph*'" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 exited 1 in 91ms:
+
+
+thinking
+**Searching for Ralph log command**
+
+No results found with initial search, considering that "ralph" might be a directory or Python module rather than an executable; next I'll search for a "ralph log" script to find relevant usage.
+exec
+/bin/zsh -lc 'rg -n "ralph log" -S' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 exited 1 in 72ms:
+
+
+thinking
+**Searching for activity logs**
+
+I'm checking for any log files or scripts related to logging since the instructions don't mention executing via module. Searching for terms like "activity.log" or "log" may reveal how the tool is meant to run.
+exec
+/bin/zsh -lc "rg --files -g 'ralph' -g 'ralph*' -g '*.sh'" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 66ms:
+scripts/validate.sh
+
+thinking
+**Checking external command presence**
+
+I'm verifying if the `ralph` command is available in the environment PATH using `command -v` since it may not be part of the repo.
+exec
+/bin/zsh -lc 'command -v ralph || true' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 52ms:
+/usr/local/bin/ralph
+
+thinking
+**Setting logging command to ralph**
+exec
+/bin/zsh -lc 'ralph log "Start VC-011 work"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 77ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+
+thinking
+**Reviewing guardrails, errors, and PRD**
+exec
+/bin/zsh -lc 'cat /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/guardrails.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 43ms:
+# Guardrails (Signs)
+
+> Lessons learned from failures. Read before acting.
+
+## Core Signs
+
+### Sign: Read Before Writing
+- **Trigger**: Before modifying any file
+- **Instruction**: Read the file first
+- **Added after**: Core principle
+
+### Sign: Test Before Commit
+- **Trigger**: Before committing changes
+- **Instruction**: Run required tests and verify outputs
+- **Added after**: Core principle
+
+---
+
+## Learned Signs
+
+exec
+/bin/zsh -lc 'cat /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/errors.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 56ms:
+# Error Log
+
+> Failures and repeated issues. Use this to add guardrails.
+
+[2026-01-27 23:49:21] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260127-234230-51808-iter-1.md
+[2026-01-28 00:06:48] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260127-235014-53198-iter-1.md
+[2026-01-28 00:29:40] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-000650-57444-iter-1.md
+[2026-01-28 01:05:24] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-002942-61844-iter-1.md
+[2026-01-28 01:29:41] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-010527-67754-iter-1.md
+[2026-01-28 01:57:08] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-012943-74524-iter-1.md
+[2026-01-28 02:07:50] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-015710-88309-iter-1.md
+[2026-01-28 02:29:01] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-020752-90034-iter-1.md
+[2026-01-28 02:44:32] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-022903-94662-iter-1.md
+[2026-01-28 03:09:31] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-024434-97468-iter-1.md
+[2026-01-28 03:30:32] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-030933-2326-iter-1.md
+[2026-01-28 04:01:25] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-033034-6636-iter-1.md
+[2026-01-28 04:22:57] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-040127-11524-iter-1.md
+[2026-01-28 04:45:54] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-042259-17510-iter-1.md
+[2026-01-28 05:07:38] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-044556-22231-iter-1.md
+[2026-01-28 05:26:53] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260128-050740-25841-iter-1.md
+
+thinking
+**Planning to read PRD**
+exec
+/bin/zsh -lc 'cat /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/ralph/prd_virtual_controller_v0.1_loop.json' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 56ms:
+{
+  "project": "Hospo-OS",
+  "branchName": "virtual_controller_v0.1_telegram_first",
+  "description": "Virtual Controller v0.1 \u2014 read-only finance. Implement strictly per prds/prd_virtual_controller_v0.1.json and build_plans/build_plan_virtual_controller_v0.1.json.",
+  "context": {
+    "prd": "prds/prd_virtual_controller_v0.1.json",
+    "build_plan": "build_plans/build_plan_virtual_controller_v0.1.json",
+    "build_lock": "docs/BUILD_LOCK_v0_1_6.md",
+    "runbook": "docs/CODEX_EXECUTION_RUNBOOK_v0_1_6_TELEGRAM_FIRST.md"
+  },
+  "userStories": [
+    {
+      "id": "VC-001",
+      "title": "Project scaffold + healthcheck + linting",
+      "description": "See Build Plan acceptance criteria; implement without drift.",
+      "acceptanceCriteria": [
+        "Repo passes `./scripts/validate.sh` (lint + unit tests).",
+        "API service exposes GET /healthz returning {ok:true}.",
+        "Core settings exist in hospo_os/config.py with GCP defaults (project Hospo-OS, region europe-west2)."
+      ],
+
+thinking
+**Checking agent instructions**
+
+I'm going to read AGENTS.md to find if there are any specific instructions for agents that could guide the next steps.
+exec
+/bin/zsh -lc 'cat /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/AGENTS.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 59ms:
+# AGENTS
+
+## Testing
+- python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py
+- ./scripts/validate.sh (ruff + full pytest)
+
+thinking
+**Locating event handler**
+
+Starting to search for where the supplier_statement.processed event is handled to audit and implement the story.
+exec
+/bin/zsh -lc 'rg -n "supplier_statement" hospo_os' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 74ms:
+hospo_os/virtual_controller/statement_parsing.py:242:        table = VIRTUAL_CONTROLLER_TABLES["supplier_statement_refs"]
+hospo_os/virtual_controller/statement_parsing.py:476:    idempotency_key = f"{tenant_id}|{document_id}|supplier_statement.processed"
+hospo_os/virtual_controller/statement_parsing.py:488:        event_type="supplier_statement.processed",
+hospo_os/virtual_controller/bq.py:84:    "supplier_statement_refs": BqTable(
+hospo_os/virtual_controller/bq.py:85:        name="supplier_statement_refs",
+hospo_os/virtual_controller/document_classification.py:15:DOCUMENT_TYPE_STATEMENT = "supplier_statement"
+hospo_os/tests/test_virtual_controller_statement_parsing.py:62:        document_type="supplier_statement",
+hospo_os/tests/test_virtual_controller_statement_parsing.py:71:        record for record in bq_client.queries if "supplier_statement_refs" in record.sql
+hospo_os/tests/test_virtual_controller_statement_parsing.py:85:    assert event.event_type == "supplier_statement.processed"
+hospo_os/tests/test_virtual_controller_invoice_extraction.py:247:def test_invoice_extraction_skips_supplier_statement() -> None:
+hospo_os/tests/test_virtual_controller_invoice_extraction.py:261:        document_type="supplier_statement",
+hospo_os/tests/fixtures/virtual_controller/document_statement.json:2:  "file_name": "supplier_statement_march.pdf",
+
+thinking
+**Considering event pipeline placement**
+
+I'm exploring where to place an event pipeline, potentially within the event router, and planning to search for existing event handling or job-related code to inform integration.
+exec
+/bin/zsh -lc 'rg -n "event_type" hospo_os/virtual_controller' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 60ms:
+hospo_os/virtual_controller/manual_upload.py:304:            event_type=envelope.event_type,
+hospo_os/virtual_controller/manual_upload.py:448:        event_type="invoice.received",
+hospo_os/virtual_controller/email_ingest.py:312:            event_type=envelope.event_type,
+hospo_os/virtual_controller/email_ingest.py:506:        event_type="invoice.received",
+hospo_os/virtual_controller/schemas.py:56:    event_type: str = Field(min_length=1)
+hospo_os/virtual_controller/statement_parsing.py:272:            event_type=envelope.event_type,
+hospo_os/virtual_controller/statement_parsing.py:488:        event_type="supplier_statement.processed",
+hospo_os/virtual_controller/invoice_extraction.py:418:            event_type=envelope.event_type,
+hospo_os/virtual_controller/invoice_extraction.py:535:        event_type="invoice.processed",
+
+thinking
+**Searching for event routing**
+
+I'm looking for "hospo-events" to determine if event routing is implemented in the worker or elsewhere.
+exec
+/bin/zsh -lc 'rg -n "hospo-events|event" hospo_os/virtual_controller -g"*.py"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 52ms:
+hospo_os/virtual_controller/upload_ui.py:262:          recorded as a document row, and emits an invoice.received event. Only Owner or
+hospo_os/virtual_controller/upload_ui.py:400:      form.addEventListener("submit", async (event) => {
+hospo_os/virtual_controller/upload_ui.py:401:        event.preventDefault();
+hospo_os/virtual_controller/upload_ui.py:428:              <span>Ingest event: ${payload.ingest_event_id}</span>
+hospo_os/virtual_controller/upload_ui.py:439:              <span>Event: ${doc.event_id}</span>
+hospo_os/virtual_controller/manual_upload.py:11:from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
+hospo_os/virtual_controller/manual_upload.py:46:    event_id: str
+hospo_os/virtual_controller/manual_upload.py:53:    ingest_event_id: str
+hospo_os/virtual_controller/manual_upload.py:56:    events: tuple[EventEnvelope, ...]
+hospo_os/virtual_controller/manual_upload.py:62:            "ingest_event_id": self.ingest_event_id,
+hospo_os/virtual_controller/manual_upload.py:69:                    "event_id": doc.event_id,
+hospo_os/virtual_controller/manual_upload.py:74:            "events": [event.model_dump(mode="json") for event in self.events],
+hospo_os/virtual_controller/manual_upload.py:86:    event_id: str
+hospo_os/virtual_controller/manual_upload.py:95:        event_store: EventLogStore | None = None,
+hospo_os/virtual_controller/manual_upload.py:102:        self._event_store = event_store
+hospo_os/virtual_controller/manual_upload.py:140:        ingest_event_id = build_manual_upload_ingest_event_id(cleaned_tenant, resolved_upload_id)
+hospo_os/virtual_controller/manual_upload.py:142:        self._write_ingest_event(
+hospo_os/virtual_controller/manual_upload.py:145:            ingest_event_id=ingest_event_id,
+hospo_os/virtual_controller/manual_upload.py:156:        events: list[EventEnvelope] = []
+hospo_os/virtual_controller/manual_upload.py:177:                ingest_event_id=ingest_event_id,
+
+thinking
+**Searching for event processing pipeline**
+
+I'll look for task creation in hospo_os/virtual_controller/jobs to locate the event processing pipeline.
+exec
+/bin/zsh -lc 'rg -n "task" hospo_os/virtual_controller -g"*.py"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 54ms:
+hospo_os/virtual_controller/schemas.py:69:    task_id: str
+hospo_os/virtual_controller/schemas.py:72:    task_type: str
+hospo_os/virtual_controller/schemas.py:95:    linked_task_id: str | None = None
+hospo_os/virtual_controller/invoice_extraction.py:162:    task_id: str | None
+hospo_os/virtual_controller/invoice_extraction.py:214:                task_id=None,
+hospo_os/virtual_controller/invoice_extraction.py:246:            task = self._create_review_task(
+hospo_os/virtual_controller/invoice_extraction.py:258:                task_id=task.task_id,
+hospo_os/virtual_controller/invoice_extraction.py:266:            task = self._create_review_task(
+hospo_os/virtual_controller/invoice_extraction.py:278:                task_id=task.task_id,
+hospo_os/virtual_controller/invoice_extraction.py:322:            task_id=None,
+hospo_os/virtual_controller/invoice_extraction.py:327:    def _create_review_task(
+hospo_os/virtual_controller/invoice_extraction.py:351:        task = Task(
+hospo_os/virtual_controller/invoice_extraction.py:352:            task_id=str(uuid4()),
+hospo_os/virtual_controller/invoice_extraction.py:355:            task_type="invoice.extraction.review_needed",
+hospo_os/virtual_controller/invoice_extraction.py:369:        self._write_task(dataset=dataset, task=task)
+hospo_os/virtual_controller/invoice_extraction.py:370:        return task
+hospo_os/virtual_controller/invoice_extraction.py:392:    def _write_task(self, *, dataset: str, task: Task) -> None:
+hospo_os/virtual_controller/invoice_extraction.py:393:        table = VIRTUAL_CONTROLLER_TABLES["tasks"]
+hospo_os/virtual_controller/invoice_extraction.py:395:            "tenant_id": task.tenant_id,
+hospo_os/virtual_controller/invoice_extraction.py:396:            "task_id": task.task_id,
+
+thinking
+**Searching existing job definitions**
+
+I'm looking through the codebase to find where other jobs like invoice extraction are defined to decide where to add the new statement reconciliation job.
+exec
+/bin/zsh -lc 'rg -n "job" hospo_os/virtual_controller -g"*.py"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 exited 1 in 57ms:
+
+
+thinking
+**Searching for task execution**
+exec
+/bin/zsh -lc 'rg -n "reconcil|statement" hospo_os/virtual_controller -g"*.py"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 58ms:
+hospo_os/virtual_controller/schemas.py:134:    statement_document_id: str
+hospo_os/virtual_controller/schemas.py:135:    statement_line_id: str | None = None
+hospo_os/virtual_controller/schemas.py:193:    enable_statement_invoice_list_extraction: bool | None = None
+hospo_os/virtual_controller/statement_parsing.py:23:DEFAULT_GEMINI_SOURCE = "gemini_statement_extract"
+hospo_os/virtual_controller/statement_parsing.py:24:DEFAULT_HEURISTIC_SOURCE = "statement_text_parse"
+hospo_os/virtual_controller/statement_parsing.py:30:    / "virtual_controller_statement_extract.schema.json"
+hospo_os/virtual_controller/statement_parsing.py:83:    statement_document_id: str
+hospo_os/virtual_controller/statement_parsing.py:101:        schema = self.schema or load_statement_extraction_schema()
+hospo_os/virtual_controller/statement_parsing.py:127:        return _extracted_statement_from_payload(payload, source_system=DEFAULT_GEMINI_SOURCE)
+hospo_os/virtual_controller/statement_parsing.py:166:                statement_document_id=cleaned_document,
+hospo_os/virtual_controller/statement_parsing.py:185:        statement = None
+hospo_os/virtual_controller/statement_parsing.py:187:            statement = _parse_statement_text(text, supplier_key)
+hospo_os/virtual_controller/statement_parsing.py:188:            if statement is None and self._gemini is not None:
+hospo_os/virtual_controller/statement_parsing.py:189:                statement = self._gemini.extract(
+hospo_os/virtual_controller/statement_parsing.py:194:        if statement is not None:
+hospo_os/virtual_controller/statement_parsing.py:197:        refs = _dedupe_refs(statement.refs) if statement else ()
+hospo_os/virtual_controller/statement_parsing.py:198:        resolved_supplier = _resolve_supplier_key(supplier_key, statement)
+hospo_os/virtual_controller/statement_parsing.py:201:            self._write_statement_refs(
+hospo_os/virtual_controller/statement_parsing.py:204:                statement_document_id=cleaned_document,
+hospo_os/virtual_controller/statement_parsing.py:210:        confidence = statement.extraction_confidence if statement else 0.0
+
+thinking
+**Searching for event handlers**
+
+I'm searching the repo for references to the specific event name to identify where its handlers might be defined or triggered.
+exec
+/bin/zsh -lc 'rg -n "supplier_statement.processed" -S' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 67ms:
+build_plans/build_plan_virtual_controller_v0.1.json:146:        "Emit event supplier_statement.processed."
+build_plans/build_plan_virtual_controller_v0.1.json:158:        "Implement reconciliation job triggered by supplier_statement.processed.",
+ralph/prd_virtual_controller_v0.1_loop.json:144:        "Emit event supplier_statement.processed."
+ralph/prd_virtual_controller_v0.1_loop.json:155:        "Implement reconciliation job triggered by supplier_statement.processed.",
+ralph/prd_virtual_controller_v0.1_loop.json:557:        "Emit event supplier_statement.processed."
+ralph/prd_virtual_controller_v0.1_loop.json:570:        "Implement reconciliation job triggered by supplier_statement.processed.",
+hospo_os/virtual_controller/statement_parsing.py:476:    idempotency_key = f"{tenant_id}|{document_id}|supplier_statement.processed"
+hospo_os/virtual_controller/statement_parsing.py:488:        event_type="supplier_statement.processed",
+ralph/prd.json:157:        "Emit event supplier_statement.processed.",
+ralph/prd.json:170:        "Implement reconciliation job triggered by supplier_statement.processed.",
+docs/event_taxonomy.yaml:211:- event_type: supplier_statement.processed
+hospo_os/tests/test_virtual_controller_statement_parsing.py:85:    assert event.event_type == "supplier_statement.processed"
+PRDs/prd_virtual_controller_v0.1.json:239:        "description": "Classify document type and extract structured data; emit invoice.processed or supplier_statement.processed.",
+PRDs/prd_virtual_controller_v0.1.json:251:          "Emit event invoice.processed or supplier_statement.processed with extraction_status and confidence."
+PRDs/prd_virtual_controller_v0.1.json:275:          "event_type": "supplier_statement.processed"
+PRDs/prd_virtual_controller_v0.1.json:377:        "event_type": "supplier_statement.processed",
+PRDs/virtual_controller_v0.1_supporting.md:15:| `supplier_statement.processed` | Virtual Controller | WF-STATEMENT-RECONCILE | Statement invoice list extracted |
+PRDs/virtual_controller_v0.1_supporting.md:94:  - Out: `invoice_headers`, `invoice_lines`, `supplier_statement_refs`; emit `invoice.processed` / `supplier_statement.processed`
+docs/event_taxonomy.md:65:- `supplier_statement.processed` (finance): A supplier statement (monthly account statement) has been classified and parsed to extract referenced invoice list into BigQuery. **Statements are not spend**.
+
+thinking
+**Planning reconciliation job documentation**
+
+I'm preparing to open the PRD and build a detailed plan and supporting docs for the reconciliation job to clarify its scope and requirements.
+exec
+/bin/zsh -lc 'cat /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/build_plans/build_plan_virtual_controller_v0.1.json' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 50ms:
+{
+  "product": "Hospo-OS Virtual Controller (Financial Controller)",
+  "version": "0.1",
+  "agent_id": "virtual_controller",
+  "stories": [
+    {
+      "id": "VC-001",
+      "title": "Project scaffold + healthcheck + linting",
+      "acceptance": [
+        "Repo passes `./scripts/validate.sh` (lint + unit tests).",
+        "API service exposes GET /healthz returning {ok:true}.",
+        "Core settings exist in hospo_os/config.py with GCP defaults (project Hospo-OS, region europe-west2)."
+      ],
+      "verify": [
+        "./scripts/validate.sh"
+      ],
+      "passes": false,
+      "gate_first": true
+    },
+    {
+
+thinking
+**Checking event handling docs and code**
+
+I'm looking into event handling by reviewing the event taxonomy YAML and searching code for "EventLog" or "event_log" to find job processing details.
+exec
+/bin/zsh -lc 'rg -n "EventLog|event_log" hospo_os -g"*.py"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+hospo_os/onboarding/telegram_onboarding.py:24:from hospo_os.event_log import EventLogEntry, EventLogStore
+hospo_os/onboarding/telegram_onboarding.py:276:        event_store: EventLogStore | None,
+hospo_os/onboarding/telegram_onboarding.py:1368:        invite_event = EventLogEntry(
+hospo_os/onboarding/telegram_onboarding.py:1388:        onboarded_event = EventLogEntry(
+hospo_os/onboarding/telegram_onboarding.py:1426:        entry = EventLogEntry(
+hospo_os/onboarding/telegram_onboarding.py:1459:        entry = EventLogEntry(
+hospo_os/onboarding/telegram_onboarding.py:1493:        entry = EventLogEntry(
+hospo_os/onboarding/telegram_onboarding.py:1525:        entry = EventLogEntry(
+hospo_os/onboarding/xero_mapping.py:14:from hospo_os.event_log import EventLogEntry, EventLogStore
+hospo_os/onboarding/xero_mapping.py:258:        event_store: EventLogStore | None,
+hospo_os/onboarding/xero_mapping.py:653:        event = EventLogEntry(
+hospo_os/onboarding/backfill.py:10:from hospo_os.event_log import EventLogEntry, EventLogStore
+hospo_os/onboarding/backfill.py:340:        event_store: EventLogStore | None = None,
+hospo_os/onboarding/backfill.py:549:        event = EventLogEntry(
+hospo_os/onboarding/state_machine.py:9:from hospo_os.event_log import EventLogEntry, EventLogStore, InMemoryEventLogStore
+hospo_os/onboarding/state_machine.py:462:        event_store: EventLogStore | None = None,
+hospo_os/onboarding/state_machine.py:1151:        event = EventLogEntry(
+hospo_os/onboarding/state_machine.py:1177:        event = EventLogEntry(
+hospo_os/onboarding/state_machine.py:1224:    event_store: EventLogStore | None = None,
+hospo_os/onboarding/state_machine.py:1235:        event_store=event_store or InMemoryEventLogStore(),
+
+thinking
+**Investigating event handling and task usage**
+
+I'm exploring whether an event router exists or if the event store is solely for capturing events in tests. I'm considering implementing reconciliation as a separate module triggered by events and planning to search for "tasks" and "task" usage in metrics and other modules to inform this.
+exec
+/bin/zsh -lc "rg -n \"Task\\(\" hospo_os/virtual_controller -g\"*.py\"" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 61ms:
+hospo_os/virtual_controller/schemas.py:68:class Task(SchemaBase):
+hospo_os/virtual_controller/invoice_extraction.py:351:        task = Task(
+
+thinking
+**Planning statement reconciliation module**
+
+The current system creates tasks only for invoice extraction, so I'll explore the BigQuery adapter and related components to replicate that pattern for statement reconciliation, focusing on task creation and BQ client usage.
+exec
+/bin/zsh -lc "sed -n '1,220p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller/invoice_extraction.py" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 56ms:
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+from uuid import uuid4
+
+from hospo_os.config.loader import resolve_schema
+from hospo_os.event_log import EventLogEntry, EventLogStore
+from hospo_os.llm.gemini import LlmClient, LlmClientError
+from hospo_os.llm.validator import LlmValidationError, validate_with_repair
+from hospo_os.org_memory.chunking import ExtractionError, extract_text_from_bytes
+from hospo_os.storage import BigQueryAdapter
+from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
+from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+from hospo_os.virtual_controller.schemas import (
+exec
+/bin/zsh -lc "sed -n '220,520p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller/invoice_extraction.py" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 52ms:
+        timestamp = now or datetime.now(timezone.utc)
+        input_payload = InvoiceDocumentInput(
+            tenant_id=cleaned_tenant,
+            document_id=cleaned_document,
+            gcs_uri=record.gcs_uri,
+            file_name=record.file_name,
+            content_type=record.content_type,
+            document_bytes=document_bytes,
+            document_text=document_text,
+        )
+
+        extraction = None
+        if self._document_ai is not None:
+            extraction = self._document_ai.parse(input_payload)
+
+        if extraction is None and self._gemini is not None:
+            text = document_text or _extract_text(input_payload, document_bytes)
+            if text:
+                extraction = self._gemini.extract(
+                    document_text=text,
+
+thinking
+**Locating BigQuery adapter**
+
+I'm opening the BigQuery adapter in hospo_os/storage to review its usage for potentially creating a similar module to support statement reconciliation using BigQuery.
+exec
+/bin/zsh -lc "sed -n '1,220p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/storage/bq.py" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 54ms:
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Iterable, Sequence
+
+
+@dataclass(frozen=True)
+class BqField:
+    name: str
+    type: str
+    mode: str = "NULLABLE"
+
+    def ddl(self) -> str:
+        suffix = ""
+        if self.mode == "REQUIRED":
+            suffix = " NOT NULL"
+        return f"{self.name} {self.type}{suffix}"
+
+
+@dataclass(frozen=True)
+
+thinking
+**Identifying BigQueryAdapter context**
+exec
+/bin/zsh -lc "sed -n '1,220p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/storage/__init__.py" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 50ms:
+from hospo_os.storage.bq import BqField, BqTable, add_columns_ddls, create_table_ddl, dataset_name
+from hospo_os.storage.bq_client import (
+    BigQueryAdapter,
+    BqClient,
+    BqQueryJob,
+    BqQueryParameter,
+    BqQueryRecord,
+    InMemoryBqClient,
+)
+from hospo_os.storage.secrets import InMemorySecretManager, SecretManager, SecretRecord
+
+__all__ = [
+    "BqField",
+    "BqTable",
+    "BqClient",
+    "BqQueryJob",
+    "BqQueryParameter",
+    "BqQueryRecord",
+    "BigQueryAdapter",
+    "InMemoryBqClient",
+
+thinking
+**Adding BigQueryAdapter to client**
+exec
+/bin/zsh -lc "sed -n '1,220p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/storage/bq_client.py" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 64ms:
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Mapping, Sequence
+
+from hospo_os.storage.bq import BqTable, dataset_name, merge_statement, qualify_table
+
+
+@dataclass(frozen=True)
+class BqQueryParameter:
+    name: str
+    value: object
+    type_hint: str | None = None
+
+
+@dataclass(frozen=True)
+class BqQueryRecord:
+    sql: str
+    parameters: tuple[BqQueryParameter, ...]
+
+
+
+thinking
+**Assessing query result handling**
+
+BqClient only supports query execution without returning results, suggesting read-dependent logic likely lives in the adapter or elsewhere; this implies reconciliation might rely on SQL inserts via queries rather than fetches, requiring further inspection of how tasks and references are built and verified without direct query result reads.
+thinking
+**Planning idempotent task creation**
+
+Reconciling via BigQuery SQL using MERGE with deterministic task IDs from statement and invoice data can ensure idempotency, but it’s unclear if tasks are built fully in SQL or partly in code given the lack of query results support; next, I'll check BqClient usage in tests to clarify current patterns.
+exec
+/bin/zsh -lc "rg -n \"query\\(\" hospo_os/virtual_controller -g\"*.py\"" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 exited 1 in 86ms:
+
+
+thinking
+**Checking BigQuery query usage**
+
+No queries appear in the VC module aside from possible exceptions; only upsert is used there so far. I'll investigate other modules to see how BigQuery queries are used, especially for reconciliation.
+exec
+/bin/zsh -lc "rg -n \"BigQueryAdapter|upsert\\(|dataset_for_tenant\" hospo_os -g\"*.py\"" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+hospo_os/virtual_controller/manual_upload.py:12:from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+hospo_os/virtual_controller/manual_upload.py:94:        bq: BigQueryAdapter,
+hospo_os/virtual_controller/manual_upload.py:141:        dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+hospo_os/virtual_controller/manual_upload.py:271:        self._bq.upsert(table, dataset, row)
+hospo_os/virtual_controller/manual_upload.py:297:        self._bq.upsert(table, dataset, row)
+hospo_os/virtual_controller/manual_upload.py:321:    bq = BigQueryAdapter(bq_client)
+hospo_os/virtual_controller/email_ingest.py:14:from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+hospo_os/virtual_controller/email_ingest.py:108:        bq: BigQueryAdapter,
+hospo_os/virtual_controller/email_ingest.py:153:        dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+hospo_os/virtual_controller/email_ingest.py:279:        self._bq.upsert(table, dataset, row)
+hospo_os/virtual_controller/email_ingest.py:305:        self._bq.upsert(table, dataset, row)
+hospo_os/virtual_controller/email_ingest.py:329:    bq = BigQueryAdapter(bq_client)
+hospo_os/cadence_engine/forecasting.py:50:    def upsert(self, actual: ForecastActual) -> ForecastActual:
+hospo_os/cadence_engine/forecasting.py:61:    def upsert(self, actual: ForecastActual) -> ForecastActual:
+hospo_os/action_hub/telegram_confirmation.py:295:            self._task_meta_store.upsert(meta)
+hospo_os/virtual_controller/statement_parsing.py:16:from hospo_os.storage import BigQueryAdapter
+hospo_os/virtual_controller/statement_parsing.py:134:        bq: BigQueryAdapter,
+hospo_os/virtual_controller/statement_parsing.py:200:            dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+hospo_os/virtual_controller/statement_parsing.py:265:            self._bq.upsert(table, dataset, row)
+hospo_os/onboarding/connectors.py:122:    def upsert(self, status: ConnectorStatus) -> ConnectorStatus:
+
+thinking
+**Assessing BigQuery reconciliation approach**
+
+I see BigQuery is used only for upserts, and reconciliation likely relies on issuing queries that don't fetch results but produce merge tasks. I'll next inspect the tasks table definition and usage in BigQuery code to design how reconciliation queries should be built.
+exec
+/bin/zsh -lc "sed -n '1,240p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller/bq.py" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 59ms:
+from __future__ import annotations
+
+from hospo_os.storage.bq import BqField, BqTable, create_table_ddl, merge_statement
+
+VIRTUAL_CONTROLLER_TABLES: dict[str, BqTable] = {
+    "invoice_ingest_events": BqTable(
+        name="invoice_ingest_events",
+        fields=(
+            BqField("tenant_id", "STRING"),
+            BqField("ingest_event_id", "STRING"),
+            BqField("source_system", "STRING"),
+            BqField("source_record_id", "STRING"),
+            BqField("received_at", "TIMESTAMP"),
+            BqField("idempotency_key", "STRING"),
+            BqField("raw_message_gcs_uri", "STRING"),
+            BqField("status", "STRING"),
+            BqField("payload_json", "JSON"),
+        ),
+        primary_key=("tenant_id", "ingest_event_id"),
+        partition="DATE(received_at)",
+
+thinking
+**Planning statement reconciliation logic**
+
+New logic for statement reconciliation will likely be added under virtual_controller with accompanying tests and fixtures; next step is to locate existing statement parsing tests for reference.
+exec
+/bin/zsh -lc "sed -n '1,200p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/tests/test_virtual_controller_statement_parsing.py" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 55ms:
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from hospo_os.event_log import InMemoryEventLogStore
+from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+from hospo_os.storage.gcs import InMemoryGcsClient
+from hospo_os.virtual_controller.documents import (
+    InMemoryVirtualControllerDocumentStore,
+    store_virtual_controller_document,
+)
+from hospo_os.virtual_controller.statement_parsing import (
+    SupplierStatementParsingPipeline,
+)
+
+
+def _store_statement_document(
+    document_id: str,
+    *,
+    text: str,
+
+thinking
+**Scoping reconciliation implementation**
+
+I'm verifying event-driven job handling for reconciliation and considering creating a new pipeline class like extraction. Next, I'll explore event routing and Task definitions in the virtual controller domain to plan how to trigger and process reconciliation tasks.
+exec
+/bin/zsh -lc "sed -n '1,240p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller/schemas.py" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 58ms:
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+SCHEMA_VERSION = "0.1"
+SchemaVersion = Literal["0.1"]
+
+
+class SchemaBase(BaseModel):
+    schema_version: SchemaVersion = Field(default=SCHEMA_VERSION)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class EvidenceLink(BaseModel):
+    type: Literal[
+        "gcs_uri",
+
+thinking
+**Planning reconciliation design**
+
+No existing task creation from BQ data was found aside from invoice extraction, so I'll create a new reconciliation module in virtual_controller and connect it to the supplier_statement.processed event for triggering.
+exec
+/bin/zsh -lc "sed -n '1,220p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/PRDs/virtual_controller_v0.1_supporting.md" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 57ms:
+# Virtual Controller v0.1 — Supporting Build Notes (human-readable)
+
+This file mirrors the implementation PRD (`prds/prd_virtual_controller_v0.1.json`) in a more operator-friendly format.
+It is **not** the canonical contract; the JSON PRD is the source of truth for build loops.
+
+---
+
+## Trigger Matrix
+
+### Event triggers (Pub/Sub topic: `hospo-events`)
+| Event type | Producer | Consumer workflow | Notes |
+|---|---|---|---|
+| `invoice.received` | EmailIngestConnector / ManualUpload | WF-DOC-PROCESS | Raw docs stored; processing scheduled-window |
+| `invoice.processed` | Virtual Controller | (optional downstream) | Used for follow-on checks |
+| `supplier_statement.processed` | Virtual Controller | WF-STATEMENT-RECONCILE | Statement invoice list extracted |
+| `grn.discrepancy.detected` | InventoryConnector | WF-GRN-DISCREPANCY | Under-delivery tasks |
+| `vat.period.updated` | XeroConnector / Admin | WF-VAT-REMINDERS | VAT config/snapshot updates |
+
+### Scheduled triggers (Cloud Scheduler)
+| Schedule ID | Cron (default) | Purpose |
+
+thinking
+**Confirming statement period source**
+
+The idempotency key includes tenant, statement_doc_id, and invoice_number, but adding the statement period might improve uniqueness; next, I'll check the statement parsing schema or dataclass for available period fields or start/end dates.
+exec
+/bin/zsh -lc "sed -n '1,220p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller/statement_parsing.py" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 57ms:
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+from hospo_os.config.loader import resolve_schema
+from hospo_os.event_log import EventLogEntry, EventLogStore
+from hospo_os.llm.gemini import LlmClient, LlmClientError
+from hospo_os.llm.validator import LlmValidationError, validate_with_repair
+from hospo_os.org_memory.chunking import ExtractionError, extract_text_from_bytes
+from hospo_os.storage import BigQueryAdapter
+from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
+from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+from hospo_os.virtual_controller.schemas import EventEnvelope, StatementInvoiceRef
+
+thinking
+**Checking statement period source**
+
+I'm verifying whether the statement period exists in the extraction schema or docs, planning to derive it from the min/max invoice dates in references if not directly available.
+exec
+/bin/zsh -lc 'cat /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/docs/schemas/virtual_controller_statement_extract.schema.json' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 59ms:
+{
+  "$id": "https://hospo-os.local/schemas/virtual_controller_statement_extract.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Virtual Controller Supplier Statement Extraction",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "supplier_key": {
+      "type": "string"
+    },
+    "extraction_confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "invoices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+
+thinking
+**Planning period derivation and reconciliation trigger**
+
+Period will be derived from invoice dates by computing their min and max or marked "Unknown" if missing. Next, I'll find where to implement the reconciliation job triggered by supplier_statement.processed, focusing on potential workflow or event consumer code in `virtual_controller`.
+exec
+/bin/zsh -lc 'rg -n "workflow|WF-" hospo_os/virtual_controller -g"*.py"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 exited 1 in 73ms:
+
+
+
+thinking
+**Planning task data embedding**
+
+I'm considering embedding the missing invoice list with amounts and dates as a computed value inside the evidence bundle JSON, possibly adding custom metadata fields despite schema limits, to ensure tasks include all needed info for supplier, statement period, and recommended actions. Next, I'll explore how to represent and store this within existing structures while using BigQuery to gather the necessary invoice data.
+thinking
+**Confirming evidence bundle field restrictions**
+
+EvidenceBundle forbids extra fields via Pydantic, so adding missing invoice details there isn’t possible; embedding them in summary strings or recommended next step fields is the best workaround to meet acceptance criteria. I'll verify event payload fields next to confirm capturing necessary IDs for building BigQuery SQL that generates the missing invoice lists with amounts and dates.
+exec
+/bin/zsh -lc "sed -n '440,540p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller/statement_parsing.py" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 60ms:
+    seen: set[tuple[str, str | None, float, str | None]] = set()
+    unique: list[ExtractedStatementInvoiceRef] = []
+    for ref in refs:
+        key = (ref.invoice_number, ref.invoice_date, ref.invoice_amount_gbp, ref.status_text)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(ref)
+    return tuple(unique)
+
+
+def _resolve_supplier_key(
+    supplier_key: str | None,
+    statement: ExtractedSupplierStatement | None,
+) -> str:
+    resolved = (supplier_key or "").strip()
+    if resolved:
+        return resolved
+    if statement and statement.supplier_key:
+        return statement.supplier_key
+
+
+thinking
+**Clarifying missing invoice task grouping**
+
+The event payload provides statement_document_id and supplier_key but no statement period, which must be computed from statement refs via min/max invoice_date ignoring nulls. Missing invoices are identified by matching invoice_headers on invoice_number and supplier_key. The acceptance criteria ambiguously imply tasks might be either one per missing invoice or one per statement listing all missing invoices; resolving this ambiguity is next.
+thinking
+**Deciding task granularity and job structure**
+
+The idempotency key including invoice_number confirms creating one task per missing invoice, each with a list containing that single invoice’s details. The task will summarize supplier, statement period, and the one missing invoice with amounts/dates. Next, I'll design a `StatementReconciliationJob` class following existing pipeline patterns, triggered by the processed statement event.
+exec
+/bin/zsh -lc 'rg -n "VirtualController" hospo_os -g"*.py"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 90ms:
+hospo_os/virtual_controller/manual_upload.py:17:    InMemoryVirtualControllerDocumentStore,
+hospo_os/virtual_controller/manual_upload.py:18:    VirtualControllerDocumentStore,
+hospo_os/virtual_controller/manual_upload.py:96:        document_store: VirtualControllerDocumentStore | None = None,
+hospo_os/virtual_controller/manual_upload.py:103:        self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
+hospo_os/virtual_controller/manual_upload.py:323:    document_store = InMemoryVirtualControllerDocumentStore()
+hospo_os/virtual_controller/email_ingest.py:22:    InMemoryVirtualControllerDocumentStore,
+hospo_os/virtual_controller/email_ingest.py:23:    VirtualControllerDocumentStore,
+hospo_os/virtual_controller/email_ingest.py:110:        document_store: VirtualControllerDocumentStore | None = None,
+hospo_os/virtual_controller/email_ingest.py:117:        self._document_store = document_store or InMemoryVirtualControllerDocumentStore()
+hospo_os/virtual_controller/email_ingest.py:331:    document_store = InMemoryVirtualControllerDocumentStore()
+hospo_os/virtual_controller/statement_parsing.py:19:from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+hospo_os/virtual_controller/statement_parsing.py:135:        document_store: VirtualControllerDocumentStore,
+hospo_os/tests/test_virtual_controller_manual_upload.py:10:    InMemoryVirtualControllerDocumentStore,
+hospo_os/tests/test_virtual_controller_manual_upload.py:28:        InMemoryVirtualControllerDocumentStore,
+hospo_os/tests/test_virtual_controller_manual_upload.py:35:    document_store = InMemoryVirtualControllerDocumentStore()
+hospo_os/tests/test_virtual_controller_email_ingest.py:13:    InMemoryVirtualControllerDocumentStore,
+hospo_os/tests/test_virtual_controller_email_ingest.py:40:        InMemoryVirtualControllerDocumentStore,
+hospo_os/tests/test_virtual_controller_email_ingest.py:47:    document_store = InMemoryVirtualControllerDocumentStore()
+hospo_os/virtual_controller/invoice_extraction.py:19:from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+hospo_os/virtual_controller/invoice_extraction.py:172:        document_store: VirtualControllerDocumentStore,
+
+thinking
+**Assessing statement refs for reconciliation**
+
+The statement refs table includes a matched_invoice_id field in BigQuery, but the StatementInvoiceRef schema and current parsing logic don't use it yet. Next, I'll verify how matched_invoice_id is handled or omitted in statement parsing and the write logic to guide the new reconciliation module.
+exec
+/bin/zsh -lc "sed -n '220,320p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller/statement_parsing.py" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 53ms:
+            occurred_at=timestamp,
+            received_at=timestamp,
+        )
+        self._record_event(envelope)
+
+        return SupplierStatementOutcome(
+            status=extraction_status,
+            statement_document_id=cleaned_document,
+            ref_count=len(refs),
+            event_id=envelope.event_id,
+        )
+
+    def _write_statement_refs(
+        self,
+        *,
+        dataset: str,
+        tenant_id: str,
+        statement_document_id: str,
+        supplier_key: str,
+        refs: Iterable[ExtractedStatementInvoiceRef],
+
+
+thinking
+**Planning reconciliation job design**
+
+The job will scan supplier_statement_refs for unmatched invoices and create idempotent tasks in the tasks table using a deterministic task ID with SQL MERGE for reliability. I'll implement it as a new class leveraging BigQueryAdapter, focusing solely on creating missing-invoice tasks without updating matched_invoice_id or supplier_statement_refs.
+thinking
+**Designing SQL-based reconciliation with idempotent task creation**
+
+I'm planning to implement the job as SQL MERGE that inserts per-missing-invoice tasks with deterministic task IDs computed in SQL, including detailed summary and JSON evidence bundles built from supplier_statement_refs joined with invoice_headers. The job will accept event envelope data to parameterize the query, ensure idempotency by merging on task_id, and test by verifying emitted SQL and parameters without executing queries.
+exec
+/bin/zsh -lc 'rg -n "supplier_statement.processed" -n /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/docs/event_taxonomy.yaml' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 68ms:
+211:- event_type: supplier_statement.processed
+exec
+/bin/zsh -lc "sed -n '200,240p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/docs/event_taxonomy.yaml" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 61ms:
+  - VirtualController
+- event_type: utility.bill.ingested
+  domain: facilities
+  description: Utility bill ingested (PDF or structured).
+  typical_producers:
+  - InvoiceExtractor
+  - UtilitiesConnector
+  typical_consumers:
+  - FacilitiesOptimizer
+  - OverheadSentinel
+  - VirtualController
+- event_type: supplier_statement.processed
+  domain: finance
+  description: Supplier monthly account statement has been classified and parsed to
+    extract referenced invoice list into BigQuery. Statements are not treated as spend.
+  typical_producers:
+  - VirtualController
+  typical_consumers:
+  - VirtualController
+  - DataQualityMonitor
+
+thinking
+**Planning statement reconciliation job**
+
+I'm deciding to implement the job handling EventEnvelope in a new file under virtual_controller and to add a StatementReconciliationOutcome dataclass following existing styles; I'll also check and update the virtual_controller __init__.py accordingly.
+exec
+/bin/zsh -lc 'ls /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 63ms:
+__init__.py
+__pycache__
+bq.py
+document_classification.py
+documents.py
+email_ingest.py
+invoice_extraction.py
+manual_upload.py
+schemas.py
+statement_parsing.py
+upload_ui.py
+
+thinking
+**Checking package initialization**
+exec
+/bin/zsh -lc 'cat /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller/__init__.py' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 55ms:
+"""Virtual Controller package."""
+
+from .schemas import (  # noqa: F401
+    Alert,
+    EventEnvelope,
+    EvidenceBundle,
+    GRNDiscrepancy,
+    InvoiceHeader,
+    InvoiceLine,
+    SiteConfig,
+    StatementInvoiceRef,
+    Task,
+    TenantConfig,
+)
+
+
+thinking
+**Planning SQL query design**
+
+I'm preparing to implement the SQL query using BigQuery parameter style with a mapping of named parameters, ensuring no changes to agent instructions or docs are needed before proceeding.
+thinking
+**Designing detailed SQL and job logic**
+
+I've designed the full SQL query with CTEs for missing invoices, tasks insertion via MERGE, and correct BigQuery parameter usage. I've outlined a Python job class to run the query on supplier_statement.processed events, including validation, idempotent task IDs, and evidence bundle JSON fields per spec. Next, I'll implement the module and tests accordingly.
+exec
+/bin/zsh -lc "cat <<'PY' > /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller/statement_reconciliation.py
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from hospo_os.storage import BigQueryAdapter
+from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+from hospo_os.virtual_controller.schemas import EventEnvelope
+
+DEFAULT_PROCESSING_SOURCE = \"virtual_controller\"
+TASK_TYPE_MISSING_INVOICE = \"invoice.missing_from_statement\"
+
+
+class StatementReconciliationError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class StatementReconciliationOutcome:
+    status: str
+    statement_document_id: str
+    supplier_key: str
+    task_type: str
+
+
+class StatementReconciliationJob:
+    def __init__(self, *, bq: BigQueryAdapter) -> None:
+        self._bq = bq
+
+    def reconcile(
+        self,
+        *,
+        event: EventEnvelope,
+        now: datetime | None = None,
+    ) -> StatementReconciliationOutcome:
+        if event.event_type "'!= "supplier_statement.processed":
+            return StatementReconciliationOutcome(
+                status="skipped",
+                statement_document_id="",
+                supplier_key="",
+                task_type=TASK_TYPE_MISSING_INVOICE,
+            )
+
+        cleaned_tenant = event.tenant_id.strip()
+        if not cleaned_tenant:
+            raise StatementReconciliationError("Missing tenant_id")
+
+        payload = event.payload or {}
+        statement_document_id = str(payload.get("statement_document_id") or "").strip()
+        if not statement_document_id:
+            raise StatementReconciliationError("Missing statement_document_id")
+
+        supplier_key = str(payload.get("supplier_key") or "unknown_supplier").strip()
+        if not supplier_key:
+            supplier_key = "unknown_supplier"
+
+        timestamp = now or datetime.now(timezone.utc)
+        dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+        sql = _build_reconciliation_query(
+            dataset=dataset,
+            statement_refs_table=VIRTUAL_CONTROLLER_TABLES["supplier_statement_refs"].name,
+            invoice_headers_table=VIRTUAL_CONTROLLER_TABLES["invoice_headers"].name,
+            tasks_table=VIRTUAL_CONTROLLER_TABLES["tasks"].name,
+            bq=self._bq,
+        )
+        params = {
+            "tenant_id": cleaned_tenant,
+            "statement_document_id": statement_document_id,
+            "supplier_key": supplier_key,
+            "site_id": event.site_id,
+            "now": timestamp,
+        }
+        self._bq.query(sql, params)
+
+        return StatementReconciliationOutcome(
+            status="submitted",
+            statement_document_id=statement_document_id,
+            supplier_key=supplier_key,
+            task_type=TASK_TYPE_MISSING_INVOICE,
+        )
+
+
+def _build_reconciliation_query(
+    *,
+    dataset: str,
+    statement_refs_table: str,
+    invoice_headers_table: str,
+    tasks_table: str,
+    bq: BigQueryAdapter,
+) -> str:
+    refs = bq.qualified_table(dataset, statement_refs_table)
+    headers = bq.qualified_table(dataset, invoice_headers_table)
+    tasks = bq.qualified_table(dataset, tasks_table)
+
+    return f"""
+WITH statement_refs AS (
+  SELECT
+    tenant_id,
+    statement_document_id,
+    supplier_key,
+    invoice_number,
+    invoice_date,
+    invoice_amount_gbp,
+    evidence_gcs_uri
+  FROM {refs}
+  WHERE tenant_id = @tenant_id
+    AND statement_document_id = @statement_document_id
+    AND supplier_key = @supplier_key
+),
+period AS (
+  SELECT MIN(invoice_date) AS period_start,
+         MAX(invoice_date) AS period_end
+  FROM statement_refs
+),
+missing AS (
+  SELECT ref.*
+  FROM statement_refs ref
+  LEFT JOIN {headers} hdr
+    ON hdr.tenant_id = ref.tenant_id
+   AND hdr.supplier_key = ref.supplier_key
+   AND hdr.invoice_number = ref.invoice_number
+  WHERE hdr.invoice_id IS NULL
+)
+MERGE {tasks} AS target
+USING (
+  SELECT
+    ref.tenant_id AS tenant_id,
+    CONCAT(
+      '"'task_',
+      TO_HEX(
+        SHA256(
+          TO_BYTES(
+            CONCAT(
+              ref.tenant_id,
+              '|',
+              ref.statement_document_id,
+              '|',
+              ref.invoice_number,
+              '|',
+              '{TASK_TYPE_MISSING_INVOICE}'
+            )
+          )
+        )
+      )
+    ) AS task_id,
+    @site_id AS site_id,
+    '{TASK_TYPE_MISSING_INVOICE}' AS task_type,
+    CONCAT('Missing invoice on statement: ', ref.invoice_number) AS title,
+    CONCAT(
+      'Supplier ', ref.supplier_key, '. ',
+      'Statement period ',
+      COALESCE(CAST(period.period_start AS STRING), 'unknown'),
+      ' to ',
+      COALESCE(CAST(period.period_end AS STRING), 'unknown'),
+      '. ',
+      'Missing invoice(s): ',
+      ref.invoice_number,
+      ' (',
+      COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+      ', ',
+      FORMAT('%.2f', ref.invoice_amount_gbp),
+      '). ',
+      'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+    ) AS summary,
+    'P1' AS severity,
+    'open' AS status,
+    'GM' AS assigned_role,
+    @now AS created_at,
+    NULL AS updated_at,
+    NULL AS due_at,
+    TO_JSON(
+      STRUCT(
+        [STRUCT('gcs_uri' AS type, ref.evidence_gcs_uri AS uri)] AS evidence_links,
+        ref.invoice_amount_gbp AS computed_impact_gbp,
+        0.7 AS confidence,
+        'Request missing invoice from supplier or upload to Hospo OS.' AS recommended_next_step,
+        [
+          ref.statement_document_id,
+          FORMAT(
+            '%s|%s|%0.2f',
+            ref.invoice_number,
+            COALESCE(CAST(ref.invoice_date AS STRING), 'unknown'),
+            ref.invoice_amount_gbp
+          )
+        ] AS source_record_ids,
+        NULL AS impact_pct_of_sales,
+        NULL AS confidence_reason_codes,
+        STRUCT(
+          CAST(period.period_start AS STRING) AS window_start,
+          CAST(period.period_end AS STRING) AS window_end
+        ) AS calculation_snapshot,
+        NULL AS approval_required,
+        NULL AS approver_roles
+      )
+    ) AS evidence_bundle_json,
+    NULL AS approval_required,
+    NULL AS approver_roles
+  FROM missing ref
+  CROSS JOIN period
+) AS source
+ON target.tenant_id = source.tenant_id
+ AND target.task_id = source.task_id
+WHEN NOT MATCHED THEN
+  INSERT (
+    tenant_id,
+    task_id,
+    site_id,
+    task_type,
+    title,
+    summary,
+    severity,
+    status,
+    assigned_role,
+    created_at,
+    updated_at,
+    due_at,
+    evidence_bundle_json,
+    approval_required,
+    approver_roles
+  )
+  VALUES (
+    source.tenant_id,
+    source.task_id,
+    source.site_id,
+    source.task_type,
+    source.title,
+    source.summary,
+    source.severity,
+    source.status,
+    source.assigned_role,
+    source.created_at,
+    source.updated_at,
+    source.due_at,
+    source.evidence_bundle_json,
+    source.approval_required,
+    source.approver_roles
+  );
+\"\"\"
+PY" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+
+
+thinking
+**Detecting and removing non-ASCII characters**
+
+Found a control character likely from a failed "£" insertion; will replace it with ASCII "GBP " and clean the file accordingly.
+exec
+/bin/zsh -lc "sed -n '1,240p' /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller/statement_reconciliation.py" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 61ms:
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from hospo_os.storage import BigQueryAdapter
+from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+from hospo_os.virtual_controller.schemas import EventEnvelope
+
+DEFAULT_PROCESSING_SOURCE = "virtual_controller"
+TASK_TYPE_MISSING_INVOICE = "invoice.missing_from_statement"
+
+
+class StatementReconciliationError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class StatementReconciliationOutcome:
+    status: str
+
+thinking
+**Replacing control character with GBP**
+file update
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -159,3 +159,3 @@
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+apply_patch(auto_approved=true) exited 0 in 36ms:
+Success. Updated the following files:
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller/statement_reconciliation.py
+file update:
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+file update:
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Using Python to detect non-ASCII characters**
+
+I'm preparing to run a Python script to identify any non-ASCII characters in the new file, ensuring character encoding issues are caught early.
+exec
+/bin/zsh -lc "python3 - <<'PY'
+import pathlib
+path = pathlib.Path('/Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/virtual_controller/statement_reconciliation.py')
+text = path.read_text()
+bad = [ch for ch in text if ord(ch) > 127]
+print('non-ascii count', len(bad))
+if bad:
+    print(set(bad))
+PY" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 97ms:
+non-ascii count 0
+file update:
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Preparing to add tests**
+exec
+/bin/zsh -lc "cat <<'PY' > /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+from hospo_os.virtual_controller.schemas import EventEnvelope
+from hospo_os.virtual_controller.statement_reconciliation import (
+    StatementReconciliationJob,
+    TASK_TYPE_MISSING_INVOICE,
+)
+
+
+def _build_event(event_type: str) -> EventEnvelope:
+    return EventEnvelope(
+        event_id=\"evt-1\",
+        event_type=event_type,
+        occurred_at=datetime(2026, 2, 1, tzinfo=timezone.utc),
+        received_at=datetime(2026, 2, 1, tzinfo=timezone.utc),
+        tenant_id=\"tenant-1\",
+        site_id=\"site-1\",
+        source_system=\"virtual_controller\",
+        source_record_id=\"stmt-1\",
+        correlation_id=\"corr-1\",
+        idempotency_key=\"tenant-1|stmt-1|supplier_statement.processed\",
+        payload={
+            \"statement_document_id\": \"stmt-1\",
+            \"supplier_key\": \"supplier-1\",
+        },
+    )
+
+
+def test_statement_reconciliation_runs_bq_query() -> None:
+    bq_client = InMemoryBqClient()
+    bq = BigQueryAdapter(bq_client)
+    job = StatementReconciliationJob(bq=bq)
+
+    event = _build_event(\"supplier_statement.processed\")
+    outcome = job.reconcile(event=event, now=datetime(2026, 2, 1, tzinfo=timezone.utc))
+
+    assert outcome.status == \"submitted\"
+    assert outcome.task_type == TASK_TYPE_MISSING_INVOICE
+
+    assert len(bq_client.queries) == 1
+    record = bq_client.queries[0]
+    assert \"supplier_statement_refs\" in record.sql
+    assert \"invoice_headers\" in record.sql
+    assert \"tasks\" in record.sql
+    assert TASK_TYPE_MISSING_INVOICE in record.sql
+
+    params = {param.name: param.value for param in record.parameters}
+    assert params[\"tenant_id\"] == \"tenant-1\"
+    assert params[\"statement_document_id\"] == \"stmt-1\"
+    assert params[\"supplier_key\"] == \"supplier-1\"
+    assert params[\"site_id\"] == \"site-1\"
+
+
+def test_statement_reconciliation_skips_non_statement_events() -> None:
+    bq_client = InMemoryBqClient()
+    bq = BigQueryAdapter(bq_client)
+    job = StatementReconciliationJob(bq=bq)
+
+    event = _build_event(\"invoice.processed\")
+    outcome = job.reconcile(event=event, now=datetime(2026, 2, 1, tzinfo=timezone.utc))
+
+    assert outcome.status == \"skipped\"
+    assert len(bq_client.queries) == 0
+PY" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 58ms:
+
+file update:
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+
+thinking
+**Cleaning unused variables and confirming event handling**
+
+I'm planning to remove an unused variable to avoid lint warnings and verifying that event payloads are handled safely with defaults. The SQL uses a JSON function which is acceptable, and module exports don't need adjusting since tests import directly.
+thinking
+**Verifying SQL formatting and logging plan**
+
+The SQL `FORMAT` calls for numeric values should work as expected without casting, and `statement_document_id` is included for task ID computation. I'll log major code changes after finishing with the appropriate command.
+exec
+/bin/zsh -lc 'ralph log "Implemented statement reconciliation job and tests"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 92ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+file update:
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Running targeted test suite**
+
+I'm running the specific test file for cadence engine shift report flow as required before running the full validation script.
+exec
+/bin/zsh -lc 'python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 371ms:
+..............                                                           [100%]
+14 passed in 0.10s
+file update:
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Running validation script**
+exec
+/bin/zsh -lc ./scripts/validate.sh in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 exited 1 in 140ms:
+hospo_os/tests/test_virtual_controller_statement_reconciliation.py:1:1: I001 [*] Import block is un-sorted or un-formatted
+   |
+ 1 | / from __future__ import annotations
+ 2 | | 
+ 3 | | from datetime import datetime, timezone
+ 4 | | 
+ 5 | | from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ 6 | | from hospo_os.virtual_controller.schemas import EventEnvelope
+ 7 | | from hospo_os.virtual_controller.statement_reconciliation import (
+ 8 | |     StatementReconciliationJob,
+ 9 | |     TASK_TYPE_MISSING_INVOICE,
+10 | | )
+11 | | 
+12 | | 
+13 | | def _build_event(event_type: str) -> EventEnvelope:
+   | |_^ I001
+14 |       return EventEnvelope(
+15 |           event_id="evt-1",
+   |
+   = help: Organize imports
+file update:
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Aligning import order with ruff/isort**
+
+I'm reviewing ruff's import sorting suggestions, noticing the need to reorder imports alphabetically within standard library, third-party, and first-party groups without extra blank lines, and I'll adjust import lines accordingly to match isort style before applying fixes.
+file update
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -7,4 +7,4 @@
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+apply_patch(auto_approved=true) exited 0 in 37ms:
+Success. Updated the following files:
+M /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Running validate again**
+exec
+/bin/zsh -lc ./scripts/validate.sh in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 1.53s:
+All checks passed!
+166 files already formatted
+........................................................................ [ 31%]
+........................................................................ [ 63%]
+........................................................................ [ 94%]
+............                                                             [100%]
+228 passed in 1.18s
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Adding test log output**
+exec
+/bin/zsh -lc 'ralph log "Ran tests: pytest cadence_engine_shift_report_flow and scripts/validate.sh"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 88ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Awaiting review before commit**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 74ms:
+ M .ralph/activity.log
+ M .ralph/errors.log
+ M .ralph/runs/run-20260202-000221-24537-iter-1.log
+ M .ralph/runs/run-20260202-000221-24537-iter-1.md
+ M ralph/prd_virtual_controller_v0.1_loop.json
+?? .ralph/runs/run-20260202-002136-28494-iter-1.log
+?? hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+?? hospo_os/virtual_controller/statement_reconciliation.py
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+
+thinking
+**Distinguishing run changes from prior modifications**
+
+Noticed the repo has unrelated modified files from before this run; I'll ensure only files changed by this run—like activity logs and new run logs—are committed, excluding prior unrelated modifications.
+thinking
+**Clarifying commit scope amid conflicting instructions**
+
+I'm resolving conflicts between requiring a clean working tree and not reverting unrelated pre-existing changes by planning to inspect diffs to confirm which modifications truly stem from this run; only those confirmed as updated by this run (like logs) will be committed, while pre-existing unrelated changes remain uncommitted.
+exec
+/bin/zsh -lc 'git diff --stat' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 101ms:
+ .ralph/activity.log                              |   6 +
+ .ralph/errors.log                                |   1 +
+ .ralph/runs/run-20260202-000221-24537-iter-1.log | 314 ++++++++++++++++++++++-
+ .ralph/runs/run-20260202-000221-24537-iter-1.md  |  32 ++-
+ ralph/prd_virtual_controller_v0.1_loop.json      |  11 +-
+ 5 files changed, 350 insertions(+), 14 deletions(-)
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+
+thinking
+**Identifying unrelated file modifications**
+
+The modified run logs and prd files correspond to earlier runs not matching our current run ID, so I'll leave those uncommitted and focus on committing only our new files and intended changes.
+thinking
+**Evaluating required commit scope**
+
+I'm confirming that all changes from this run, including .ralph activity, progress, and our run logs, must be committed, so I'll include those plus updated PRD loop files likely changed by automation, ensuring a clean working tree after commit despite unrelated earlier run log modifications.
+exec
+/bin/zsh -lc 'tail -n 20 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-000221-24537-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 75ms:
++            return InvoiceExtractionOutcome(
++                status="skipped",
++                invoice_id=None,
++                task_id=None,
++                issues=issues,
++                confidence=0.0,
++            )
++
+         record = self._document_store.get(cleaned_tenant, cleaned_document)
+         timestamp = now or datetime.now(timezone.utc)
+         input_payload = InvoiceDocumentInput(
+
+tokens used
+156,638
+Added supplier statement parsing with heuristic/LLM extraction, wrote statement refs to BigQuery with evidence links, emitted `supplier_statement.processed`, and guarded invoice extraction from statement docs. Updated schema/tests and run/progress logs.
+- Files: `hospo_os/virtual_controller/statement_parsing.py`, `hospo_os/virtual_controller/invoice_extraction.py`, `hospo_os/tests/test_virtual_controller_statement_parsing.py`, `hospo_os/tests/test_virtual_controller_invoice_extraction.py`, `docs/schemas/virtual_controller_statement_extract.schema.json`, `.ralph/progress.md`, `.ralph/runs/run-20260202-000221-24537-iter-1.md`
+- Tests: `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`, `./scripts/validate.sh`
+- Note: `.ralph/runs/run-20260202-000221-24537-iter-1.log` is continuously updated by activity logging during the run.
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+
+thinking
+**Diagnosing unexpected run log modifications**
+
+The older run log shows uncommitted modifications likely from prior processes, not current work; to meet requirements, committing them alongside our changes may be necessary despite not originating from us.
+thinking
+**Evaluating commit scope for pre-existing modifications**
+
+Considering instructions and constraints, committing all tracked changes—including logs and PRD status updates from current and prior runs—seems necessary to ensure a clean working tree without altering code, aligning with requirements despite including pre-existing modifications.
+exec
+/bin/zsh -lc 'git diff /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/errors.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 82ms:
+diff --git a/.ralph/errors.log b/.ralph/errors.log
+index 8137ae6..d0271ff 100644
+--- a/.ralph/errors.log
++++ b/.ralph/errors.log
+@@ -84,3 +84,4 @@
+ [2026-02-01 04:25:51] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-040027-45595-iter-1.md
+ [2026-02-01 04:41:04] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-042553-52923-iter-1.md
+ [2026-02-01 05:01:58] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260201-044107-56309-iter-1.md
++[2026-02-02 00:21:34] ITERATION 1 left uncommitted changes; review run summary at /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-000221-24537-iter-1.md
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+thinking
+**Noticing unexpected log line**
+
+A log line with an old timestamp appeared in the current git diff but seems to originate from a previous run or system append; I'll check related diffs to decide if it should be committed for repository cleanliness.
+exec
+/bin/zsh -lc 'git diff /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/ralph/prd_virtual_controller_v0.1_loop.json' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 69ms:
+diff --git a/ralph/prd_virtual_controller_v0.1_loop.json b/ralph/prd_virtual_controller_v0.1_loop.json
+index cce6422..7629999 100644
+--- a/ralph/prd_virtual_controller_v0.1_loop.json
++++ b/ralph/prd_virtual_controller_v0.1_loop.json
+@@ -557,10 +557,10 @@
+         "Emit event supplier_statement.processed."
+       ],
+       "dependsOn": [],
+-      "status": "in_progress",
++      "status": "done",
+       "startedAt": "2026-02-02T00:02:21.440983+00:00",
+-      "completedAt": null,
+-      "updatedAt": "2026-02-02T00:02:21.440984+00:00"
++      "completedAt": "2026-02-02T00:21:34.850076+00:00",
++      "updatedAt": "2026-02-02T00:21:34.849982+00:00"
+     },
+     {
+       "id": "VC-011",
+@@ -573,7 +573,10 @@
+         "Idempotent: repeated runs do not duplicate tasks."
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+index 00751d6021a861ef1eae1057f62ba3cfdf71838d..8c5454d9c91dd111b7c79315ccbc004dcbbf6247
+--- a/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
++++ b/hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+@@ -5,8 +5,8 @@
+ from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
+ from hospo_os.virtual_controller.schemas import EventEnvelope
+ from hospo_os.virtual_controller.statement_reconciliation import (
++    TASK_TYPE_MISSING_INVOICE,
+     StatementReconciliationJob,
+-    TASK_TYPE_MISSING_INVOICE,
+ )
+ 
+ 
+diff --git a/hospo_os/virtual_controller/statement_reconciliation.py b/hospo_os/virtual_controller/statement_reconciliation.py
+index f397197a5aa377152ee22987f310e4d8eb1b29a7..69c4a8e93abbbb5a12c3f47f2114ac771c8b00bb
+--- a/hospo_os/virtual_controller/statement_reconciliation.py
++++ b/hospo_os/virtual_controller/statement_reconciliation.py
+@@ -157,7 +157,7 @@
+       ref.invoice_number,
+       ' (',
+       COALESCE(CAST(ref.invoice_date AS STRING), 'unknown date'),
+-      ', ',
++      ', GBP ',
+       FORMAT('%.2f', ref.invoice_amount_gbp),
+       '). ',
+       'Suggested action: request invoice copy from supplier and upload to Hospo OS.'
+
+
+
+thinking
+**Deciding commit scope amid pre-existing changes**
+
+I’m weighing whether to include all modifications or only files changed during this run, balancing instruction compliance with practical clean state goals; ultimately, staging just run-related files and noting remaining changes in the progress log seems best to minimize scope while adhering to requirements.
+thinking
+**Resolving commit step sequencing**
+
+I’m confirming that step 10 requires staging and committing all changes including pre-existing ones and new files, then step 11 appends the progress log after commit; to keep a clean state and comply fully, I’ll perform a second commit just for the progress log update after the initial commit.
+exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
