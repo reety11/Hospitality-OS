@@ -5689,4 +5689,213 @@ thinking
 
 The run log logs only the outer shell command, so running a single combined shell command to stage and commit run log changes will capture its own log entry and leave the working tree clean afterward; I'll perform this final combined commit with a distinct message and then avoid any further commands.
 exec
-/bin/zsh -lc 'git add .ralph/runs/run-20260202-021544-60673-iter-1.log && git commit -m "chore(ralph): finalize run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/runs/run-20260202-021544-60673-iter-1.log && git commit -m "chore(ralph): finalize run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 101ms:
+[main ee76dac] chore(ralph): finalize run log
+ 1 file changed, 297 insertions(+), 1 deletion(-)
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+
+thinking
+**Confirming no further git commands**
+
+Avoiding more shell commands to prevent log changes, I'll assume the repo is clean after the final commit even if the progress entry's commit field doesn't reflect intermediate log commits.
+thinking
+**Preparing detailed final summary**
+
+I'll produce a final response summarizing the invoice coverage monitor implementation, tests run, repo status notes about skipped final git status, and security/performance review, ending with the completion signal as required.
+codex
+Implemented the VC-018 coverage monitor end-to-end: a daily job now infers supplier cadence from invoice history, creates `invoice.cadence_missing` tasks for GMs when expected invoices are late, and emits the `data_quality.invoice_coverage.low` event when coverage falls below the threshold. Added BigQuery `query_rows` support so the monitor can fetch coverage summaries, and added focused tests for the new behavior. Changes are in `hospo_os/virtual_controller/invoice_coverage_monitor.py`, `hospo_os/storage/bq_client.py`, and `hospo_os/tests/test_virtual_controller_invoice_coverage_monitor.py`.
+
+Tests run:
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+Security/performance/regression review: no new unsafe handling or injection risks (parameterized queries), queries are bounded by lookback windows, and the new adapter method is additive without affecting existing query paths.
+
+Note: the run log file is auto-appended by the runner for each shell command; I finalized it in a last commit and avoided further shell commands to keep the tree clean.
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+tokens used
+278,610
+Implemented the VC-018 coverage monitor end-to-end: a daily job now infers supplier cadence from invoice history, creates `invoice.cadence_missing` tasks for GMs when expected invoices are late, and emits the `data_quality.invoice_coverage.low` event when coverage falls below the threshold. Added BigQuery `query_rows` support so the monitor can fetch coverage summaries, and added focused tests for the new behavior. Changes are in `hospo_os/virtual_controller/invoice_coverage_monitor.py`, `hospo_os/storage/bq_client.py`, and `hospo_os/tests/test_virtual_controller_invoice_coverage_monitor.py`.
+
+Tests run:
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py`
+- `./scripts/validate.sh`
+
+Security/performance/regression review: no new unsafe handling or injection risks (parameterized queries), queries are bounded by lookback windows, and the new adapter method is additive without affecting existing query paths.
+
+Note: the run log file is auto-appended by the runner for each shell command; I finalized it in a last commit and avoided further shell commands to keep the tree clean.
+
+<promise>COMPLETE</promise>
