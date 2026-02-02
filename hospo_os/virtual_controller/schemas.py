@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 SCHEMA_VERSION = "0.1"
 SchemaVersion = Literal["0.1"]
+VatScheme = Literal["standard", "cash_accounting", "flat_rate", "annual"]
 
 
 class SchemaBase(BaseModel):
@@ -174,10 +175,14 @@ class OverheadThresholds(BaseModel):
 
 
 class VatConfig(BaseModel):
-    scheme: Literal["standard", "cash_accounting", "flat_rate", "annual"] | None = None
+    scheme: VatScheme | None
     reminder_offsets_days: list[int] | None = None
 
     model_config = ConfigDict(extra="forbid")
+
+    @property
+    def advisory_only(self) -> bool:
+        return self.scheme is None
 
 
 class CashBufferRule(BaseModel):
@@ -194,7 +199,7 @@ class TenantConfig(SchemaBase):
     confidence_thresholds: ConfidenceThresholds
     overhead_thresholds: OverheadThresholds
     subscription_owner_notify_floor_pct_sales: float | None = None
-    vat: VatConfig | None = None
+    vat: VatConfig
     cash_buffer_rule: CashBufferRule | None = None
     notification_policy: dict[str, Any]
 
@@ -216,3 +221,24 @@ class SiteConfig(SchemaBase):
     during_service_p1_allowed_categories: list[str] | None = None
 
     model_config = ConfigDict(extra="allow")
+
+
+class VatPeriod(SchemaBase):
+    tenant_id: str
+    vat_period_id: str
+    period_start: str
+    period_end: str
+    due_date: str
+    filing_frequency: str
+    scheme: VatScheme | None
+    status: str | None = None
+
+
+class VatSnapshot(SchemaBase):
+    tenant_id: str
+    vat_period_id: str
+    snapshot_source: str
+    as_of: datetime
+    net_vat_position_gbp: float
+    evidence_link: str
+    payload_json: dict[str, Any] | None = None

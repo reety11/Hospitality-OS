@@ -11,4 +11,6 @@ from .schemas import (  # noqa: F401
     StatementInvoiceRef,
     Task,
     TenantConfig,
+    VatPeriod,
+    VatSnapshot,
 )

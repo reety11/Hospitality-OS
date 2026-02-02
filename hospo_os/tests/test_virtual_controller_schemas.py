@@ -21,6 +21,9 @@ from hospo_os.virtual_controller.schemas import (
     StatementInvoiceRef,
     Task,
     TenantConfig,
+    VatConfig,
+    VatPeriod,
+    VatSnapshot,
 )
 
 SCHEMA_DIR = Path(__file__).resolve().parents[2] / "docs" / "schemas"
@@ -85,6 +88,18 @@ SCHEMA_CASES = (
         schema_file="grn_discrepancy.schema.json",
     ),
     SchemaCase(
+        name="vat_period",
+        model=VatPeriod,
+        fixture_file="vat_period.json",
+        schema_file="vat_period.schema.json",
+    ),
+    SchemaCase(
+        name="vat_snapshot",
+        model=VatSnapshot,
+        fixture_file="vat_snapshot.json",
+        schema_file="vat_snapshot.schema.json",
+    ),
+    SchemaCase(
         name="tenant_config",
         model=TenantConfig,
         fixture_file="tenant_config.json",
@@ -111,3 +126,8 @@ def test_schema_round_trip(case: SchemaCase) -> None:
     schema_path = SCHEMA_DIR / case.schema_file
     schema = resolve_schema(json.loads(schema_path.read_text(encoding="utf-8")), schema_path.parent)
     Draft202012Validator(schema).validate(dumped)
+
+
+def test_vat_config_advisory_only_when_scheme_unknown() -> None:
+    config = VatConfig(scheme=None, reminder_offsets_days=[21, 7, 2])
+    assert config.advisory_only is True
