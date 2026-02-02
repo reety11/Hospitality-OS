@@ -17515,4 +17515,1339 @@ thinking
 
 Preparing to stage and commit new progress, activity, and run logs, accepting the temporary mismatch in "Post-commit status" since the tree will be clean after the next commit.
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 88ms:
+
+file update:
+diff --git a/docs/schemas/tenant_config.schema.json b/docs/schemas/tenant_config.schema.json
+index 923941f556ee81fe062ee0b07e7039aa3a8e37c1..4ad1301ac7a7aed3d9af1c1973d91c7a03c33073
+--- a/docs/schemas/tenant_config.schema.json
++++ b/docs/schemas/tenant_config.schema.json
+@@ -10,6 +10,7 @@
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+     "overhead_thresholds",
++    "vat",
+     "notification_policy"
+   ],
+   "properties": {
+@@ -88,6 +89,9 @@
+     },
+     "vat": {
+       "type": "object",
++      "required": [
++        "scheme"
++      ],
+       "properties": {
+         "scheme": {
+           "type": [
+diff --git a/docs/schemas/vat_period.schema.json b/docs/schemas/vat_period.schema.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..67776103feec5b9dbcb165c2b694828a80ddf8ec
+--- /dev/null
++++ b/docs/schemas/vat_period.schema.json
+@@ -0,0 +1,61 @@
++{
++  "$schema": "https://json-schema.org/draft/2020-12/schema",
++  "$id": "https://hospo-os.local/schemas/vat_period.schema.json",
++  "title": "VAT Period",
++  "type": "object",
++  "additionalProperties": false,
++  "required": [
++    "schema_version",
++    "tenant_id",
++    "vat_period_id",
++    "period_start",
++    "period_end",
++    "due_date",
++    "filing_frequency",
++    "scheme"
++  ],
++  "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
++    "tenant_id": {
++      "type": "string"
++    },
++    "vat_period_id": {
++      "type": "string"
++    },
++    "period_start": {
++      "type": "string"
++    },
++    "period_end": {
++      "type": "string"
++    },
++    "due_date": {
++      "type": "string"
++    },
++    "filing_frequency": {
++      "type": "string"
++    },
++    "scheme": {
++      "type": [
++        "string",
++        "null"
++      ],
++      "enum": [
++        null,
++        "standard",
++        "cash_accounting",
++        "flat_rate",
++        "annual"
++      ]
++    },
++    "status": {
++      "type": [
++        "string",
++        "null"
++      ]
++    }
++  }
++}
+diff --git a/docs/schemas/vat_snapshot.schema.json b/docs/schemas/vat_snapshot.schema.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a77c9d182647f3eae31037b5f8a3483bde572fb
+--- /dev/null
++++ b/docs/schemas/vat_snapshot.schema.json
+@@ -0,0 +1,45 @@
++{
++  "$schema": "https://json-schema.org/draft/2020-12/schema",
++  "$id": "https://hospo-os.local/schemas/vat_snapshot.schema.json",
++  "title": "VAT Snapshot",
++  "type": "object",
++  "additionalProperties": false,
++  "required": [
++    "schema_version",
++    "tenant_id",
++    "vat_period_id",
++    "snapshot_source",
++    "as_of",
++    "net_vat_position_gbp",
++    "evidence_link"
++  ],
++  "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
++    "tenant_id": {
++      "type": "string"
++    },
++    "vat_period_id": {
++      "type": "string"
++    },
++    "snapshot_source": {
++      "type": "string"
++    },
++    "as_of": {
++      "type": "string"
++    },
++    "net_vat_position_gbp": {
++      "type": "number"
++    },
++    "evidence_link": {
++      "type": "string"
++    },
++    "payload_json": {
++      "type": "object",
++      "additionalProperties": true
++    }
++  }
++}
+diff --git a/docs/schemas/virtual_controller_config.schema.v0.2.json b/docs/schemas/virtual_controller_config.schema.v0.2.json
+index 3da36f7598e1e42dfebe3aa581100efb15c13e9b..15c66a39c8689a04c2343998684d630fc1854052
+--- a/docs/schemas/virtual_controller_config.schema.v0.2.json
++++ b/docs/schemas/virtual_controller_config.schema.v0.2.json
+@@ -116,6 +116,9 @@
+           ]
+         }
+       },
++      "required": [
++        "scheme"
++      ],
+       "type": "object"
+     }
+   },
+@@ -123,7 +126,8 @@
+     "config_version",
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+-    "overhead_thresholds"
++    "overhead_thresholds",
++    "vat"
+   ],
+   "title": "Virtual Controller Config (v0.2)",
+   "type": "object"
+diff --git a/hospo_os/tests/fixtures/virtual_controller/vat_period.json b/hospo_os/tests/fixtures/virtual_controller/vat_period.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4ba7b6d184fde5f1141938fd4de3154b9d9a69e
+--- /dev/null
++++ b/hospo_os/tests/fixtures/virtual_controller/vat_period.json
+@@ -0,0 +1,11 @@
++{
++  "schema_version": "0.1",
++  "tenant_id": "tenant_001",
++  "vat_period_id": "2025-Q1",
++  "period_start": "2025-01-01",
++  "period_end": "2025-03-31",
++  "due_date": "2025-05-07",
++  "filing_frequency": "quarterly",
++  "scheme": "standard",
++  "status": "open"
++}
+diff --git a/hospo_os/tests/fixtures/virtual_controller/vat_snapshot.json b/hospo_os/tests/fixtures/virtual_controller/vat_snapshot.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..a087d7c4d037324b5b03b420da2657356b8e8d29
+--- /dev/null
++++ b/hospo_os/tests/fixtures/virtual_controller/vat_snapshot.json
+@@ -0,0 +1,13 @@
++{
++  "schema_version": "0.1",
++  "tenant_id": "tenant_001",
++  "vat_period_id": "2025-Q1",
++  "snapshot_source": "xero",
++  "as_of": "2025-04-10T09:15:00Z",
++  "net_vat_position_gbp": 1250.5,
++  "evidence_link": "gs://hospo-vc-demo/vat/tenant_001/2025-Q1/report.pdf",
++  "payload_json": {
++    "box1_vat_due_sales": 2400.0,
++    "box4_vat_reclaimed_purchases": 1149.5
++  }
++}
+diff --git a/hospo_os/tests/test_virtual_controller_schemas.py b/hospo_os/tests/test_virtual_controller_schemas.py
+index 42d3e04bf77b2ca64bfbf1d2dd6363adb50dbffd..4f621606f104a96a71b211d1f48d3b92fde4a12e
+--- a/hospo_os/tests/test_virtual_controller_schemas.py
++++ b/hospo_os/tests/test_virtual_controller_schemas.py
+@@ -21,6 +21,9 @@
+     StatementInvoiceRef,
+     Task,
+     TenantConfig,
++    VatConfig,
++    VatPeriod,
++    VatSnapshot,
+ )
+ 
+ SCHEMA_DIR = Path(__file__).resolve().parents[2] / "docs" / "schemas"
+@@ -85,6 +88,18 @@
+         schema_file="grn_discrepancy.schema.json",
+     ),
+     SchemaCase(
++        name="vat_period",
++        model=VatPeriod,
++        fixture_file="vat_period.json",
++        schema_file="vat_period.schema.json",
++    ),
++    SchemaCase(
++        name="vat_snapshot",
++        model=VatSnapshot,
++        fixture_file="vat_snapshot.json",
++        schema_file="vat_snapshot.schema.json",
++    ),
++    SchemaCase(
+         name="tenant_config",
+         model=TenantConfig,
+         fixture_file="tenant_config.json",
+@@ -111,3 +126,8 @@
+     schema_path = SCHEMA_DIR / case.schema_file
+     schema = resolve_schema(json.loads(schema_path.read_text(encoding="utf-8")), schema_path.parent)
+     Draft202012Validator(schema).validate(dumped)
++
++
++def test_vat_config_advisory_only_when_scheme_unknown() -> None:
++    config = VatConfig(scheme=None, reminder_offsets_days=[21, 7, 2])
++    assert config.advisory_only is True
+diff --git a/hospo_os/virtual_controller/__init__.py b/hospo_os/virtual_controller/__init__.py
+index 7c8f7e873d2b3b54ffdf1c376fb8ea40529447ed..1d250fcddb6af46b336dda2ca3d1e8e47b57673e
+--- a/hospo_os/virtual_controller/__init__.py
++++ b/hospo_os/virtual_controller/__init__.py
+@@ -11,4 +11,6 @@
+     StatementInvoiceRef,
+     Task,
+     TenantConfig,
++    VatPeriod,
++    VatSnapshot,
+ )
+diff --git a/hospo_os/virtual_controller/schemas.py b/hospo_os/virtual_controller/schemas.py
+index 717d6bf00fba3c8f01a53b5e08224a0c6cf0809f..bf66e92d177ba9e32c6dc3bf482403dfebaf86a8
+--- a/hospo_os/virtual_controller/schemas.py
++++ b/hospo_os/virtual_controller/schemas.py
+@@ -7,6 +7,7 @@
+ 
+ SCHEMA_VERSION = "0.1"
+ SchemaVersion = Literal["0.1"]
++VatScheme = Literal["standard", "cash_accounting", "flat_rate", "annual"]
+ 
+ 
+ class SchemaBase(BaseModel):
+@@ -174,11 +175,15 @@
+ 
+ 
+ class VatConfig(BaseModel):
+-    scheme: Literal["standard", "cash_accounting", "flat_rate", "annual"] | None = None
++    scheme: VatScheme | None
+     reminder_offsets_days: list[int] | None = None
+ 
+     model_config = ConfigDict(extra="forbid")
+ 
++    @property
++    def advisory_only(self) -> bool:
++        return self.scheme is None
++
+ 
+ class CashBufferRule(BaseModel):
+     mode: Literal["fixed_gbp", "pct_monthly_sales", "pct_weekly_sales"]
+@@ -194,7 +199,7 @@
+     confidence_thresholds: ConfidenceThresholds
+     overhead_thresholds: OverheadThresholds
+     subscription_owner_notify_floor_pct_sales: float | None = None
+-    vat: VatConfig | None = None
++    vat: VatConfig
+     cash_buffer_rule: CashBufferRule | None = None
+     notification_policy: dict[str, Any]
+ 
+@@ -216,3 +221,24 @@
+     during_service_p1_allowed_categories: list[str] | None = None
+ 
+     model_config = ConfigDict(extra="allow")
++
++
++class VatPeriod(SchemaBase):
++    tenant_id: str
++    vat_period_id: str
++    period_start: str
++    period_end: str
++    due_date: str
++    filing_frequency: str
++    scheme: VatScheme | None
++    status: str | None = None
++
++
++class VatSnapshot(SchemaBase):
++    tenant_id: str
++    vat_period_id: str
++    snapshot_source: str
++    as_of: datetime
++    net_vat_position_gbp: float
++    evidence_link: str
++    payload_json: dict[str, Any] | None = None
+
+
+thinking
+**Committing progress log update**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update progress log" -m "Record VC-020 run logs and progress entry."' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 94ms:
+[main 734efd6] chore(ralph): update progress log
+ 3 files changed, 3717 insertions(+)
+file update:
+diff --git a/docs/schemas/tenant_config.schema.json b/docs/schemas/tenant_config.schema.json
+index 923941f556ee81fe062ee0b07e7039aa3a8e37c1..4ad1301ac7a7aed3d9af1c1973d91c7a03c33073
+--- a/docs/schemas/tenant_config.schema.json
++++ b/docs/schemas/tenant_config.schema.json
+@@ -10,6 +10,7 @@
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+     "overhead_thresholds",
++    "vat",
+     "notification_policy"
+   ],
+   "properties": {
+@@ -88,6 +89,9 @@
+     },
+     "vat": {
+       "type": "object",
++      "required": [
++        "scheme"
++      ],
+       "properties": {
+         "scheme": {
+           "type": [
+diff --git a/docs/schemas/vat_period.schema.json b/docs/schemas/vat_period.schema.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..67776103feec5b9dbcb165c2b694828a80ddf8ec
+--- /dev/null
++++ b/docs/schemas/vat_period.schema.json
+@@ -0,0 +1,61 @@
++{
++  "$schema": "https://json-schema.org/draft/2020-12/schema",
++  "$id": "https://hospo-os.local/schemas/vat_period.schema.json",
++  "title": "VAT Period",
++  "type": "object",
++  "additionalProperties": false,
++  "required": [
++    "schema_version",
++    "tenant_id",
++    "vat_period_id",
++    "period_start",
++    "period_end",
++    "due_date",
++    "filing_frequency",
++    "scheme"
++  ],
++  "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
++    "tenant_id": {
++      "type": "string"
++    },
++    "vat_period_id": {
++      "type": "string"
++    },
++    "period_start": {
++      "type": "string"
++    },
++    "period_end": {
++      "type": "string"
++    },
++    "due_date": {
++      "type": "string"
++    },
++    "filing_frequency": {
++      "type": "string"
++    },
++    "scheme": {
++      "type": [
++        "string",
++        "null"
++      ],
++      "enum": [
++        null,
++        "standard",
++        "cash_accounting",
++        "flat_rate",
++        "annual"
++      ]
++    },
++    "status": {
++      "type": [
++        "string",
++        "null"
++      ]
++    }
++  }
++}
+diff --git a/docs/schemas/vat_snapshot.schema.json b/docs/schemas/vat_snapshot.schema.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a77c9d182647f3eae31037b5f8a3483bde572fb
+--- /dev/null
++++ b/docs/schemas/vat_snapshot.schema.json
+@@ -0,0 +1,45 @@
++{
++  "$schema": "https://json-schema.org/draft/2020-12/schema",
++  "$id": "https://hospo-os.local/schemas/vat_snapshot.schema.json",
++  "title": "VAT Snapshot",
++  "type": "object",
++  "additionalProperties": false,
++  "required": [
++    "schema_version",
++    "tenant_id",
++    "vat_period_id",
++    "snapshot_source",
++    "as_of",
++    "net_vat_position_gbp",
++    "evidence_link"
++  ],
++  "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
++    "tenant_id": {
++      "type": "string"
++    },
++    "vat_period_id": {
++      "type": "string"
++    },
++    "snapshot_source": {
++      "type": "string"
++    },
++    "as_of": {
++      "type": "string"
++    },
++    "net_vat_position_gbp": {
++      "type": "number"
++    },
++    "evidence_link": {
++      "type": "string"
++    },
++    "payload_json": {
++      "type": "object",
++      "additionalProperties": true
++    }
++  }
++}
+diff --git a/docs/schemas/virtual_controller_config.schema.v0.2.json b/docs/schemas/virtual_controller_config.schema.v0.2.json
+index 3da36f7598e1e42dfebe3aa581100efb15c13e9b..15c66a39c8689a04c2343998684d630fc1854052
+--- a/docs/schemas/virtual_controller_config.schema.v0.2.json
++++ b/docs/schemas/virtual_controller_config.schema.v0.2.json
+@@ -116,6 +116,9 @@
+           ]
+         }
+       },
++      "required": [
++        "scheme"
++      ],
+       "type": "object"
+     }
+   },
+@@ -123,7 +126,8 @@
+     "config_version",
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+-    "overhead_thresholds"
++    "overhead_thresholds",
++    "vat"
+   ],
+   "title": "Virtual Controller Config (v0.2)",
+   "type": "object"
+diff --git a/hospo_os/tests/fixtures/virtual_controller/vat_period.json b/hospo_os/tests/fixtures/virtual_controller/vat_period.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4ba7b6d184fde5f1141938fd4de3154b9d9a69e
+--- /dev/null
++++ b/hospo_os/tests/fixtures/virtual_controller/vat_period.json
+@@ -0,0 +1,11 @@
++{
++  "schema_version": "0.1",
++  "tenant_id": "tenant_001",
++  "vat_period_id": "2025-Q1",
++  "period_start": "2025-01-01",
++  "period_end": "2025-03-31",
++  "due_date": "2025-05-07",
++  "filing_frequency": "quarterly",
++  "scheme": "standard",
++  "status": "open"
++}
+diff --git a/hospo_os/tests/fixtures/virtual_controller/vat_snapshot.json b/hospo_os/tests/fixtures/virtual_controller/vat_snapshot.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..a087d7c4d037324b5b03b420da2657356b8e8d29
+--- /dev/null
++++ b/hospo_os/tests/fixtures/virtual_controller/vat_snapshot.json
+@@ -0,0 +1,13 @@
++{
++  "schema_version": "0.1",
++  "tenant_id": "tenant_001",
++  "vat_period_id": "2025-Q1",
++  "snapshot_source": "xero",
++  "as_of": "2025-04-10T09:15:00Z",
++  "net_vat_position_gbp": 1250.5,
++  "evidence_link": "gs://hospo-vc-demo/vat/tenant_001/2025-Q1/report.pdf",
++  "payload_json": {
++    "box1_vat_due_sales": 2400.0,
++    "box4_vat_reclaimed_purchases": 1149.5
++  }
++}
+diff --git a/hospo_os/tests/test_virtual_controller_schemas.py b/hospo_os/tests/test_virtual_controller_schemas.py
+index 42d3e04bf77b2ca64bfbf1d2dd6363adb50dbffd..4f621606f104a96a71b211d1f48d3b92fde4a12e
+--- a/hospo_os/tests/test_virtual_controller_schemas.py
++++ b/hospo_os/tests/test_virtual_controller_schemas.py
+@@ -21,6 +21,9 @@
+     StatementInvoiceRef,
+     Task,
+     TenantConfig,
++    VatConfig,
++    VatPeriod,
++    VatSnapshot,
+ )
+ 
+ SCHEMA_DIR = Path(__file__).resolve().parents[2] / "docs" / "schemas"
+@@ -85,6 +88,18 @@
+         schema_file="grn_discrepancy.schema.json",
+     ),
+     SchemaCase(
++        name="vat_period",
++        model=VatPeriod,
++        fixture_file="vat_period.json",
++        schema_file="vat_period.schema.json",
++    ),
++    SchemaCase(
++        name="vat_snapshot",
++        model=VatSnapshot,
++        fixture_file="vat_snapshot.json",
++        schema_file="vat_snapshot.schema.json",
++    ),
++    SchemaCase(
+         name="tenant_config",
+         model=TenantConfig,
+         fixture_file="tenant_config.json",
+@@ -111,3 +126,8 @@
+     schema_path = SCHEMA_DIR / case.schema_file
+     schema = resolve_schema(json.loads(schema_path.read_text(encoding="utf-8")), schema_path.parent)
+     Draft202012Validator(schema).validate(dumped)
++
++
++def test_vat_config_advisory_only_when_scheme_unknown() -> None:
++    config = VatConfig(scheme=None, reminder_offsets_days=[21, 7, 2])
++    assert config.advisory_only is True
+diff --git a/hospo_os/virtual_controller/__init__.py b/hospo_os/virtual_controller/__init__.py
+index 7c8f7e873d2b3b54ffdf1c376fb8ea40529447ed..1d250fcddb6af46b336dda2ca3d1e8e47b57673e
+--- a/hospo_os/virtual_controller/__init__.py
++++ b/hospo_os/virtual_controller/__init__.py
+@@ -11,4 +11,6 @@
+     StatementInvoiceRef,
+     Task,
+     TenantConfig,
++    VatPeriod,
++    VatSnapshot,
+ )
+diff --git a/hospo_os/virtual_controller/schemas.py b/hospo_os/virtual_controller/schemas.py
+index 717d6bf00fba3c8f01a53b5e08224a0c6cf0809f..bf66e92d177ba9e32c6dc3bf482403dfebaf86a8
+--- a/hospo_os/virtual_controller/schemas.py
++++ b/hospo_os/virtual_controller/schemas.py
+@@ -7,6 +7,7 @@
+ 
+ SCHEMA_VERSION = "0.1"
+ SchemaVersion = Literal["0.1"]
++VatScheme = Literal["standard", "cash_accounting", "flat_rate", "annual"]
+ 
+ 
+ class SchemaBase(BaseModel):
+@@ -174,11 +175,15 @@
+ 
+ 
+ class VatConfig(BaseModel):
+-    scheme: Literal["standard", "cash_accounting", "flat_rate", "annual"] | None = None
++    scheme: VatScheme | None
+     reminder_offsets_days: list[int] | None = None
+ 
+     model_config = ConfigDict(extra="forbid")
+ 
++    @property
++    def advisory_only(self) -> bool:
++        return self.scheme is None
++
+ 
+ class CashBufferRule(BaseModel):
+     mode: Literal["fixed_gbp", "pct_monthly_sales", "pct_weekly_sales"]
+@@ -194,7 +199,7 @@
+     confidence_thresholds: ConfidenceThresholds
+     overhead_thresholds: OverheadThresholds
+     subscription_owner_notify_floor_pct_sales: float | None = None
+-    vat: VatConfig | None = None
++    vat: VatConfig
+     cash_buffer_rule: CashBufferRule | None = None
+     notification_policy: dict[str, Any]
+ 
+@@ -216,3 +221,24 @@
+     during_service_p1_allowed_categories: list[str] | None = None
+ 
+     model_config = ConfigDict(extra="allow")
++
++
++class VatPeriod(SchemaBase):
++    tenant_id: str
++    vat_period_id: str
++    period_start: str
++    period_end: str
++    due_date: str
++    filing_frequency: str
++    scheme: VatScheme | None
++    status: str | None = None
++
++
++class VatSnapshot(SchemaBase):
++    tenant_id: str
++    vat_period_id: str
++    snapshot_source: str
++    as_of: datetime
++    net_vat_position_gbp: float
++    evidence_link: str
++    payload_json: dict[str, Any] | None = None
+
+
+thinking
+**Verifying clean git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 69ms:
+ M .ralph/runs/run-20260202-025400-68221-iter-1.log
+file update:
+diff --git a/docs/schemas/tenant_config.schema.json b/docs/schemas/tenant_config.schema.json
+index 923941f556ee81fe062ee0b07e7039aa3a8e37c1..4ad1301ac7a7aed3d9af1c1973d91c7a03c33073
+--- a/docs/schemas/tenant_config.schema.json
++++ b/docs/schemas/tenant_config.schema.json
+@@ -10,6 +10,7 @@
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+     "overhead_thresholds",
++    "vat",
+     "notification_policy"
+   ],
+   "properties": {
+@@ -88,6 +89,9 @@
+     },
+     "vat": {
+       "type": "object",
++      "required": [
++        "scheme"
++      ],
+       "properties": {
+         "scheme": {
+           "type": [
+diff --git a/docs/schemas/vat_period.schema.json b/docs/schemas/vat_period.schema.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..67776103feec5b9dbcb165c2b694828a80ddf8ec
+--- /dev/null
++++ b/docs/schemas/vat_period.schema.json
+@@ -0,0 +1,61 @@
++{
++  "$schema": "https://json-schema.org/draft/2020-12/schema",
++  "$id": "https://hospo-os.local/schemas/vat_period.schema.json",
++  "title": "VAT Period",
++  "type": "object",
++  "additionalProperties": false,
++  "required": [
++    "schema_version",
++    "tenant_id",
++    "vat_period_id",
++    "period_start",
++    "period_end",
++    "due_date",
++    "filing_frequency",
++    "scheme"
++  ],
++  "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
++    "tenant_id": {
++      "type": "string"
++    },
++    "vat_period_id": {
++      "type": "string"
++    },
++    "period_start": {
++      "type": "string"
++    },
++    "period_end": {
++      "type": "string"
++    },
++    "due_date": {
++      "type": "string"
++    },
++    "filing_frequency": {
++      "type": "string"
++    },
++    "scheme": {
++      "type": [
++        "string",
++        "null"
++      ],
++      "enum": [
++        null,
++        "standard",
++        "cash_accounting",
++        "flat_rate",
++        "annual"
++      ]
++    },
++    "status": {
++      "type": [
++        "string",
++        "null"
++      ]
++    }
++  }
++}
+diff --git a/docs/schemas/vat_snapshot.schema.json b/docs/schemas/vat_snapshot.schema.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a77c9d182647f3eae31037b5f8a3483bde572fb
+--- /dev/null
++++ b/docs/schemas/vat_snapshot.schema.json
+@@ -0,0 +1,45 @@
++{
++  "$schema": "https://json-schema.org/draft/2020-12/schema",
++  "$id": "https://hospo-os.local/schemas/vat_snapshot.schema.json",
++  "title": "VAT Snapshot",
++  "type": "object",
++  "additionalProperties": false,
++  "required": [
++    "schema_version",
++    "tenant_id",
++    "vat_period_id",
++    "snapshot_source",
++    "as_of",
++    "net_vat_position_gbp",
++    "evidence_link"
++  ],
++  "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
++    "tenant_id": {
++      "type": "string"
++    },
++    "vat_period_id": {
++      "type": "string"
++    },
++    "snapshot_source": {
++      "type": "string"
++    },
++    "as_of": {
++      "type": "string"
++    },
++    "net_vat_position_gbp": {
++      "type": "number"
++    },
++    "evidence_link": {
++      "type": "string"
++    },
++    "payload_json": {
++      "type": "object",
++      "additionalProperties": true
++    }
++  }
++}
+diff --git a/docs/schemas/virtual_controller_config.schema.v0.2.json b/docs/schemas/virtual_controller_config.schema.v0.2.json
+index 3da36f7598e1e42dfebe3aa581100efb15c13e9b..15c66a39c8689a04c2343998684d630fc1854052
+--- a/docs/schemas/virtual_controller_config.schema.v0.2.json
++++ b/docs/schemas/virtual_controller_config.schema.v0.2.json
+@@ -116,6 +116,9 @@
+           ]
+         }
+       },
++      "required": [
++        "scheme"
++      ],
+       "type": "object"
+     }
+   },
+@@ -123,7 +126,8 @@
+     "config_version",
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+-    "overhead_thresholds"
++    "overhead_thresholds",
++    "vat"
+   ],
+   "title": "Virtual Controller Config (v0.2)",
+   "type": "object"
+diff --git a/hospo_os/tests/fixtures/virtual_controller/vat_period.json b/hospo_os/tests/fixtures/virtual_controller/vat_period.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4ba7b6d184fde5f1141938fd4de3154b9d9a69e
+--- /dev/null
++++ b/hospo_os/tests/fixtures/virtual_controller/vat_period.json
+@@ -0,0 +1,11 @@
++{
++  "schema_version": "0.1",
++  "tenant_id": "tenant_001",
++  "vat_period_id": "2025-Q1",
++  "period_start": "2025-01-01",
++  "period_end": "2025-03-31",
++  "due_date": "2025-05-07",
++  "filing_frequency": "quarterly",
++  "scheme": "standard",
++  "status": "open"
++}
+diff --git a/hospo_os/tests/fixtures/virtual_controller/vat_snapshot.json b/hospo_os/tests/fixtures/virtual_controller/vat_snapshot.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..a087d7c4d037324b5b03b420da2657356b8e8d29
+--- /dev/null
++++ b/hospo_os/tests/fixtures/virtual_controller/vat_snapshot.json
+@@ -0,0 +1,13 @@
++{
++  "schema_version": "0.1",
++  "tenant_id": "tenant_001",
++  "vat_period_id": "2025-Q1",
++  "snapshot_source": "xero",
++  "as_of": "2025-04-10T09:15:00Z",
++  "net_vat_position_gbp": 1250.5,
++  "evidence_link": "gs://hospo-vc-demo/vat/tenant_001/2025-Q1/report.pdf",
++  "payload_json": {
++    "box1_vat_due_sales": 2400.0,
++    "box4_vat_reclaimed_purchases": 1149.5
++  }
++}
+diff --git a/hospo_os/tests/test_virtual_controller_schemas.py b/hospo_os/tests/test_virtual_controller_schemas.py
+index 42d3e04bf77b2ca64bfbf1d2dd6363adb50dbffd..4f621606f104a96a71b211d1f48d3b92fde4a12e
+--- a/hospo_os/tests/test_virtual_controller_schemas.py
++++ b/hospo_os/tests/test_virtual_controller_schemas.py
+@@ -21,6 +21,9 @@
+     StatementInvoiceRef,
+     Task,
+     TenantConfig,
++    VatConfig,
++    VatPeriod,
++    VatSnapshot,
+ )
+ 
+ SCHEMA_DIR = Path(__file__).resolve().parents[2] / "docs" / "schemas"
+@@ -85,6 +88,18 @@
+         schema_file="grn_discrepancy.schema.json",
+     ),
+     SchemaCase(
++        name="vat_period",
++        model=VatPeriod,
++        fixture_file="vat_period.json",
++        schema_file="vat_period.schema.json",
++    ),
++    SchemaCase(
++        name="vat_snapshot",
++        model=VatSnapshot,
++        fixture_file="vat_snapshot.json",
++        schema_file="vat_snapshot.schema.json",
++    ),
++    SchemaCase(
+         name="tenant_config",
+         model=TenantConfig,
+         fixture_file="tenant_config.json",
+@@ -111,3 +126,8 @@
+     schema_path = SCHEMA_DIR / case.schema_file
+     schema = resolve_schema(json.loads(schema_path.read_text(encoding="utf-8")), schema_path.parent)
+     Draft202012Validator(schema).validate(dumped)
++
++
++def test_vat_config_advisory_only_when_scheme_unknown() -> None:
++    config = VatConfig(scheme=None, reminder_offsets_days=[21, 7, 2])
++    assert config.advisory_only is True
+diff --git a/hospo_os/virtual_controller/__init__.py b/hospo_os/virtual_controller/__init__.py
+index 7c8f7e873d2b3b54ffdf1c376fb8ea40529447ed..1d250fcddb6af46b336dda2ca3d1e8e47b57673e
+--- a/hospo_os/virtual_controller/__init__.py
++++ b/hospo_os/virtual_controller/__init__.py
+@@ -11,4 +11,6 @@
+     StatementInvoiceRef,
+     Task,
+     TenantConfig,
++    VatPeriod,
++    VatSnapshot,
+ )
+diff --git a/hospo_os/virtual_controller/schemas.py b/hospo_os/virtual_controller/schemas.py
+index 717d6bf00fba3c8f01a53b5e08224a0c6cf0809f..bf66e92d177ba9e32c6dc3bf482403dfebaf86a8
+--- a/hospo_os/virtual_controller/schemas.py
++++ b/hospo_os/virtual_controller/schemas.py
+@@ -7,6 +7,7 @@
+ 
+ SCHEMA_VERSION = "0.1"
+ SchemaVersion = Literal["0.1"]
++VatScheme = Literal["standard", "cash_accounting", "flat_rate", "annual"]
+ 
+ 
+ class SchemaBase(BaseModel):
+@@ -174,11 +175,15 @@
+ 
+ 
+ class VatConfig(BaseModel):
+-    scheme: Literal["standard", "cash_accounting", "flat_rate", "annual"] | None = None
++    scheme: VatScheme | None
+     reminder_offsets_days: list[int] | None = None
+ 
+     model_config = ConfigDict(extra="forbid")
+ 
++    @property
++    def advisory_only(self) -> bool:
++        return self.scheme is None
++
+ 
+ class CashBufferRule(BaseModel):
+     mode: Literal["fixed_gbp", "pct_monthly_sales", "pct_weekly_sales"]
+@@ -194,7 +199,7 @@
+     confidence_thresholds: ConfidenceThresholds
+     overhead_thresholds: OverheadThresholds
+     subscription_owner_notify_floor_pct_sales: float | None = None
+-    vat: VatConfig | None = None
++    vat: VatConfig
+     cash_buffer_rule: CashBufferRule | None = None
+     notification_policy: dict[str, Any]
+ 
+@@ -216,3 +221,24 @@
+     during_service_p1_allowed_categories: list[str] | None = None
+ 
+     model_config = ConfigDict(extra="allow")
++
++
++class VatPeriod(SchemaBase):
++    tenant_id: str
++    vat_period_id: str
++    period_start: str
++    period_end: str
++    due_date: str
++    filing_frequency: str
++    scheme: VatScheme | None
++    status: str | None = None
++
++
++class VatSnapshot(SchemaBase):
++    tenant_id: str
++    vat_period_id: str
++    snapshot_source: str
++    as_of: datetime
++    net_vat_position_gbp: float
++    evidence_link: str
++    payload_json: dict[str, Any] | None = None
+
+
+
+thinking
+**Deciding when to commit run log changes**
+
+The run log updates continuously with each command, so it's best to commit its changes only once at the very end along with final status and response, ensuring all modifications are captured as required.
+thinking
+**Analyzing run log update behavior**
+
+The run log updates with nearly every command, creating a commit loop when trying to ensure a clean working tree; to resolve this, I'll inspect the run log diff to understand its update triggers and plan the final commit sequence accordingly.
+exec
+/bin/zsh -lc 'git diff -- .ralph/runs/run-20260202-025400-68221-iter-1.log | tail -n 20' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 87ms:
+++    vat_period_id: str
+++    snapshot_source: str
+++    as_of: datetime
+++    net_vat_position_gbp: float
+++    evidence_link: str
+++    payload_json: dict[str, Any] | None = None
++
++
++
++thinking
++**Deciding when to commit run log changes**
++
++The run log updates continuously with each command, so it's best to commit its changes only once at the very end along with final status and response, ensuring all modifications are captured as required.
++thinking
++**Analyzing run log update behavior**
++
++The run log updates with nearly every command, creating a commit loop when trying to ensure a clean working tree; to resolve this, I'll inspect the run log diff to understand its update triggers and plan the final commit sequence accordingly.
++exec
++/bin/zsh -lc 'git diff -- .ralph/runs/run-20260202-025400-68221-iter-1.log | tail -n 20' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+\ No newline at end of file
+file update:
+diff --git a/docs/schemas/tenant_config.schema.json b/docs/schemas/tenant_config.schema.json
+index 923941f556ee81fe062ee0b07e7039aa3a8e37c1..4ad1301ac7a7aed3d9af1c1973d91c7a03c33073
+--- a/docs/schemas/tenant_config.schema.json
++++ b/docs/schemas/tenant_config.schema.json
+@@ -10,6 +10,7 @@
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+     "overhead_thresholds",
++    "vat",
+     "notification_policy"
+   ],
+   "properties": {
+@@ -88,6 +89,9 @@
+     },
+     "vat": {
+       "type": "object",
++      "required": [
++        "scheme"
++      ],
+       "properties": {
+         "scheme": {
+           "type": [
+diff --git a/docs/schemas/vat_period.schema.json b/docs/schemas/vat_period.schema.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..67776103feec5b9dbcb165c2b694828a80ddf8ec
+--- /dev/null
++++ b/docs/schemas/vat_period.schema.json
+@@ -0,0 +1,61 @@
++{
++  "$schema": "https://json-schema.org/draft/2020-12/schema",
++  "$id": "https://hospo-os.local/schemas/vat_period.schema.json",
++  "title": "VAT Period",
++  "type": "object",
++  "additionalProperties": false,
++  "required": [
++    "schema_version",
++    "tenant_id",
++    "vat_period_id",
++    "period_start",
++    "period_end",
++    "due_date",
++    "filing_frequency",
++    "scheme"
++  ],
++  "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
++    "tenant_id": {
++      "type": "string"
++    },
++    "vat_period_id": {
++      "type": "string"
++    },
++    "period_start": {
++      "type": "string"
++    },
++    "period_end": {
++      "type": "string"
++    },
++    "due_date": {
++      "type": "string"
++    },
++    "filing_frequency": {
++      "type": "string"
++    },
++    "scheme": {
++      "type": [
++        "string",
++        "null"
++      ],
++      "enum": [
++        null,
++        "standard",
++        "cash_accounting",
++        "flat_rate",
++        "annual"
++      ]
++    },
++    "status": {
++      "type": [
++        "string",
++        "null"
++      ]
++    }
++  }
++}
+diff --git a/docs/schemas/vat_snapshot.schema.json b/docs/schemas/vat_snapshot.schema.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a77c9d182647f3eae31037b5f8a3483bde572fb
+--- /dev/null
++++ b/docs/schemas/vat_snapshot.schema.json
+@@ -0,0 +1,45 @@
++{
++  "$schema": "https://json-schema.org/draft/2020-12/schema",
++  "$id": "https://hospo-os.local/schemas/vat_snapshot.schema.json",
++  "title": "VAT Snapshot",
++  "type": "object",
++  "additionalProperties": false,
++  "required": [
++    "schema_version",
++    "tenant_id",
++    "vat_period_id",
++    "snapshot_source",
++    "as_of",
++    "net_vat_position_gbp",
++    "evidence_link"
++  ],
++  "properties": {
++    "schema_version": {
++      "type": "string",
++      "const": "0.1",
++      "default": "0.1"
++    },
++    "tenant_id": {
++      "type": "string"
++    },
++    "vat_period_id": {
++      "type": "string"
++    },
++    "snapshot_source": {
++      "type": "string"
++    },
++    "as_of": {
++      "type": "string"
++    },
++    "net_vat_position_gbp": {
++      "type": "number"
++    },
++    "evidence_link": {
++      "type": "string"
++    },
++    "payload_json": {
++      "type": "object",
++      "additionalProperties": true
++    }
++  }
++}
+diff --git a/docs/schemas/virtual_controller_config.schema.v0.2.json b/docs/schemas/virtual_controller_config.schema.v0.2.json
+index 3da36f7598e1e42dfebe3aa581100efb15c13e9b..15c66a39c8689a04c2343998684d630fc1854052
+--- a/docs/schemas/virtual_controller_config.schema.v0.2.json
++++ b/docs/schemas/virtual_controller_config.schema.v0.2.json
+@@ -116,6 +116,9 @@
+           ]
+         }
+       },
++      "required": [
++        "scheme"
++      ],
+       "type": "object"
+     }
+   },
+@@ -123,7 +126,8 @@
+     "config_version",
+     "invoice_processing_windows_per_day",
+     "confidence_thresholds",
+-    "overhead_thresholds"
++    "overhead_thresholds",
++    "vat"
+   ],
+   "title": "Virtual Controller Config (v0.2)",
+   "type": "object"
+diff --git a/hospo_os/tests/fixtures/virtual_controller/vat_period.json b/hospo_os/tests/fixtures/virtual_controller/vat_period.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4ba7b6d184fde5f1141938fd4de3154b9d9a69e
+--- /dev/null
++++ b/hospo_os/tests/fixtures/virtual_controller/vat_period.json
+@@ -0,0 +1,11 @@
++{
++  "schema_version": "0.1",
++  "tenant_id": "tenant_001",
++  "vat_period_id": "2025-Q1",
++  "period_start": "2025-01-01",
++  "period_end": "2025-03-31",
++  "due_date": "2025-05-07",
++  "filing_frequency": "quarterly",
++  "scheme": "standard",
++  "status": "open"
++}
+diff --git a/hospo_os/tests/fixtures/virtual_controller/vat_snapshot.json b/hospo_os/tests/fixtures/virtual_controller/vat_snapshot.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..a087d7c4d037324b5b03b420da2657356b8e8d29
+--- /dev/null
++++ b/hospo_os/tests/fixtures/virtual_controller/vat_snapshot.json
+@@ -0,0 +1,13 @@
++{
++  "schema_version": "0.1",
++  "tenant_id": "tenant_001",
++  "vat_period_id": "2025-Q1",
++  "snapshot_source": "xero",
++  "as_of": "2025-04-10T09:15:00Z",
++  "net_vat_position_gbp": 1250.5,
++  "evidence_link": "gs://hospo-vc-demo/vat/tenant_001/2025-Q1/report.pdf",
++  "payload_json": {
++    "box1_vat_due_sales": 2400.0,
++    "box4_vat_reclaimed_purchases": 1149.5
++  }
++}
+diff --git a/hospo_os/tests/test_virtual_controller_schemas.py b/hospo_os/tests/test_virtual_controller_schemas.py
+index 42d3e04bf77b2ca64bfbf1d2dd6363adb50dbffd..4f621606f104a96a71b211d1f48d3b92fde4a12e
+--- a/hospo_os/tests/test_virtual_controller_schemas.py
++++ b/hospo_os/tests/test_virtual_controller_schemas.py
+@@ -21,6 +21,9 @@
+     StatementInvoiceRef,
+     Task,
+     TenantConfig,
++    VatConfig,
++    VatPeriod,
++    VatSnapshot,
+ )
+ 
+ SCHEMA_DIR = Path(__file__).resolve().parents[2] / "docs" / "schemas"
+@@ -85,6 +88,18 @@
+         schema_file="grn_discrepancy.schema.json",
+     ),
+     SchemaCase(
++        name="vat_period",
++        model=VatPeriod,
++        fixture_file="vat_period.json",
++        schema_file="vat_period.schema.json",
++    ),
++    SchemaCase(
++        name="vat_snapshot",
++        model=VatSnapshot,
++        fixture_file="vat_snapshot.json",
++        schema_file="vat_snapshot.schema.json",
++    ),
++    SchemaCase(
+         name="tenant_config",
+         model=TenantConfig,
+         fixture_file="tenant_config.json",
+@@ -111,3 +126,8 @@
+     schema_path = SCHEMA_DIR / case.schema_file
+     schema = resolve_schema(json.loads(schema_path.read_text(encoding="utf-8")), schema_path.parent)
+     Draft202012Validator(schema).validate(dumped)
++
++
++def test_vat_config_advisory_only_when_scheme_unknown() -> None:
++    config = VatConfig(scheme=None, reminder_offsets_days=[21, 7, 2])
++    assert config.advisory_only is True
+diff --git a/hospo_os/virtual_controller/__init__.py b/hospo_os/virtual_controller/__init__.py
+index 7c8f7e873d2b3b54ffdf1c376fb8ea40529447ed..1d250fcddb6af46b336dda2ca3d1e8e47b57673e
+--- a/hospo_os/virtual_controller/__init__.py
++++ b/hospo_os/virtual_controller/__init__.py
+@@ -11,4 +11,6 @@
+     StatementInvoiceRef,
+     Task,
+     TenantConfig,
++    VatPeriod,
++    VatSnapshot,
+ )
+diff --git a/hospo_os/virtual_controller/schemas.py b/hospo_os/virtual_controller/schemas.py
+index 717d6bf00fba3c8f01a53b5e08224a0c6cf0809f..bf66e92d177ba9e32c6dc3bf482403dfebaf86a8
+--- a/hospo_os/virtual_controller/schemas.py
++++ b/hospo_os/virtual_controller/schemas.py
+@@ -7,6 +7,7 @@
+ 
+ SCHEMA_VERSION = "0.1"
+ SchemaVersion = Literal["0.1"]
++VatScheme = Literal["standard", "cash_accounting", "flat_rate", "annual"]
+ 
+ 
+ class SchemaBase(BaseModel):
+@@ -174,11 +175,15 @@
+ 
+ 
+ class VatConfig(BaseModel):
+-    scheme: Literal["standard", "cash_accounting", "flat_rate", "annual"] | None = None
++    scheme: VatScheme | None
+     reminder_offsets_days: list[int] | None = None
+ 
+     model_config = ConfigDict(extra="forbid")
+ 
++    @property
++    def advisory_only(self) -> bool:
++        return self.scheme is None
++
+ 
+ class CashBufferRule(BaseModel):
+     mode: Literal["fixed_gbp", "pct_monthly_sales", "pct_weekly_sales"]
+@@ -194,7 +199,7 @@
+     confidence_thresholds: ConfidenceThresholds
+     overhead_thresholds: OverheadThresholds
+     subscription_owner_notify_floor_pct_sales: float | None = None
+-    vat: VatConfig | None = None
++    vat: VatConfig
+     cash_buffer_rule: CashBufferRule | None = None
+     notification_policy: dict[str, Any]
+ 
+@@ -216,3 +221,24 @@
+     during_service_p1_allowed_categories: list[str] | None = None
+ 
+     model_config = ConfigDict(extra="allow")
++
++
++class VatPeriod(SchemaBase):
++    tenant_id: str
++    vat_period_id: str
++    period_start: str
++    period_end: str
++    due_date: str
++    filing_frequency: str
++    scheme: VatScheme | None
++    status: str | None = None
++
++
++class VatSnapshot(SchemaBase):
++    tenant_id: str
++    vat_period_id: str
++    snapshot_source: str
++    as_of: datetime
++    net_vat_position_gbp: float
++    evidence_link: str
++    payload_json: dict[str, Any] | None = None
+
+
+
+
+thinking
+**Clarifying run log commit behavior**
+
+The run log updates with every tool call since it records the "thinking" paragraphs, making it tricky to keep the repo clean; committing only the final run log state after the last command seems necessary, but verifying cleanliness with commands like `git status` may itself modify the log again.
+thinking
+**Identifying run log update paradox**
+
+The run log updates after every tool call—including commits and status checks—creating an unavoidable cycle of changes that prevents the working tree from ever being clean after the last command; the best approach is to make a final commit including run log changes and then stop running commands, accepting that strict post-commit `git status` checks can't be done without causing further changes.
+thinking
+**Planning final staged commit and stop**
+
+The run log likely updates before running each command, so staging and committing now should capture all recent changes except possibly those appended after commit; I'll do a final `git add -A` and commit to include latest run log updates, then stop running commands to avoid further modifications.
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
