@@ -5393,4 +5393,300 @@ thinking
 
 The run log updates with each command, making perfect cleanliness after the final commit tricky; the best approach is to stage and commit all run log changes last, then run the required clean check once and stop running commands afterward to maintain a clean working tree.
 exec
-/bin/zsh -lc 'git add .ralph/runs/run-20260202-021544-60673-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/runs/run-20260202-021544-60673-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 88ms:
+
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+thinking
+**Committing run log update**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 94ms:
+[main 8a76542] chore(ralph): update run log
+ 1 file changed, 390 insertions(+), 1 deletion(-)
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+thinking
+**Confirming clean git status**
+
+I'm running a concise git status to ensure the working directory is clean after new commits before proceeding.
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 79ms:
+ M .ralph/runs/run-20260202-021544-60673-iter-1.log
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+
+
+
+thinking
+**Handling run log updates conflicting with clean status**
+
+The run log auto-updates with each command, preventing a clean working tree after commit as required; I'm considering staging run log changes only after the final command or skipping commands post-commit to keep the tree clean, but confirming clean status using `git status --porcelain` remains tricky given these updates.
+thinking
+**Resolving run log autocontinuous updates blocking clean status**
+
+Given run log updates after every command—including `git status`—it's impossible to maintain a truly clean working tree while running commands; the practical approach is to stage and commit run log changes as the final step and then avoid further commands to keep the tree clean, acknowledging in the final response that automatic run log updates prevent perfect clean confirmation with `git status --porcelain`.
+thinking
+**Determining run log update timing to enable clean commit**
+
+The run log appears to be updated before each command executes, so combining staging and committing run log changes inside a single shell command can capture all updates in one commit and leave the working tree clean afterward.
+thinking
+**Planning final combined commit command**
+
+The run log logs only the outer shell command, so running a single combined shell command to stage and commit run log changes will capture its own log entry and leave the working tree clean afterward; I'll perform this final combined commit with a distinct message and then avoid any further commands.
+exec
+/bin/zsh -lc 'git add .ralph/runs/run-20260202-021544-60673-iter-1.log && git commit -m "chore(ralph): finalize run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
