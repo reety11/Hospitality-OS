@@ -5549,4 +5549,399 @@ index c777c2cd3acd60e6d0da185fe5435d48c62cde5f..19d595789e74f307f9c1b8bbc9e53c9b
 thinking
 **Staging all changes for second commit**
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 87ms:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 9a476f34dc875224cc61b0f1f89c72fd17aa972e..395dec65c6a0b7b1a6a51fbe5b212a397e186932
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2596,9 +2596,9 @@
+   - hospo_os/virtual_controller/invoice_extraction.py
+   - hospo_os/virtual_controller/statement_parsing.py
+   - ralph/prd_virtual_controller_v0.1_loop.json
+-- What was implemented
++- What was implemented: Added supplier statement parsing to extract invoice refs, store supplier_statement_refs with evidence links, emit supplier_statement.processed, and skip statement docs in invoice extraction.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: Heuristic date/amount parsing with LLM fallback fits statement text well.
++  - Gotchas encountered: `ruff format` must run before `./scripts/validate.sh` passes.
++  - Useful context: Statement docs now explicitly skip invoice extraction to avoid spend inclusion.
+ ---
+diff --git a/hospo_os/tests/test_virtual_controller_invoice_extraction.py b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+index 9d5fea68e7e00e882122c0b8b4a3cee334411f86..b7f2598de51fe8f737f57c8f41f6b55733720ceb
+--- a/hospo_os/tests/test_virtual_controller_invoice_extraction.py
++++ b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+@@ -242,3 +242,25 @@
+     params = {param.name: param.value for param in task_query.parameters}
+     bundle = params["evidence_bundle_json"]
+     assert "low_confidence" in bundle["confidence_reason_codes"]
++
++
++def test_invoice_extraction_skips_supplier_statement() -> None:
++    _gcs, store = _store_document("doc-5")
++    bq_client = InMemoryBqClient()
++    bq = BigQueryAdapter(bq_client)
++
++    pipeline = InvoiceExtractionPipeline(
++        bq=bq,
++        document_store=store,
++    )
++
++    outcome = pipeline.extract(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        document_id="doc-5",
++        document_type="supplier_statement",
++        now=datetime(2026, 2, 1, tzinfo=timezone.utc),
++    )
++
++    assert outcome.status == "skipped"
++    assert bq_client.queries == ()
+diff --git a/hospo_os/virtual_controller/invoice_extraction.py b/hospo_os/virtual_controller/invoice_extraction.py
+index c777c2cd3acd60e6d0da185fe5435d48c62cde5f..19d595789e74f307f9c1b8bbc9e53c9b7af5ca8e
+--- a/hospo_os/virtual_controller/invoice_extraction.py
++++ b/hospo_os/virtual_controller/invoice_extraction.py
+@@ -15,6 +15,7 @@
+ from hospo_os.org_memory.chunking import ExtractionError, extract_text_from_bytes
+ from hospo_os.storage import BigQueryAdapter
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
+ from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+ from hospo_os.virtual_controller.schemas import (
+     EventEnvelope,
+@@ -200,6 +201,21 @@
+         if not cleaned_document:
+             raise InvoiceExtractionError("Missing document_id")
+ 
++        if document_type == DOCUMENT_TYPE_STATEMENT:
++            issues = (
++                ValidationIssue(
++                    code="statement_document",
++                    message="Supplier statements are excluded from spend calculations",
++                ),
++            )
++            return InvoiceExtractionOutcome(
++                status="skipped",
++                invoice_id=None,
++                task_id=None,
++                issues=issues,
++                confidence=0.0,
++            )
++
+         record = self._document_store.get(cleaned_tenant, cleaned_document)
+         timestamp = now or datetime.now(timezone.utc)
+         input_payload = InvoiceDocumentInput(
+
+
+thinking
+**Committing updated run logs**
+
+I'm preparing to commit the updated run logs using a concise message `chore(ralph): update run logs` without a detailed body.
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update run logs"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 83ms:
+[main 7e82aaf] chore(ralph): update run logs
+ 4 files changed, 1297 insertions(+)
+ create mode 100644 .ralph/runs/run-20260202-000221-24537-iter-1.md
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 9a476f34dc875224cc61b0f1f89c72fd17aa972e..395dec65c6a0b7b1a6a51fbe5b212a397e186932
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2596,9 +2596,9 @@
+   - hospo_os/virtual_controller/invoice_extraction.py
+   - hospo_os/virtual_controller/statement_parsing.py
+   - ralph/prd_virtual_controller_v0.1_loop.json
+-- What was implemented
++- What was implemented: Added supplier statement parsing to extract invoice refs, store supplier_statement_refs with evidence links, emit supplier_statement.processed, and skip statement docs in invoice extraction.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: Heuristic date/amount parsing with LLM fallback fits statement text well.
++  - Gotchas encountered: `ruff format` must run before `./scripts/validate.sh` passes.
++  - Useful context: Statement docs now explicitly skip invoice extraction to avoid spend inclusion.
+ ---
+diff --git a/hospo_os/tests/test_virtual_controller_invoice_extraction.py b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+index 9d5fea68e7e00e882122c0b8b4a3cee334411f86..b7f2598de51fe8f737f57c8f41f6b55733720ceb
+--- a/hospo_os/tests/test_virtual_controller_invoice_extraction.py
++++ b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+@@ -242,3 +242,25 @@
+     params = {param.name: param.value for param in task_query.parameters}
+     bundle = params["evidence_bundle_json"]
+     assert "low_confidence" in bundle["confidence_reason_codes"]
++
++
++def test_invoice_extraction_skips_supplier_statement() -> None:
++    _gcs, store = _store_document("doc-5")
++    bq_client = InMemoryBqClient()
++    bq = BigQueryAdapter(bq_client)
++
++    pipeline = InvoiceExtractionPipeline(
++        bq=bq,
++        document_store=store,
++    )
++
++    outcome = pipeline.extract(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        document_id="doc-5",
++        document_type="supplier_statement",
++        now=datetime(2026, 2, 1, tzinfo=timezone.utc),
++    )
++
++    assert outcome.status == "skipped"
++    assert bq_client.queries == ()
+diff --git a/hospo_os/virtual_controller/invoice_extraction.py b/hospo_os/virtual_controller/invoice_extraction.py
+index c777c2cd3acd60e6d0da185fe5435d48c62cde5f..19d595789e74f307f9c1b8bbc9e53c9b7af5ca8e
+--- a/hospo_os/virtual_controller/invoice_extraction.py
++++ b/hospo_os/virtual_controller/invoice_extraction.py
+@@ -15,6 +15,7 @@
+ from hospo_os.org_memory.chunking import ExtractionError, extract_text_from_bytes
+ from hospo_os.storage import BigQueryAdapter
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
+ from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+ from hospo_os.virtual_controller.schemas import (
+     EventEnvelope,
+@@ -200,6 +201,21 @@
+         if not cleaned_document:
+             raise InvoiceExtractionError("Missing document_id")
+ 
++        if document_type == DOCUMENT_TYPE_STATEMENT:
++            issues = (
++                ValidationIssue(
++                    code="statement_document",
++                    message="Supplier statements are excluded from spend calculations",
++                ),
++            )
++            return InvoiceExtractionOutcome(
++                status="skipped",
++                invoice_id=None,
++                task_id=None,
++                issues=issues,
++                confidence=0.0,
++            )
++
+         record = self._document_store.get(cleaned_tenant, cleaned_document)
+         timestamp = now or datetime.now(timezone.utc)
+         input_payload = InvoiceDocumentInput(
+
+
+thinking
+**Checking git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 82ms:
+ M .ralph/runs/run-20260202-000221-24537-iter-1.log
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 9a476f34dc875224cc61b0f1f89c72fd17aa972e..395dec65c6a0b7b1a6a51fbe5b212a397e186932
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2596,9 +2596,9 @@
+   - hospo_os/virtual_controller/invoice_extraction.py
+   - hospo_os/virtual_controller/statement_parsing.py
+   - ralph/prd_virtual_controller_v0.1_loop.json
+-- What was implemented
++- What was implemented: Added supplier statement parsing to extract invoice refs, store supplier_statement_refs with evidence links, emit supplier_statement.processed, and skip statement docs in invoice extraction.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: Heuristic date/amount parsing with LLM fallback fits statement text well.
++  - Gotchas encountered: `ruff format` must run before `./scripts/validate.sh` passes.
++  - Useful context: Statement docs now explicitly skip invoice extraction to avoid spend inclusion.
+ ---
+diff --git a/hospo_os/tests/test_virtual_controller_invoice_extraction.py b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+index 9d5fea68e7e00e882122c0b8b4a3cee334411f86..b7f2598de51fe8f737f57c8f41f6b55733720ceb
+--- a/hospo_os/tests/test_virtual_controller_invoice_extraction.py
++++ b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+@@ -242,3 +242,25 @@
+     params = {param.name: param.value for param in task_query.parameters}
+     bundle = params["evidence_bundle_json"]
+     assert "low_confidence" in bundle["confidence_reason_codes"]
++
++
++def test_invoice_extraction_skips_supplier_statement() -> None:
++    _gcs, store = _store_document("doc-5")
++    bq_client = InMemoryBqClient()
++    bq = BigQueryAdapter(bq_client)
++
++    pipeline = InvoiceExtractionPipeline(
++        bq=bq,
++        document_store=store,
++    )
++
++    outcome = pipeline.extract(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        document_id="doc-5",
++        document_type="supplier_statement",
++        now=datetime(2026, 2, 1, tzinfo=timezone.utc),
++    )
++
++    assert outcome.status == "skipped"
++    assert bq_client.queries == ()
+diff --git a/hospo_os/virtual_controller/invoice_extraction.py b/hospo_os/virtual_controller/invoice_extraction.py
+index c777c2cd3acd60e6d0da185fe5435d48c62cde5f..19d595789e74f307f9c1b8bbc9e53c9b7af5ca8e
+--- a/hospo_os/virtual_controller/invoice_extraction.py
++++ b/hospo_os/virtual_controller/invoice_extraction.py
+@@ -15,6 +15,7 @@
+ from hospo_os.org_memory.chunking import ExtractionError, extract_text_from_bytes
+ from hospo_os.storage import BigQueryAdapter
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
+ from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+ from hospo_os.virtual_controller.schemas import (
+     EventEnvelope,
+@@ -200,6 +201,21 @@
+         if not cleaned_document:
+             raise InvoiceExtractionError("Missing document_id")
+ 
++        if document_type == DOCUMENT_TYPE_STATEMENT:
++            issues = (
++                ValidationIssue(
++                    code="statement_document",
++                    message="Supplier statements are excluded from spend calculations",
++                ),
++            )
++            return InvoiceExtractionOutcome(
++                status="skipped",
++                invoice_id=None,
++                task_id=None,
++                issues=issues,
++                confidence=0.0,
++            )
++
+         record = self._document_store.get(cleaned_tenant, cleaned_document)
+         timestamp = now or datetime.now(timezone.utc)
+         input_payload = InvoiceDocumentInput(
+
+
+
+thinking
+**Analyzing persistent run log changes**
+
+The run log file keeps updating after commits, likely due to commands like `ralph log` appending to it, which complicates keeping a clean working state. I need to stage and commit the run log, then avoid running further commands that modify it to finalize a clean commit.
+thinking
+**Planning final commits despite run log changes**
+
+The run log keeps updating after each command, so the best approach is to stage and commit it once more, then avoid further modifying commands to keep a clean state. I'll capture the final commit hash and subject after this last commit for consistency, and consider updating the progress log’s commit reference to the latest commit.
+exec
+/bin/zsh -lc 'tail -n 40 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 66ms:
+  - Added invoice extraction pipeline with Document AI parser preference and Gemini fallback guarded by JSON schema validation.
+  - Added deterministic validation for totals/lines/VAT and review task creation on mismatch/low confidence.
+  - Persisted invoice headers/lines on success, emitted invoice.processed, and added schema + tests.
+- **Learnings for future iterations:**
+  - Patterns discovered: keep extraction adapters isolated and validate with schema + deterministic checks.
+  - Gotchas encountered: ruff enforces formatting (line length + format) in validate.sh.
+  - Useful context: invoice extraction creates review_needed tasks with evidence bundles when validation fails.
+---
+## [2026-02-02 00:18:24] - VC-010: Supplier statement parsing (Option B): extract referenced invoice list
+Thread: 
+Run: 20260202-000221-24537 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-000221-24537-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-000221-24537-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 501c9ef feat(virtual-controller): parse supplier statements
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 9a476f34dc875224cc61b0f1f89c72fd17aa972e..395dec65c6a0b7b1a6a51fbe5b212a397e186932
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -2596,9 +2596,9 @@
+   - hospo_os/virtual_controller/invoice_extraction.py
+   - hospo_os/virtual_controller/statement_parsing.py
+   - ralph/prd_virtual_controller_v0.1_loop.json
+-- What was implemented
++- What was implemented: Added supplier statement parsing to extract invoice refs, store supplier_statement_refs with evidence links, emit supplier_statement.processed, and skip statement docs in invoice extraction.
+ - **Learnings for future iterations:**
+-  - Patterns discovered
+-  - Gotchas encountered
+-  - Useful context
++  - Patterns discovered: Heuristic date/amount parsing with LLM fallback fits statement text well.
++  - Gotchas encountered: `ruff format` must run before `./scripts/validate.sh` passes.
++  - Useful context: Statement docs now explicitly skip invoice extraction to avoid spend inclusion.
+ ---
+diff --git a/hospo_os/tests/test_virtual_controller_invoice_extraction.py b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+index 9d5fea68e7e00e882122c0b8b4a3cee334411f86..b7f2598de51fe8f737f57c8f41f6b55733720ceb
+--- a/hospo_os/tests/test_virtual_controller_invoice_extraction.py
++++ b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+@@ -242,3 +242,25 @@
+     params = {param.name: param.value for param in task_query.parameters}
+     bundle = params["evidence_bundle_json"]
+     assert "low_confidence" in bundle["confidence_reason_codes"]
++
++
++def test_invoice_extraction_skips_supplier_statement() -> None:
++    _gcs, store = _store_document("doc-5")
++    bq_client = InMemoryBqClient()
++    bq = BigQueryAdapter(bq_client)
++
++    pipeline = InvoiceExtractionPipeline(
++        bq=bq,
++        document_store=store,
++    )
++
++    outcome = pipeline.extract(
++        tenant_id="tenant-1",
++        site_id="site-1",
++        document_id="doc-5",
++        document_type="supplier_statement",
++        now=datetime(2026, 2, 1, tzinfo=timezone.utc),
++    )
++
++    assert outcome.status == "skipped"
++    assert bq_client.queries == ()
+diff --git a/hospo_os/virtual_controller/invoice_extraction.py b/hospo_os/virtual_controller/invoice_extraction.py
+index c777c2cd3acd60e6d0da185fe5435d48c62cde5f..19d595789e74f307f9c1b8bbc9e53c9b7af5ca8e
+--- a/hospo_os/virtual_controller/invoice_extraction.py
++++ b/hospo_os/virtual_controller/invoice_extraction.py
+@@ -15,6 +15,7 @@
+ from hospo_os.org_memory.chunking import ExtractionError, extract_text_from_bytes
+ from hospo_os.storage import BigQueryAdapter
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
+ from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+ from hospo_os.virtual_controller.schemas import (
+     EventEnvelope,
+@@ -200,6 +201,21 @@
+         if not cleaned_document:
+             raise InvoiceExtractionError("Missing document_id")
+ 
++        if document_type == DOCUMENT_TYPE_STATEMENT:
++            issues = (
++                ValidationIssue(
++                    code="statement_document",
++                    message="Supplier statements are excluded from spend calculations",
++                ),
++            )
++            return InvoiceExtractionOutcome(
++                status="skipped",
++                invoice_id=None,
++                task_id=None,
++                issues=issues,
++                confidence=0.0,
++            )
++
+         record = self._document_store.get(cleaned_tenant, cleaned_document)
+         timestamp = now or datetime.now(timezone.utc)
+         input_payload = InvoiceDocumentInput(
+
+
+
+thinking
+**Planning third commit for run log update**
+
+The progress log commit included activity, progress, run log, and summary files, but the run log was modified again afterward; now preparing a third commit exclusively for syncing the updated run log.
+thinking
+**Confirming only run log changes before commit**
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
