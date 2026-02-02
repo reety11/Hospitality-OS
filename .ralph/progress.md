@@ -2658,3 +2658,35 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Ruff line-length checks require wrapping long generator expressions in tests.
   - Useful context: Category predictions are written per-line via BigQuery upserts alongside invoice line updates.
 ---
+## [2026-02-02 01:09:40] - VC-013: Category overrides + learning
+Thread: 
+Run: 20260202-004837-34012 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-004837-34012-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-004837-34012-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 7403d6e feat(virtual-controller): add category overrides
+- Post-commit status: dirty (.ralph/runs/run-20260202-004837-34012-iter-1.log)
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-003420-31187-iter-1.log
+  - .ralph/runs/run-20260202-003420-31187-iter-1.md
+  - .ralph/runs/run-20260202-004837-34012-iter-1.log
+  - hospo_os/app.py
+  - hospo_os/auth/rbac.py
+  - hospo_os/tests/test_virtual_controller_category_overrides.py
+  - hospo_os/virtual_controller/category_override_ui.py
+  - hospo_os/virtual_controller/category_overrides.py
+  - hospo_os/virtual_controller/invoice_extraction.py
+  - hospo_os/virtual_controller/line_categorization.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented: Added a category override UI + endpoint with RBAC, persisted overrides with audit log entries and invoice line updates, and introduced tenant-scoped override learning for future categorisation with tests.
+- **Learnings for future iterations:**
+  - Patterns discovered: Keep override learning scoped by tenant to prevent cross-tenant bleed.
+  - Gotchas encountered: f-string HTML templates require escaping JS template literals.
+  - Useful context: Use BigQuery parameterised UPDATE for line category changes without overwriting totals.
+---
