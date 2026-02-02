@@ -2859,3 +2859,38 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Credit-note matching needs both supplier/date window and amount tolerance checks.
   - Useful context: GRN discrepancy payloads can omit estimated_credit_value_gbp if unit cost and quantity are provided.
 ---
+## [2026-02-02 03:05:55] - VC-020: VAT foundations: entity/site model, VAT period config, canonical BQ tables
+Thread: 
+Run: 20260202-025400-68221 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-025400-68221-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-025400-68221-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 3e1939c feat(virtual-controller): add vat schemas
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - docs/schemas/tenant_config.schema.json
+  - docs/schemas/virtual_controller_config.schema.v0.2.json
+  - docs/schemas/vat_period.schema.json
+  - docs/schemas/vat_snapshot.schema.json
+  - hospo_os/virtual_controller/schemas.py
+  - hospo_os/virtual_controller/__init__.py
+  - hospo_os/tests/test_virtual_controller_schemas.py
+  - hospo_os/tests/fixtures/virtual_controller/vat_period.json
+  - hospo_os/tests/fixtures/virtual_controller/vat_snapshot.json
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-023214-64002-iter-1.log
+  - .ralph/runs/run-20260202-023214-64002-iter-1.md
+  - .ralph/runs/run-20260202-025400-68221-iter-1.log
+  - .ralph/progress.md
+- What was implemented: Added VAT period/snapshot models and JSON schemas with fixtures, required VAT scheme in virtual controller config (null supported for advisory-only), and covered advisory-only behavior in tests.
+- **Learnings for future iterations:**
+  - Patterns discovered: Require onboarding fields while allowing null to represent unknown values.
+  - Gotchas encountered: Ruff import ordering follows isort; use ruff --fix for I001.
+  - Useful context: VAT tables already exist in BQ contracts; schema tests assert idempotent DDLs.
+---
