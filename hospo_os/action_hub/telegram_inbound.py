@@ -293,6 +293,16 @@ def _parse_bind_command(text: str | None) -> tuple[str, str] | None:
     return site_id, chat_purpose
 
 
+def _is_task_list_command(text: str | None) -> bool:
+    if not text:
+        return False
+    parts = text.strip().split()
+    if not parts:
+        return False
+    command = parts[0].split("@", 1)[0].lower()
+    return command in {"/mytasks", "/todo"}
+
+
 def normalise_update(
     *,
     tenant_id: str,
@@ -561,6 +571,7 @@ class TelegramWebhookHandler:
         command_result: dict[str, Any] | None = None
         onboarding_result: dict[str, Any] | None = None
         block_actions = False
+        allow_unbound_task_list = False
         resolved_site_id = site_id
         chat_type: str | None = None
         chat_id: str | None = None
@@ -580,6 +591,9 @@ class TelegramWebhookHandler:
                 tenant_id=tenant_id,
                 site_id=resolved_site_id,
                 telegram_user_id=from_id,
+            )
+            allow_unbound_task_list = (
+                whitelist_blocked and chat_type == "private" and _is_task_list_command(text)
             )
 
             if text and chat_type == "private" and from_id and self._onboarding_service is not None:
@@ -675,7 +689,7 @@ class TelegramWebhookHandler:
         if onboarding_result:
             response["onboarding"] = onboarding_result
         action_result = None
-        if messages and not block_actions:
+        if messages and (not block_actions or allow_unbound_task_list):
             action_result = self._handle_action_hub_message(
                 tenant_id=tenant_id,
                 site_id=resolved_site_id,

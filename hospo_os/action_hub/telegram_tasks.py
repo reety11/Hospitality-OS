@@ -127,14 +127,15 @@ class TelegramTaskService:
     ) -> dict[str, Any] | None:
         if not actor_id or not chat_id:
             return None
-        if not _is_mytasks_command(text):
+        command = _task_list_command(text)
+        if not command:
             return None
         return self._send_task_list(
             tenant_id=tenant_id,
             actor_id=actor_id,
             chat_id=chat_id,
             site_id=site_id,
-            command="/mytasks",
+            command=command,
         )
 
     def handle_update_response(
@@ -530,7 +531,7 @@ class TelegramTaskService:
         if not binding:
             self._telegram.send_message(
                 chat_id=actor_id,
-                text="Please complete onboarding before using /mytasks.",
+                text=shared_builder().prepare("Please complete onboarding before using /mytasks."),
             )
             return {"status": "denied"}
         resolved_site_id = _default_site(binding)
@@ -567,7 +568,9 @@ class TelegramTaskService:
         if not binding:
             self._telegram.send_message(
                 chat_id=actor_id,
-                text="Please complete onboarding before using /mytasks.",
+                text=shared_builder().prepare(
+                    f"Please complete onboarding before using {command}."
+                ),
             )
             self._log_audit(
                 tenant_id=tenant_id,
@@ -578,7 +581,7 @@ class TelegramTaskService:
                 message="User not onboarded",
                 payload={"command": command},
             )
-            return {"command": "mytasks", "status": "denied"}
+            return {"command": command.lstrip("/"), "status": "denied"}
 
         resolved_site_id = site_id or _default_site(binding)
         settings = self._resolve_task_list_settings(tenant_id, resolved_site_id)
@@ -606,7 +609,7 @@ class TelegramTaskService:
                 "message_id": message.message_id,
             },
         )
-        return {"command": "mytasks", "status": "sent", **page_info}
+        return {"command": command.lstrip("/"), "status": "sent", **page_info}
 
     def _resolve_task_list_settings(self, tenant_id: str, site_id: str | None) -> TaskListSettings:
         policy: Mapping[str, Any] = {}
@@ -887,7 +890,8 @@ def render_task_list(
         "total_pages": total_pages,
         "total_tasks": total_tasks,
     }
-    return "\n".join(lines), reply_markup, page_info
+    text = builder.prepare("\n".join(lines))
+    return text, reply_markup, page_info
 
 
 def build_task_update_buttons(task_id: str) -> list[list[TelegramInlineButton]]:
@@ -1009,12 +1013,14 @@ def _extract_attachment_gcs_uris(task: Task) -> list[str]:
     return []
 
 
-def _is_mytasks_command(text: str) -> bool:
+def _task_list_command(text: str) -> str | None:
     cleaned = text.strip().split()
     if not cleaned:
-        return False
+        return None
     command = cleaned[0].split("@", 1)[0].lower()
-    return command == "/mytasks"
+    if command in {"/mytasks", "/todo"}:
+        return command
+    return None
 
 
 def _safe_int(value: Any, default: int) -> int:
