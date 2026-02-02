@@ -2629,3 +2629,32 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: ruff enforces sorted imports in new tests.
   - Useful context: statement reconcile tasks should hash tenant + statement doc + invoice number for idempotency.
 ---
+## [2026-02-02 00:46:10] - VC-012: Deterministic line categorisation v1 (taxonomy + confidence)
+Thread: 
+Run: 20260202-003420-31187 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-003420-31187-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-003420-31187-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: c9dbac3 feat(virtual-controller): add line categorization v1
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-002136-28494-iter-1.log
+  - .ralph/runs/run-20260202-002136-28494-iter-1.md
+  - .ralph/runs/run-20260202-003420-31187-iter-1.log
+  - hospo_os/tests/test_virtual_controller_invoice_extraction.py
+  - hospo_os/tests/test_virtual_controller_line_categorization.py
+  - hospo_os/virtual_controller/invoice_extraction.py
+  - hospo_os/virtual_controller/line_categorization.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented: Added a deterministic line categorizer with overhead taxonomy and supplier/keyword rules, persisted category_predictions with explainable reason codes, and wired categorization into invoice extraction with updated tests.
+- **Learnings for future iterations:**
+  - Patterns discovered: Keep deterministic mapping rules centralized and emit reason codes alongside confidence.
+  - Gotchas encountered: Ruff line-length checks require wrapping long generator expressions in tests.
+  - Useful context: Category predictions are written per-line via BigQuery upserts alongside invoice line updates.
+---
