@@ -2774,3 +2774,31 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Ruff enforces line length inside SQL strings, so wrap long literals with CONCAT.
   - Useful context: Owner notification thresholds live in tenant_config JSON under subscription_owner_notify_floor_pct_sales.
 ---
+## [2026-02-02 02:13:24] - VC-017: Overhead anomaly detection v1 (weekly variable, monthly fixed, covers/sales normalisation)
+Thread: 
+Run: 20260202-015704-56791 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-015704-56791-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-015704-56791-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: b91b0ee feat(virtual-controller): add overhead anomaly checks
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/overhead_anomaly_detection.py
+  - hospo_os/tests/test_virtual_controller_overhead_anomaly_detection.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-014224-54187-iter-1.log
+  - .ralph/runs/run-20260202-014224-54187-iter-1.md
+  - .ralph/runs/run-20260202-015704-56791-iter-1.log
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/progress.md
+- What was implemented: Added overhead anomaly detection with weekly/monthly aggregation, covers/net-sales normalization, baseline variance checks, low-confidence tagging on coverage gaps, and task/alert creation for GM/dashboard.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use tenant_config.overhead_thresholds with optional overhead_driver/overhead_category_drivers overrides for normalization.
+  - Gotchas encountered: Ruff enforces line length inside SQL strings, so wrap long SQL lines.
+  - Useful context: Coverage ratio is derived from invoice_documents vs invoice_headers over the baseline window.
+---
