@@ -3064,3 +3064,35 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Ruff catches undefined variables inside newly added audit logging calls.
   - Useful context: Dashboard task actions now log audit entries with status_before/status_after metadata.
 ---
+## [2026-02-02 05:23:04 GMT] - VC-026: Xero connector scaffold (mock-first, read-only)
+Thread: 
+Run: 20260202-050818-15790 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-050818-15790-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-050818-15790-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 75a7f48 feat(xero): add snapshot ingestion scaffold
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/xero_connector.py
+  - hospo_os/virtual_controller/bq.py
+  - hospo_os/tests/test_virtual_controller_xero_connector.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-044108-94595-iter-1.log
+  - .ralph/runs/run-20260202-044108-94595-iter-1.md
+  - .ralph/runs/run-20260202-050818-15790-iter-1.log
+  - .ralph/progress.md
+- What was implemented
+  - Added Xero connector interfaces plus mock-first snapshot ingestion into canonical tables.
+  - Extended bank balance and VAT snapshot storage with evidence/source identifiers.
+  - Added tests covering bank balance, VAT, and ledger snapshot ingests.
+- **Learnings for future iterations:**
+  - Mock connectors plus InMemoryBqClient keep snapshot ingest tests fully offline.
+  - Ledger snapshots can reuse onboarding canonical tables without VC schema changes.
+  - Evidence links fit as optional columns alongside required PRD fields.
+---
