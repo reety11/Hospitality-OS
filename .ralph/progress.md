@@ -482,7 +482,7 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - Guardrails reviewed: yes
 - No-commit run: false
 - Commit: 957676c feat(action-hub): add metrics endpoint
-- Post-commit status: clean
+- Post-commit status: dirty (.ralph/runs/run-20260202-013053-51825-iter-1.log)
 - Verification:
   - Command: ./scripts/validate.sh -> PASS
 - Files changed:
