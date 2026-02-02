@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Callable, Mapping
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from hospo_os.action_hub.config import get_effective_config
@@ -36,6 +36,14 @@ from hospo_os.cadence_engine.telegram_inbound import (
     CadenceTelegramWebhookHandler,
     CadenceTelegramWebhookPayloadError,
     build_default_cadence_telegram_handler,
+)
+from hospo_os.connectors.xero.oauth import (
+    XeroOAuthConfigError,
+    XeroOAuthError,
+    XeroOAuthService,
+    XeroOAuthStateError,
+    XeroOAuthTokenError,
+    build_default_xero_oauth_service,
 )
 from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
 from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
@@ -132,6 +140,7 @@ def create_app(
     category_override_service: CategoryOverrideService | None = None,
     controller_pack_service: ControllerPackService | None = None,
     dashboard_service: VirtualControllerDashboardService | None = None,
+    xero_oauth_service: XeroOAuthService | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Hospo-OS", version="0.1.0")
     handler = telegram_handler or build_default_telegram_handler()
@@ -188,8 +197,14 @@ def create_app(
         )
     if connector_status_store is None and resolved_gate_runner is not None:
         connector_status_store = getattr(resolved_gate_runner, "_connector_status_store", None)
+    if connector_status_store is None:
+        connector_status_store = InMemoryConnectorStatusStore()
     app.state.onboarding_service = resolved_onboarding_service
     app.state.onboarding_connector_status_store = connector_status_store
+    resolved_xero_oauth_service = xero_oauth_service or build_default_xero_oauth_service(
+        connector_status_store=connector_status_store
+    )
+    app.state.xero_oauth_service = resolved_xero_oauth_service
     resolved_email_ingest_service = email_ingest_service or build_default_email_ingest_service()
     app.state.email_ingest_service = resolved_email_ingest_service
     resolved_manual_upload_service = manual_upload_service or build_default_manual_upload_service()
@@ -225,6 +240,47 @@ def create_app(
     @app.get("/health_check")
     def health_check() -> dict:
         return {"ok": True}
+
+    @app.get("/connectors/xero/oauth/start")
+    def xero_oauth_start(tenant_id: str, site_id: str | None = None) -> RedirectResponse:
+        service = app.state.xero_oauth_service
+        try:
+            redirect_url = service.start_auth(tenant_id=tenant_id, site_id=site_id)
+        except XeroOAuthConfigError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        except XeroOAuthError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return RedirectResponse(url=redirect_url, status_code=302)
+
+    @app.get("/connectors/xero/oauth/callback", response_class=HTMLResponse)
+    def xero_oauth_callback(
+        code: str | None = None,
+        state: str | None = None,
+        error: str | None = None,
+        error_description: str | None = None,
+    ) -> HTMLResponse:
+        if error:
+            detail = error_description or error
+            raise HTTPException(status_code=400, detail=detail)
+        if not code or not state:
+            raise HTTPException(status_code=400, detail="Missing code or state")
+        service = app.state.xero_oauth_service
+        try:
+            result = service.handle_callback(code=code, state=state)
+        except XeroOAuthStateError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except XeroOAuthTokenError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except XeroOAuthConfigError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        body = (
+            "<html><body>"
+            "<h2>Xero connected</h2>"
+            f"<p>Tenant: {result.tenant_id}</p>"
+            f"<p>Connector account: {result.external_account_id}</p>"
+            "</body></html>"
+        )
+        return HTMLResponse(body)
 
     @app.post("/integrations/telegram/webhook")
     async def telegram_webhook(
