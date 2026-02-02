@@ -103,6 +103,7 @@ def test_daily_flash_pack_runs_queries_and_saves() -> None:
         pack_date=outcome.pack_date,
     )
     assert pack is not None
+    assert "Data updated as of:" in pack.summary_text
     assert "View pack:" in pack.summary_text
     assert "virtual-controller/packs" in pack.summary_text
     assert pack.sections["vat"]["due_date"] == "2026-02-10"

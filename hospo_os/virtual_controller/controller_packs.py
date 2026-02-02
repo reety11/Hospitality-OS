@@ -442,6 +442,7 @@ class ControllerPackJob:
         alerts = VIRTUAL_CONTROLLER_TABLES["alerts"].name
         vat_periods = VIRTUAL_CONTROLLER_TABLES["vat_periods"].name
         vat_snapshots = VIRTUAL_CONTROLLER_TABLES["vat_snapshots"].name
+        bank_balances = VIRTUAL_CONTROLLER_TABLES["bank_balance_snapshots"].name
 
         params = {"tenant_id": tenant_id, "site_id": site_id, "now": now}
 
@@ -469,6 +470,19 @@ class ControllerPackJob:
         vat_summary = vat_rows[0] if vat_rows else {}
         vat_due = _coerce_date(vat_summary.get("due_date"))
         days_to_due = (vat_due - now.date()).days if vat_due is not None else None
+        freshness_sql = _build_data_freshness_query(
+            dataset=dataset,
+            bank_balance_snapshots_table=bank_balances,
+            vat_snapshots_table=vat_snapshots,
+            bq=self._bq,
+        )
+        freshness_rows = self._bq.query_rows(freshness_sql, params)
+        freshness = freshness_rows[0] if freshness_rows else {}
+        data_updated_at = _latest_datetime(
+            _coerce_datetime(freshness.get("bank_balance_as_of")),
+            _coerce_datetime(freshness.get("vat_snapshot_as_of")),
+        )
+        data_updated_as_of = _normalize_value(data_updated_at) if data_updated_at else None
 
         return {
             "new_invoices": {
@@ -501,6 +515,7 @@ class ControllerPackJob:
                 "net_vat_position_gbp": _coerce_float(vat_summary.get("net_vat_position_gbp")),
                 "as_of": _normalize_value(vat_summary.get("as_of")),
             },
+            "data_updated_as_of": data_updated_as_of,
         }
 
     def _build_weekly_sections(
@@ -706,6 +721,7 @@ def _build_summary_text(
     sections: Mapping[str, Any],
     dashboard_url: str,
 ) -> str:
+    data_line = _format_data_updated_as_of(_resolve_data_updated_as_of(sections))
     if pack_type == PACK_TYPE_DAILY_FLASH:
         invoices = sections.get("new_invoices", {})
         tasks = sections.get("open_tasks", {})
@@ -729,6 +745,7 @@ def _build_summary_text(
                 ),
                 f"Key alerts: {alerts.get('count', 0)}.",
                 f"VAT: due {due_text}, position {vat_position}.",
+                data_line,
                 f"View pack: {dashboard_url}",
             ]
         )
@@ -752,6 +769,7 @@ def _build_summary_text(
                     f"{ratio_text} ({coverage.get('missing_count', 0)} missing "
                     f"of {coverage.get('expected_count', 0)})."
                 ),
+                data_line,
                 f"View pack: {dashboard_url}",
             ]
         )
@@ -767,6 +785,7 @@ def _build_summary_text(
                 f"Month-end Pack • {pack_date.strftime('%b %Y')}",
                 f"Rollup: {invoice_count} invoices, {net_total} net.",
                 f"Biggest anomaly: {top_title}.",
+                data_line,
                 f"View pack: {dashboard_url}",
             ]
         )
@@ -896,6 +915,34 @@ SELECT
 FROM next_period
 LEFT JOIN latest_snapshot
   ON latest_snapshot.vat_period_id = next_period.vat_period_id;
+"""
+
+
+def _build_data_freshness_query(
+    *,
+    dataset: str,
+    bank_balance_snapshots_table: str,
+    vat_snapshots_table: str,
+    bq: BigQueryAdapter,
+) -> str:
+    bank_balances = bq.qualified_table(dataset, bank_balance_snapshots_table)
+    vat_snapshots = bq.qualified_table(dataset, vat_snapshots_table)
+    return f"""
+WITH bank_balance AS (
+  SELECT MAX(as_of) AS bank_balance_as_of
+  FROM {bank_balances}
+  WHERE tenant_id = @tenant_id
+),
+vat_snapshot AS (
+  SELECT MAX(as_of) AS vat_snapshot_as_of
+  FROM {vat_snapshots}
+  WHERE tenant_id = @tenant_id
+)
+SELECT
+  bank_balance.bank_balance_as_of,
+  vat_snapshot.vat_snapshot_as_of
+FROM bank_balance
+CROSS JOIN vat_snapshot;
 """
 
 
@@ -1154,8 +1201,11 @@ def _coerce_datetime(value: object) -> datetime | None:
     if isinstance(value, datetime):
         return value
     if isinstance(value, str):
+        raw = value.strip()
+        if raw.endswith("Z"):
+            raw = f"{raw[:-1]}+00:00"
         try:
-            parsed = datetime.fromisoformat(value)
+            parsed = datetime.fromisoformat(raw)
         except ValueError:
             return None
         if parsed.tzinfo is None:
@@ -1178,6 +1228,38 @@ def _format_gbp(value: object) -> str:
     if number is None:
         return "n/a"
     return f"£{number:,.2f}"
+
+
+def _latest_datetime(*values: datetime | None) -> datetime | None:
+    candidates = [value for value in values if value is not None]
+    return max(candidates) if candidates else None
+
+
+def _resolve_data_updated_as_of(sections: Mapping[str, Any]) -> object | None:
+    value = sections.get("data_updated_as_of")
+    if value:
+        return value
+    vat = sections.get("vat")
+    if isinstance(vat, Mapping):
+        vat_as_of = vat.get("as_of")
+        if vat_as_of:
+            return vat_as_of
+    return None
+
+
+def _format_data_updated_as_of(value: object | None) -> str:
+    if value is None:
+        return "Data updated as of: unknown"
+    if isinstance(value, datetime):
+        timestamp = value.astimezone(timezone.utc).isoformat()
+        return f"Data updated as of: {timestamp}"
+    if isinstance(value, date):
+        return f"Data updated as of: {value.isoformat()}"
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned:
+            return f"Data updated as of: {cleaned}"
+    return "Data updated as of: unknown"
 
 
 def _normalize_value(value: object) -> object:
