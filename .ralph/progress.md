@@ -2981,3 +2981,32 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: `./scripts/validate.sh` enforces ruff formatting; run `ruff format` after edits.
   - Useful context: Use `during_service_p1_allowed_categories` from site config to allow selected P1s.
 ---
+## [2026-02-02 04:38:16] - VC-024: Dashboard endpoints: invoices, statements, tasks, alerts, approvals (auth + RBAC)
+Thread: 
+Run: 20260202-041022-87758 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-041022-87758-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-041022-87758-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 0464067 feat(dashboard): add VC dashboard endpoints
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-035306-84286-iter-1.log
+  - .ralph/runs/run-20260202-035306-84286-iter-1.md
+  - .ralph/runs/run-20260202-041022-87758-iter-1.log
+  - hospo_os/app.py
+  - hospo_os/auth/rbac.py
+  - hospo_os/tests/test_virtual_controller_dashboard_endpoints.py
+  - hospo_os/virtual_controller/dashboard.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented: Added a Virtual Controller dashboard service with BQ queries and new API endpoints for invoices, statements, tasks, alerts, plus task acknowledge/approve actions; enforced RBAC with site scoping and financial PDF access gating; added endpoint tests and verified invoices response in the dev browser.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use `apply_document_access` and `scrub_evidence_bundle` to gate signed URLs consistently across dashboard responses.
+  - Gotchas encountered: `./scripts/validate.sh` enforces ruff formatting and fails on unformatted app changes.
+  - Useful context: GM PDF access is driven by `allow_gm_view_financial_pdfs` in tenant config.
+---
