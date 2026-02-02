@@ -3187,3 +3187,48 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - `google_cloud_run_service` uses the `traffic` block (not `traffics`).
   - `terraform init` creates `.terraform.lock.hcl`, which should be committed for provider pinning.
 ---
+## [2026-02-02 06:07:39] - VC-999: Cleanroom (fresh venv) test pass
+Thread: 
+Run: 20260202-060205-26758 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-060205-26758-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-060205-26758-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 02ed5e4 chore(validation): add httpx and format
+- Post-commit status: clean
+- Verification:
+  - Command: PYTHON_BIN=./.venv_vc999_20260202/bin/python ./scripts/validate.sh -> PASS
+  - Command: ./.venv_vc999_20260202/bin/python -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260202-054732-23176-iter-1.log
+  - .ralph/runs/run-20260202-054732-23176-iter-1.md
+  - .ralph/runs/run-20260202-060205-26758-iter-1.log
+  - hospo_os/action_hub/attachments.py
+  - hospo_os/cadence_engine/shift_report_flow.py
+  - hospo_os/cadence_engine/shift_report_modules.py
+  - hospo_os/onboarding/status_dashboard.py
+  - hospo_os/tests/test_action_hub_metrics.py
+  - hospo_os/tests/test_action_hub_telegram_alerts.py
+  - hospo_os/tests/test_action_hub_telegram_confirmation.py
+  - hospo_os/tests/test_action_hub_telegram_inbox.py
+  - hospo_os/tests/test_action_hub_telegram_tasks.py
+  - hospo_os/tests/test_action_hub_telegram_triage.py
+  - hospo_os/tests/test_org_memory_feedback.py
+  - hospo_os/tests/test_virtual_controller_email_ingest.py
+  - hospo_os/tests/test_virtual_controller_manual_upload.py
+  - hospo_os/virtual_controller/controller_pack_dashboard.py
+  - hospo_os/virtual_controller/line_categorization_llm.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - requirements-dev.txt
+- What was implemented
+  - Added httpx to dev requirements so FastAPI TestClient works in fresh venvs.
+  - Applied ruff formatting to cleanroom failures and reran validation.
+- **Learnings for future iterations:**
+  - Patterns discovered: ruff format checks will fail cleanroom validation if files drift.
+  - Gotchas encountered: FastAPI TestClient requires httpx in dev dependencies.
+  - Useful context: cleanroom validate uses PYTHON_BIN to target the venv python.
+---
