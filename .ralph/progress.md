@@ -450,7 +450,7 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - Guardrails reviewed: yes
 - No-commit run: false
 - Commit: ba13d9b feat(action-hub): add digest and sla scan
-- Post-commit status: clean
+- Post-commit status: dirty (.ralph/runs/run-20260202-011206-47062-iter-1.log)
 - Verification:
   - Command: ./scripts/validate.sh -> PASS
 - Files changed:
