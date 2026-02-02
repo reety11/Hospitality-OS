@@ -42,6 +42,7 @@ from hospo_os.connectors.xero.oauth import (
     XeroOAuthError,
     XeroOAuthService,
     XeroOAuthStateError,
+    XeroOAuthTenantError,
     XeroOAuthTokenError,
     build_default_xero_oauth_service,
 )
@@ -270,6 +271,8 @@ def create_app(
         except XeroOAuthStateError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except XeroOAuthTokenError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except XeroOAuthTenantError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         except XeroOAuthConfigError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc

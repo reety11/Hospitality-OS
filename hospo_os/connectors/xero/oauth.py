@@ -8,8 +8,10 @@ from typing import Any, Mapping, MutableMapping
 from urllib.parse import urlencode
 from uuid import uuid4
 
+from xero_python.accounting import AccountingApi
 from xero_python.api_client import ApiClient
 from xero_python.api_client.oauth2 import OAuth2Token, TokenApi
+from xero_python.identity import IdentityApi
 
 from hospo_os.onboarding.connectors import CONNECTOR_XERO, ConnectorStatus, ConnectorStatusStore
 from hospo_os.storage.secrets import InMemorySecretManager, SecretManager, SecretRecord
@@ -32,6 +34,8 @@ DEFAULT_XERO_SCOPES = (
     "accounting.reports",
 )
 DEFAULT_STATE_TTL_SECONDS = 600
+XERO_TENANT_ID_KEY = "xero_tenant_id"
+XERO_TENANT_ID_HEADER = "xero-tenant-id"
 
 
 class XeroOAuthError(RuntimeError):
@@ -47,6 +51,10 @@ class XeroOAuthStateError(XeroOAuthError):
 
 
 class XeroOAuthTokenError(XeroOAuthError):
+    pass
+
+
+class XeroOAuthTenantError(XeroOAuthError):
     pass
 
 
@@ -191,17 +199,21 @@ class XeroOAuthService:
             raise XeroOAuthStateError("Invalid or expired OAuth state")
         token_payload = _exchange_authorization_code(self._settings, code=code)
         token_payload = _augment_token_payload(token_payload, now, refreshed=False)
+        connections = _fetch_connections(self._settings, token_payload)
+        selected_tenant_id = _select_tenant_id(connections)
+        token_payload = dict(token_payload)
+        token_payload[XERO_TENANT_ID_KEY] = selected_tenant_id
         secret = self._secret_manager.store(
             tenant_id=record.tenant_id,
             connector_name=CONNECTOR_XERO,
-            external_account_id=record.external_account_id,
+            external_account_id=selected_tenant_id,
             payload=token_payload,
             created_at=now,
         )
         status = ConnectorStatus(
             tenant_id=record.tenant_id,
             connector_name=CONNECTOR_XERO,
-            external_account_id=record.external_account_id,
+            external_account_id=selected_tenant_id,
             status="authenticated",
             last_success_at=now,
             last_checked_at=now,
@@ -211,7 +223,7 @@ class XeroOAuthService:
         self._status_store.upsert(status)
         return XeroOAuthResult(
             tenant_id=record.tenant_id,
-            external_account_id=record.external_account_id,
+            external_account_id=selected_tenant_id,
             secret_ref=secret.secret_ref,
             expires_at=_resolve_expires_at(token_payload),
         )
@@ -234,6 +246,9 @@ class XeroOAuthService:
         if not refreshed:
             raise XeroOAuthTokenError("Refresh token missing or invalid")
         new_payload = _augment_token_payload(token_holder["token"], now, refreshed=True)
+        tenant_id = token_payload.get(XERO_TENANT_ID_KEY)
+        if tenant_id:
+            new_payload[XERO_TENANT_ID_KEY] = tenant_id
         new_secret = self._secret_manager.store(
             tenant_id=secret.tenant_id,
             connector_name=secret.connector_name,
@@ -277,6 +292,18 @@ def build_default_xero_oauth_service(
     )
 
 
+def build_xero_accounting_client(
+    *,
+    settings: XeroOAuthSettings,
+    token_payload: Mapping[str, Any],
+    xero_tenant_id: str | None = None,
+) -> tuple[AccountingApi, str]:
+    resolved_tenant_id = _resolve_xero_tenant_id(token_payload, xero_tenant_id=xero_tenant_id)
+    api_client = _build_api_client(settings, token_payload)
+    api_client.set_default_header(XERO_TENANT_ID_HEADER, resolved_tenant_id)
+    return AccountingApi(api_client), resolved_tenant_id
+
+
 def _build_authorize_url(settings: XeroOAuthSettings, state: str) -> str:
     scopes = " ".join(settings.scopes)
     params = {
@@ -314,6 +341,60 @@ def _exchange_authorization_code(settings: XeroOAuthSettings, *, code: str) -> d
         raise XeroOAuthTokenError(f"Token exchange failed with status={status}")
     token = token_api.parse_token_response(response)
     return _normalize_token_payload(token)
+
+
+def _build_api_client(settings: XeroOAuthSettings, token_payload: Mapping[str, Any]) -> ApiClient:
+    payload = _normalize_token_payload(token_payload)
+    token_holder: MutableMapping[str, Mapping[str, Any]] = {"token": payload}
+    api_client = ApiClient(
+        oauth2_token_getter=lambda: token_holder["token"],
+        oauth2_token_saver=lambda token: token_holder.__setitem__("token", token),
+    )
+    oauth2_token = OAuth2Token(client_id=settings.client_id, client_secret=settings.client_secret)
+    _update_oauth2_token(oauth2_token, payload)
+    api_client.configuration.oauth2_token = oauth2_token
+    return api_client
+
+
+def _fetch_connections(settings: XeroOAuthSettings, token_payload: Mapping[str, Any]) -> list[Any]:
+    api_client = _build_api_client(settings, token_payload)
+    identity_api = IdentityApi(api_client)
+    connections = identity_api.get_connections()
+    return list(connections or [])
+
+
+def _select_tenant_id(connections: list[Any]) -> str:
+    if not connections:
+        raise XeroOAuthTenantError("No Xero tenants returned for this connection")
+    candidates = [conn for conn in connections if getattr(conn, "tenant_id", None)]
+    if not candidates:
+        raise XeroOAuthTenantError("Xero connections missing tenant_id")
+    if len(candidates) == 1:
+        return str(candidates[0].tenant_id)
+
+    def _timestamp(value: datetime | None) -> float:
+        if value is None:
+            return 0.0
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.timestamp()
+
+    selected = max(
+        candidates,
+        key=lambda conn: _timestamp(
+            getattr(conn, "updated_date_utc", None) or getattr(conn, "created_date_utc", None)
+        ),
+    )
+    return str(selected.tenant_id)
+
+
+def _resolve_xero_tenant_id(
+    token_payload: Mapping[str, Any], *, xero_tenant_id: str | None = None
+) -> str:
+    resolved = (xero_tenant_id or token_payload.get(XERO_TENANT_ID_KEY) or "").strip()
+    if not resolved:
+        raise XeroOAuthTenantError("xero_tenant_id is required for Accounting API calls")
+    return resolved
 
 
 def _update_oauth2_token(oauth2_token: OAuth2Token, token_payload: Mapping[str, Any]) -> None:
@@ -395,15 +476,19 @@ __all__ = [
     "DEFAULT_XERO_STATE_TTL_ENV",
     "DEFAULT_XERO_SCOPES",
     "XERO_AUTH_URL",
+    "XERO_TENANT_ID_HEADER",
+    "XERO_TENANT_ID_KEY",
     "XeroOAuthError",
     "XeroOAuthConfigError",
     "XeroOAuthStateError",
     "XeroOAuthTokenError",
+    "XeroOAuthTenantError",
     "XeroOAuthResult",
     "XeroOAuthService",
     "XeroOAuthSettings",
     "XeroOAuthState",
     "XeroOAuthStateStore",
     "InMemoryXeroOAuthStateStore",
+    "build_xero_accounting_client",
     "build_default_xero_oauth_service",
 ]
