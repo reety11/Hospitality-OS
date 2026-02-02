@@ -2718,3 +2718,31 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Ruff formatting checks require running both check --fix and format.
   - Useful context: agent_runs table can capture token usage for LLM-backed features.
 ---
+## [2026-02-02 01:39:59] - VC-015: Duplicate invoice detection
+Thread: 
+Run: 20260202-013053-51825 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-013053-51825-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-013053-51825-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 4dcc316 feat(virtual-controller): detect duplicate invoices
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/duplicate_invoice_detection.py
+  - hospo_os/tests/test_virtual_controller_duplicate_invoice_detection.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-011206-47062-iter-1.log
+  - .ralph/runs/run-20260202-011206-47062-iter-1.md
+  - .ralph/runs/run-20260202-013053-51825-iter-1.log
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/progress.md
+- What was implemented
+- **Learnings for future iterations:**
+  - Patterns discovered: MERGE-based task creation with deterministic task IDs keeps detection idempotent.
+  - Gotchas encountered: Ralph run logs can update during the run, requiring a follow-up commit.
+  - Useful context: Duplicate detection uses invoice_headers with a configurable date window and evidence links.
+---
