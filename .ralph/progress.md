@@ -2952,3 +2952,32 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Normalize date/datetime values before persisting pack JSON to avoid serialization issues.
   - Useful context: Dashboard links rely on HOSPO_DASHBOARD_URL with the /dashboard/virtual-controller/packs alias.
 ---
+## [2026-02-02 04:08:05] - VC-023: Notification adapter: Twilio WhatsApp (stubbed) + during-service policy
+Thread: 
+Run: 20260202-035306-84286 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-035306-84286-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-035306-84286-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 3466c5e feat(notifications): add WhatsApp adapter rules
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260202-032614-77716-iter-1.log
+  - .ralph/runs/run-20260202-032614-77716-iter-1.md
+  - .ralph/runs/run-20260202-035306-84286-iter-1.log
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - hospo_os/notifications/whatsapp.py
+  - hospo_os/tests/test_virtual_controller_notifications.py
+  - hospo_os/virtual_controller/notifications.py
+- What was implemented: Added stubbed Twilio WhatsApp adapter plus a VC notification service that enforces P0/P1/P2 during-service rules and writes audit_log entries; added tests for decision logic and audit logging.
+- **Learnings for future iterations:**
+  - Patterns discovered: Service-window gating can reuse the existing service window schema and default allowed P1 categories.
+  - Gotchas encountered: `./scripts/validate.sh` enforces ruff formatting; run `ruff format` after edits.
+  - Useful context: Use `during_service_p1_allowed_categories` from site config to allow selected P1s.
+---
