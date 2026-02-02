@@ -3283,3 +3283,52 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Useful context
     - Health endpoints currently live in hospo_os/app.py under create_app.
 ---
+## [2026-02-02 11:38:34] - XC-002: BQ DDL apply (shared + xero)
+Thread: 
+Run: 20260202-112315-54960 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-112315-54960-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-112315-54960-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 4ef8a85 feat(connectors): add shared+xero BQ DDL
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .agents/tasks/prd.json
+  - .ralph/activity.log
+  - hospo_os/connectors/__init__.py
+  - hospo_os/connectors/bq.py
+  - hospo_os/connectors/xero/__init__.py
+  - hospo_os/connectors/xero/bq.py
+  - hospo_os/onboarding/bq.py
+  - hospo_os/tests/test_connectors_bq_contracts.py
+  - hospo_os/virtual_controller/bq.py
+  - infra/terraform/locals.tf
+  - infra/terraform/schemas/bank_balance_snapshots.json
+  - infra/terraform/schemas/connector_cursors.json
+  - infra/terraform/schemas/connector_runs.json
+  - infra/terraform/schemas/onboarding_connector_status.json
+  - infra/terraform/schemas/raw_xero_bills_index.json
+  - infra/terraform/schemas/raw_xero_contacts_index.json
+  - infra/terraform/schemas/raw_xero_ledger_snapshots_index.json
+  - infra/terraform/schemas/raw_xero_runs.json
+  - infra/terraform/schemas/raw_xero_vat_index.json
+  - infra/terraform/schemas/vat_periods.json
+  - infra/terraform/schemas/vat_snapshots.json
+  - infra/terraform/schemas/xero_bill_lines.json
+  - infra/terraform/schemas/xero_bills.json
+- What was implemented
+  - Added shared connector and Xero-specific BigQuery table definitions with DDL helpers.
+  - Extended Virtual Controller bank balance and VAT schemas to include Xero connector fields.
+  - Added Terraform schemas and table lists for shared + Xero connector tables.
+- **Learnings for future iterations:**
+  - Patterns discovered
+    - validate.sh enforces ruff format checks before pytest.
+  - Gotchas encountered
+    - Ruff format needs to be rerun if new files are added outside formatting rules.
+  - Useful context
+    - Connector DDL coverage now lives in hospo_os/connectors and infra/terraform/schemas.
+---
