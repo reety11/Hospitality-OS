@@ -242,3 +242,25 @@ def test_invoice_extraction_flags_low_confidence() -> None:
     params = {param.name: param.value for param in task_query.parameters}
     bundle = params["evidence_bundle_json"]
     assert "low_confidence" in bundle["confidence_reason_codes"]
+
+
+def test_invoice_extraction_skips_supplier_statement() -> None:
+    _gcs, store = _store_document("doc-5")
+    bq_client = InMemoryBqClient()
+    bq = BigQueryAdapter(bq_client)
+
+    pipeline = InvoiceExtractionPipeline(
+        bq=bq,
+        document_store=store,
+    )
+
+    outcome = pipeline.extract(
+        tenant_id="tenant-1",
+        site_id="site-1",
+        document_id="doc-5",
+        document_type="supplier_statement",
+        now=datetime(2026, 2, 1, tzinfo=timezone.utc),
+    )
+
+    assert outcome.status == "skipped"
+    assert bq_client.queries == ()

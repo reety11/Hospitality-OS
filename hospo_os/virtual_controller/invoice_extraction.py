@@ -15,6 +15,7 @@ from hospo_os.llm.validator import LlmValidationError, validate_with_repair
 from hospo_os.org_memory.chunking import ExtractionError, extract_text_from_bytes
 from hospo_os.storage import BigQueryAdapter
 from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
 from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
 from hospo_os.virtual_controller.schemas import (
     EventEnvelope,
@@ -199,6 +200,21 @@ class InvoiceExtractionPipeline:
         cleaned_document = document_id.strip()
         if not cleaned_document:
             raise InvoiceExtractionError("Missing document_id")
+
+        if document_type == DOCUMENT_TYPE_STATEMENT:
+            issues = (
+                ValidationIssue(
+                    code="statement_document",
+                    message="Supplier statements are excluded from spend calculations",
+                ),
+            )
+            return InvoiceExtractionOutcome(
+                status="skipped",
+                invoice_id=None,
+                task_id=None,
+                issues=issues,
+                confidence=0.0,
+            )
 
         record = self._document_store.get(cleaned_tenant, cleaned_document)
         timestamp = now or datetime.now(timezone.utc)

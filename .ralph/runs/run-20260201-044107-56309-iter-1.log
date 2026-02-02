@@ -8532,4 +8532,410 @@ thinking
 
 I'll stage and commit the updated run log once more, then avoid any more tool calls to keep the working tree clean and mention the commit count and run log behavior in the final response.
 exec
-/bin/zsh -lc 'git add .ralph/runs/run-20260201-044107-56309-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add .ralph/runs/run-20260201-044107-56309-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 78ms:
+
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_invoice_extraction.py b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+index 0d8fff7aa6c68dd4a4b262a2120583416b5fe399..9d5fea68e7e00e882122c0b8b4a3cee334411f86
+--- a/hospo_os/tests/test_virtual_controller_invoice_extraction.py
++++ b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+@@ -21,7 +21,12 @@
+ )
+ 
+ 
+-def _store_document(document_id: str = "doc-1") -> tuple[InMemoryGcsClient, InMemoryVirtualControllerDocumentStore]:
++def _store_document(
++    document_id: str = "doc-1",
++) -> tuple[
++    InMemoryGcsClient,
++    InMemoryVirtualControllerDocumentStore,
++]:
+     gcs = InMemoryGcsClient()
+     store = InMemoryVirtualControllerDocumentStore()
+     store_virtual_controller_document(
+diff --git a/hospo_os/virtual_controller/invoice_extraction.py b/hospo_os/virtual_controller/invoice_extraction.py
+index 3bc178766f60ee1310d64df1b05b3153d677a593..c777c2cd3acd60e6d0da185fe5435d48c62cde5f
+--- a/hospo_os/virtual_controller/invoice_extraction.py
++++ b/hospo_os/virtual_controller/invoice_extraction.py
+@@ -17,9 +17,9 @@
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+ from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+ from hospo_os.virtual_controller.schemas import (
++    EventEnvelope,
+     EvidenceBundle,
+     EvidenceLink,
+-    EventEnvelope,
+     InvoiceHeader,
+     InvoiceLine,
+     Task,
+@@ -114,7 +114,10 @@
+         )
+ 
+         def call_llm(prompt_text: str) -> str:
+-            response = self.llm_client.generate(prompt_text, max_output_tokens=self.max_output_tokens)
++            response = self.llm_client.generate(
++                prompt_text,
++                max_output_tokens=self.max_output_tokens,
++            )
+             return response.output_text
+ 
+         def repair_fn(raw: str, error: str) -> str:
+@@ -318,7 +321,9 @@
+     ) -> Task:
+         evidence_links = [EvidenceLink(type="gcs_uri", uri=gcs_uri)]
+         issue_list = list(issues)
+-        summary = "; ".join(issue.message for issue in issue_list) or "Invoice extraction requires review"
++        summary = "; ".join(issue.message for issue in issue_list) or (
++            "Invoice extraction requires review"
++        )
+         bundle = EvidenceBundle(
+             evidence_links=evidence_links,
+             computed_impact_gbp=0.0,
+@@ -459,7 +464,11 @@
+ ) -> tuple[InvoiceLine, ...]:
+     lines: list[InvoiceLine] = []
+     for index, line in enumerate(extraction.lines, start=1):
+-        line_id = build_line_id(invoice_id=invoice_id, index=index, description=line.line_description)
++        line_id = build_line_id(
++            invoice_id=invoice_id,
++            index=index,
++            description=line.line_description,
++        )
+         lines.append(
+             InvoiceLine(
+                 tenant_id=tenant_id,
+@@ -550,24 +559,18 @@
+         issues.append(
+             ValidationIssue(
+                 code="totals_mismatch",
+-                message=(
+-                    f"Totals mismatch: net+vat={net_plus_vat:.2f} gross={gross_total:.2f}"
+-                ),
++                message=(f"Totals mismatch: net+vat={net_plus_vat:.2f} gross={gross_total:.2f}"),
+             )
+         )
+ 
+     line_sum = sum(line.line_total_gbp for line in extraction.lines)
+     if settings.require_line_items and not extraction.lines:
+-        issues.append(
+-            ValidationIssue(code="missing_lines", message="No line items extracted")
+-        )
++        issues.append(ValidationIssue(code="missing_lines", message="No line items extracted"))
+     elif extraction.lines and not _amounts_close(line_sum, net_total, settings):
+         issues.append(
+             ValidationIssue(
+                 code="line_total_mismatch",
+-                message=(
+-                    f"Line totals mismatch: lines_sum={line_sum:.2f} net={net_total:.2f}"
+-                ),
++                message=(f"Line totals mismatch: lines_sum={line_sum:.2f} net={net_total:.2f}"),
+             )
+         )
+ 
+@@ -683,10 +686,12 @@
+     return (
+         "You are extracting structured invoice data. Return JSON only.\n"
+         "Extract invoice header fields in GBP and line items.\n"
+-        "Fields: supplier_key, invoice_number, invoice_date (YYYY-MM-DD), due_date (YYYY-MM-DD or null), "
+-        "currency, net_total_gbp, vat_total_gbp, gross_total_gbp, is_credit_note, extraction_confidence, "
++        "Fields: supplier_key, invoice_number, invoice_date (YYYY-MM-DD), "
++        "due_date (YYYY-MM-DD or null), currency, net_total_gbp, vat_total_gbp, "
++        "gross_total_gbp, is_credit_note, extraction_confidence, "
+         "lines[].\n"
+-        "Line item fields: line_description, quantity, uom, unit_price_gbp, line_total_gbp, vat_rate.\n"
++        "Line item fields: line_description, quantity, uom, unit_price_gbp, "
++        "line_total_gbp, vat_rate.\n"
+         f"{hints_text}\n\n"
+         f"Document text:\n{document_text}"
+     )
+
+
+thinking
+**Committing update to run log**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update run log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 74ms:
+[main 357a882] chore(ralph): update run log
+ 1 file changed, 499 insertions(+)
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_invoice_extraction.py b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+index 0d8fff7aa6c68dd4a4b262a2120583416b5fe399..9d5fea68e7e00e882122c0b8b4a3cee334411f86
+--- a/hospo_os/tests/test_virtual_controller_invoice_extraction.py
++++ b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+@@ -21,7 +21,12 @@
+ )
+ 
+ 
+-def _store_document(document_id: str = "doc-1") -> tuple[InMemoryGcsClient, InMemoryVirtualControllerDocumentStore]:
++def _store_document(
++    document_id: str = "doc-1",
++) -> tuple[
++    InMemoryGcsClient,
++    InMemoryVirtualControllerDocumentStore,
++]:
+     gcs = InMemoryGcsClient()
+     store = InMemoryVirtualControllerDocumentStore()
+     store_virtual_controller_document(
+diff --git a/hospo_os/virtual_controller/invoice_extraction.py b/hospo_os/virtual_controller/invoice_extraction.py
+index 3bc178766f60ee1310d64df1b05b3153d677a593..c777c2cd3acd60e6d0da185fe5435d48c62cde5f
+--- a/hospo_os/virtual_controller/invoice_extraction.py
++++ b/hospo_os/virtual_controller/invoice_extraction.py
+@@ -17,9 +17,9 @@
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+ from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+ from hospo_os.virtual_controller.schemas import (
++    EventEnvelope,
+     EvidenceBundle,
+     EvidenceLink,
+-    EventEnvelope,
+     InvoiceHeader,
+     InvoiceLine,
+     Task,
+@@ -114,7 +114,10 @@
+         )
+ 
+         def call_llm(prompt_text: str) -> str:
+-            response = self.llm_client.generate(prompt_text, max_output_tokens=self.max_output_tokens)
++            response = self.llm_client.generate(
++                prompt_text,
++                max_output_tokens=self.max_output_tokens,
++            )
+             return response.output_text
+ 
+         def repair_fn(raw: str, error: str) -> str:
+@@ -318,7 +321,9 @@
+     ) -> Task:
+         evidence_links = [EvidenceLink(type="gcs_uri", uri=gcs_uri)]
+         issue_list = list(issues)
+-        summary = "; ".join(issue.message for issue in issue_list) or "Invoice extraction requires review"
++        summary = "; ".join(issue.message for issue in issue_list) or (
++            "Invoice extraction requires review"
++        )
+         bundle = EvidenceBundle(
+             evidence_links=evidence_links,
+             computed_impact_gbp=0.0,
+@@ -459,7 +464,11 @@
+ ) -> tuple[InvoiceLine, ...]:
+     lines: list[InvoiceLine] = []
+     for index, line in enumerate(extraction.lines, start=1):
+-        line_id = build_line_id(invoice_id=invoice_id, index=index, description=line.line_description)
++        line_id = build_line_id(
++            invoice_id=invoice_id,
++            index=index,
++            description=line.line_description,
++        )
+         lines.append(
+             InvoiceLine(
+                 tenant_id=tenant_id,
+@@ -550,24 +559,18 @@
+         issues.append(
+             ValidationIssue(
+                 code="totals_mismatch",
+-                message=(
+-                    f"Totals mismatch: net+vat={net_plus_vat:.2f} gross={gross_total:.2f}"
+-                ),
++                message=(f"Totals mismatch: net+vat={net_plus_vat:.2f} gross={gross_total:.2f}"),
+             )
+         )
+ 
+     line_sum = sum(line.line_total_gbp for line in extraction.lines)
+     if settings.require_line_items and not extraction.lines:
+-        issues.append(
+-            ValidationIssue(code="missing_lines", message="No line items extracted")
+-        )
++        issues.append(ValidationIssue(code="missing_lines", message="No line items extracted"))
+     elif extraction.lines and not _amounts_close(line_sum, net_total, settings):
+         issues.append(
+             ValidationIssue(
+                 code="line_total_mismatch",
+-                message=(
+-                    f"Line totals mismatch: lines_sum={line_sum:.2f} net={net_total:.2f}"
+-                ),
++                message=(f"Line totals mismatch: lines_sum={line_sum:.2f} net={net_total:.2f}"),
+             )
+         )
+ 
+@@ -683,10 +686,12 @@
+     return (
+         "You are extracting structured invoice data. Return JSON only.\n"
+         "Extract invoice header fields in GBP and line items.\n"
+-        "Fields: supplier_key, invoice_number, invoice_date (YYYY-MM-DD), due_date (YYYY-MM-DD or null), "
+-        "currency, net_total_gbp, vat_total_gbp, gross_total_gbp, is_credit_note, extraction_confidence, "
++        "Fields: supplier_key, invoice_number, invoice_date (YYYY-MM-DD), "
++        "due_date (YYYY-MM-DD or null), currency, net_total_gbp, vat_total_gbp, "
++        "gross_total_gbp, is_credit_note, extraction_confidence, "
+         "lines[].\n"
+-        "Line item fields: line_description, quantity, uom, unit_price_gbp, line_total_gbp, vat_rate.\n"
++        "Line item fields: line_description, quantity, uom, unit_price_gbp, "
++        "line_total_gbp, vat_rate.\n"
+         f"{hints_text}\n\n"
+         f"Document text:\n{document_text}"
+     )
+
+
+
+thinking
+**Confirming final commit hash without extra tool calls**
+
+I realize we captured the final commit hash from the commit output already, so we can mention it without running additional git commands that would alter the run log. I'll proceed using that recorded hash.
+thinking
+**Planning comprehensive final response structure**
+
+The final response will succinctly summarize the invoice extraction implementation, including the new pipeline, schema, and tests, plus verification steps and security/performance/regression reviews. It will suggest natural next steps and close with the required completion signal, avoiding any further tool calls or run log updates.
+codex
+Implemented the invoice/credit note extraction pipeline with Document AI preference and Gemini fallback, plus deterministic validation and review task creation; added schema and tests to lock behavior.
+
+**Details**
+- Added extraction adapters, validation, review-task creation, and invoice.processed emission in `hospo_os/virtual_controller/invoice_extraction.py`.
+- Added Gemini extraction JSON schema in `docs/schemas/virtual_controller_invoice_extract.schema.json`.
+- Added pipeline coverage tests in `hospo_os/tests/test_virtual_controller_invoice_extraction.py`.
+
+**Verification**
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py` -> PASS
+- `./scripts/validate.sh` -> PASS
+
+**Review**
+- Security: LLM output is schema-validated; evidence links stay as GCS URIs, no sensitive data surfaced.
+- Performance: Per-line BQ upserts are linear in line count; no extra heavy loops introduced.
+- Regression: New pipeline is isolated to VC-009 and covered by tests; existing flows untouched.
+
+Next steps:
+1) Wire this pipeline into the invoice.received processing job or scheduler if you want it auto-triggered.
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/hospo_os/tests/test_virtual_controller_invoice_extraction.py b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+index 0d8fff7aa6c68dd4a4b262a2120583416b5fe399..9d5fea68e7e00e882122c0b8b4a3cee334411f86
+--- a/hospo_os/tests/test_virtual_controller_invoice_extraction.py
++++ b/hospo_os/tests/test_virtual_controller_invoice_extraction.py
+@@ -21,7 +21,12 @@
+ )
+ 
+ 
+-def _store_document(document_id: str = "doc-1") -> tuple[InMemoryGcsClient, InMemoryVirtualControllerDocumentStore]:
++def _store_document(
++    document_id: str = "doc-1",
++) -> tuple[
++    InMemoryGcsClient,
++    InMemoryVirtualControllerDocumentStore,
++]:
+     gcs = InMemoryGcsClient()
+     store = InMemoryVirtualControllerDocumentStore()
+     store_virtual_controller_document(
+diff --git a/hospo_os/virtual_controller/invoice_extraction.py b/hospo_os/virtual_controller/invoice_extraction.py
+index 3bc178766f60ee1310d64df1b05b3153d677a593..c777c2cd3acd60e6d0da185fe5435d48c62cde5f
+--- a/hospo_os/virtual_controller/invoice_extraction.py
++++ b/hospo_os/virtual_controller/invoice_extraction.py
+@@ -17,9 +17,9 @@
+ from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
+ from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+ from hospo_os.virtual_controller.schemas import (
++    EventEnvelope,
+     EvidenceBundle,
+     EvidenceLink,
+-    EventEnvelope,
+     InvoiceHeader,
+     InvoiceLine,
+     Task,
+@@ -114,7 +114,10 @@
+         )
+ 
+         def call_llm(prompt_text: str) -> str:
+-            response = self.llm_client.generate(prompt_text, max_output_tokens=self.max_output_tokens)
++            response = self.llm_client.generate(
++                prompt_text,
++                max_output_tokens=self.max_output_tokens,
++            )
+             return response.output_text
+ 
+         def repair_fn(raw: str, error: str) -> str:
+@@ -318,7 +321,9 @@
+     ) -> Task:
+         evidence_links = [EvidenceLink(type="gcs_uri", uri=gcs_uri)]
+         issue_list = list(issues)
+-        summary = "; ".join(issue.message for issue in issue_list) or "Invoice extraction requires review"
++        summary = "; ".join(issue.message for issue in issue_list) or (
++            "Invoice extraction requires review"
++        )
+         bundle = EvidenceBundle(
+             evidence_links=evidence_links,
+             computed_impact_gbp=0.0,
+@@ -459,7 +464,11 @@
+ ) -> tuple[InvoiceLine, ...]:
+     lines: list[InvoiceLine] = []
+     for index, line in enumerate(extraction.lines, start=1):
+-        line_id = build_line_id(invoice_id=invoice_id, index=index, description=line.line_description)
++        line_id = build_line_id(
++            invoice_id=invoice_id,
++            index=index,
++            description=line.line_description,
++        )
+         lines.append(
+             InvoiceLine(
+                 tenant_id=tenant_id,
+@@ -550,24 +559,18 @@
+         issues.append(
+             ValidationIssue(
+                 code="totals_mismatch",
+-                message=(
+-                    f"Totals mismatch: net+vat={net_plus_vat:.2f} gross={gross_total:.2f}"
+-                ),
++                message=(f"Totals mismatch: net+vat={net_plus_vat:.2f} gross={gross_total:.2f}"),
+             )
+         )
+ 
+     line_sum = sum(line.line_total_gbp for line in extraction.lines)
+     if settings.require_line_items and not extraction.lines:
+-        issues.append(
+-            ValidationIssue(code="missing_lines", message="No line items extracted")
+-        )
++        issues.append(ValidationIssue(code="missing_lines", message="No line items extracted"))
+     elif extraction.lines and not _amounts_close(line_sum, net_total, settings):
+         issues.append(
+             ValidationIssue(
+                 code="line_total_mismatch",
+-                message=(
+-                    f"Line totals mismatch: lines_sum={line_sum:.2f} net={net_total:.2f}"
+-                ),
++                message=(f"Line totals mismatch: lines_sum={line_sum:.2f} net={net_total:.2f}"),
+             )
+         )
+ 
+@@ -683,10 +686,12 @@
+     return (
+         "You are extracting structured invoice data. Return JSON only.\n"
+         "Extract invoice header fields in GBP and line items.\n"
+-        "Fields: supplier_key, invoice_number, invoice_date (YYYY-MM-DD), due_date (YYYY-MM-DD or null), "
+-        "currency, net_total_gbp, vat_total_gbp, gross_total_gbp, is_credit_note, extraction_confidence, "
++        "Fields: supplier_key, invoice_number, invoice_date (YYYY-MM-DD), "
++        "due_date (YYYY-MM-DD or null), currency, net_total_gbp, vat_total_gbp, "
++        "gross_total_gbp, is_credit_note, extraction_confidence, "
+         "lines[].\n"
+-        "Line item fields: line_description, quantity, uom, unit_price_gbp, line_total_gbp, vat_rate.\n"
++        "Line item fields: line_description, quantity, uom, unit_price_gbp, "
++        "line_total_gbp, vat_rate.\n"
+         f"{hints_text}\n\n"
+         f"Document text:\n{document_text}"
+     )
+
+tokens used
+311,661
+Implemented the invoice/credit note extraction pipeline with Document AI preference and Gemini fallback, plus deterministic validation and review task creation; added schema and tests to lock behavior.
+
+**Details**
+- Added extraction adapters, validation, review-task creation, and invoice.processed emission in `hospo_os/virtual_controller/invoice_extraction.py`.
+- Added Gemini extraction JSON schema in `docs/schemas/virtual_controller_invoice_extract.schema.json`.
+- Added pipeline coverage tests in `hospo_os/tests/test_virtual_controller_invoice_extraction.py`.
+
+**Verification**
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py` -> PASS
+- `./scripts/validate.sh` -> PASS
+
+**Review**
+- Security: LLM output is schema-validated; evidence links stay as GCS URIs, no sensitive data surfaced.
+- Performance: Per-line BQ upserts are linear in line count; no extra heavy loops introduced.
+- Regression: New pipeline is isolated to VC-009 and covered by tests; existing flows untouched.
+
+Next steps:
+1) Wire this pipeline into the invoice.received processing job or scheduler if you want it auto-triggered.
+
+<promise>COMPLETE</promise>
