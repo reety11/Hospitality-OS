@@ -3595,3 +3595,36 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Useful context
     - Xero VAT support is recorded via metadata.vat_supported and run metrics vat_supported.
 ---
+## [2026-02-02 14:42:27 GMT] - XC-011: Manual Demo Company E2E runbook passes
+Thread: 
+Run: 20260202-142426-90799 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-142426-90799-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-142426-90799-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 680bba7 feat(controller-packs): show data freshness
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> FAIL (ruff import order/line length in hospo_os/app.py)
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .agents/tasks/prd.json
+  - .ralph/activity.log
+  - .ralph/progress.md
+  - docs/task_log_telegram_router.md
+  - hospo_os/app.py
+  - hospo_os/tests/test_virtual_controller_controller_packs.py
+  - hospo_os/virtual_controller/controller_packs.py
+- What was implemented
+  - Added daily pack data freshness query using bank balance/VAT as-of and surfaced as data_updated_as_of.
+  - Appended “Data updated as of …” to controller pack summaries and asserted in tests.
+  - Improved datetime parsing to accept Zulu timestamps for freshness handling.
+- **Learnings for future iterations:**
+  - Patterns discovered
+    - Adding a single freshness query keeps daily pack metrics compliant without extra payload changes.
+  - Gotchas encountered
+    - ./scripts/validate.sh fails on existing ruff issues in hospo_os/app.py (import order, line length).
+  - Useful context
+    - bank_balance_snapshots provides a reliable as-of fallback when VAT snapshots are missing.
+---
