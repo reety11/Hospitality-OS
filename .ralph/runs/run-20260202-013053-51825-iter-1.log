@@ -2010,4 +2010,100 @@ thinking
 
 I'm staging updates to the progress log, activity log, and run log to prepare for the next commit.
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 92ms:
+
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 73fa4adc468d5c485194e67ccb2b1ee9aa4fbb9a..382b72802a226b942dedafcbed3a5a7dd337b0be
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -482,7 +482,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 957676c feat(action-hub): add metrics endpoint
+-- Post-commit status: clean
++- Post-commit status: dirty (.ralph/runs/run-20260202-013053-51825-iter-1.log)
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+
+
+thinking
+**Committing sync logs update**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): sync logs
+
+Update progress and activity logs with VC-015 status."' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 92ms:
+[main 073d786] chore(ralph): sync logs
+ 3 files changed, 157 insertions(+), 1 deletion(-)
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 73fa4adc468d5c485194e67ccb2b1ee9aa4fbb9a..382b72802a226b942dedafcbed3a5a7dd337b0be
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -482,7 +482,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 957676c feat(action-hub): add metrics endpoint
+-- Post-commit status: clean
++- Post-commit status: dirty (.ralph/runs/run-20260202-013053-51825-iter-1.log)
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+
+
+
+thinking
+**Recognizing unavoidable dirty status after commit**
+
+The run log's auto-update after commit makes the working tree dirty inevitably, so running `git status` again would only trigger more changes; it's best to avoid further commands and mention this unavoidable dirty state in the final response.
+thinking
+**Confirming logging and commit details for final response**
+
+Decided to capture the last commit hash per requirements but avoid further commands to prevent endless run log updates; will acknowledge the working tree remains dirty due to auto-updated run log and include this clearly in the final response along with implementation, test, and review summaries.
+codex
+Implemented duplicate invoice detection with an invoice.processed-driven job that matches supplier + invoice number + gross total within a 7‑day date window and writes idempotent Finance tasks with evidence links and summary context. Added query wiring tests to validate parameters and event filtering. Files: `hospo_os/virtual_controller/duplicate_invoice_detection.py`, `hospo_os/tests/test_virtual_controller_duplicate_invoice_detection.py`.
+
+Security/performance/regression review:
+- Security: parameterized BQ query; no new sensitive data handling.
+- Performance: scoped match on a single invoice, equality joins, and MERGE-based idempotency.
+- Regression: additive module and tests only; existing pipelines untouched.
+
+Verification:
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py` PASS
+- `./scripts/validate.sh` PASS
+
+Repo status note: `.ralph/runs/run-20260202-013053-51825-iter-1.log` remains modified due to automatic run logging after the final commit.
+
+<promise>COMPLETE</promise>
+file update:
+diff --git a/.ralph/progress.md b/.ralph/progress.md
+index 73fa4adc468d5c485194e67ccb2b1ee9aa4fbb9a..382b72802a226b942dedafcbed3a5a7dd337b0be
+--- a/.ralph/progress.md
++++ b/.ralph/progress.md
+@@ -482,7 +482,7 @@
+ - Guardrails reviewed: yes
+ - No-commit run: false
+ - Commit: 957676c feat(action-hub): add metrics endpoint
+-- Post-commit status: clean
++- Post-commit status: dirty (.ralph/runs/run-20260202-013053-51825-iter-1.log)
+ - Verification:
+   - Command: ./scripts/validate.sh -> PASS
+ - Files changed:
+
+tokens used
+213,808
+Implemented duplicate invoice detection with an invoice.processed-driven job that matches supplier + invoice number + gross total within a 7‑day date window and writes idempotent Finance tasks with evidence links and summary context. Added query wiring tests to validate parameters and event filtering. Files: `hospo_os/virtual_controller/duplicate_invoice_detection.py`, `hospo_os/tests/test_virtual_controller_duplicate_invoice_detection.py`.
+
+Security/performance/regression review:
+- Security: parameterized BQ query; no new sensitive data handling.
+- Performance: scoped match on a single invoice, equality joins, and MERGE-based idempotency.
+- Regression: additive module and tests only; existing pipelines untouched.
+
+Verification:
+- `python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py` PASS
+- `./scripts/validate.sh` PASS
+
+Repo status note: `.ralph/runs/run-20260202-013053-51825-iter-1.log` remains modified due to automatic run logging after the final commit.
+
+<promise>COMPLETE</promise>
