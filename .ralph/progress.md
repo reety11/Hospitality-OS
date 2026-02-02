@@ -3409,3 +3409,34 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Refresh rotation overwrites token payloads; tenant ID must be re-attached to refreshed secrets.
   - Useful context: Store xero_tenant_id in secret payload to feed downstream Accounting API calls that require the xero-tenant-id header.
 ---
+## [2026-02-02 13:23:37] - XC-005: Backfill N months + raw GCS storage + idempotent MERGE
+Thread: 
+Run: 20260202-114323-61605 (iteration 3)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-114323-61605-iter-3.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-114323-61605-iter-3.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: ccf342a feat(xero-backfill): add raw storage and indexes
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .agents/tasks/prd.json
+  - .ralph/activity.log
+  - hospo_os/connectors/xero/__init__.py
+  - hospo_os/connectors/xero/backfill.py
+  - hospo_os/tests/test_xero_backfill.py
+- What was implemented
+  - Added Xero backfill service with raw GCS storage, idempotent index upserts, and backfill window helpers.
+  - Implemented BigQuery and in-memory index stores plus Xero API/in-memory backfill clients.
+  - Added tests covering raw storage, index population, and idempotent merges.
+- **Learnings for future iterations:**
+  - Patterns discovered
+    - In-memory index stores can validate idempotent MERGE semantics before wiring BigQuery adapters.
+  - Gotchas encountered
+    - Ruff enforces sorted import blocks in __init__ modules.
+  - Useful context
+    - validate.sh runs full pytest suite and will surface formatting issues early.
+---
