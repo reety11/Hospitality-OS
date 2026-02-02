@@ -104,6 +104,7 @@ class ConnectorStatus:
     last_checked_at: datetime
     failure_reason: str | None
     secret_ref: str
+    metadata: Mapping[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -115,6 +116,7 @@ class ConnectorStatus:
             "last_checked_at": self.last_checked_at.isoformat(),
             "failure_reason": self.failure_reason,
             "secret_ref": self.secret_ref,
+            "metadata": self.metadata,
         }
 
 
@@ -144,6 +146,11 @@ class InMemoryConnectorStatusStore(ConnectorStatusStore):
         resolved = status
         if existing and status.last_success_at is None:
             resolved = replace(status, last_success_at=existing.last_success_at)
+        if existing and status.metadata is None and existing.metadata is not None:
+            resolved = replace(resolved, metadata=existing.metadata)
+        if existing and status.metadata is not None and existing.metadata is not None:
+            merged = {**existing.metadata, **status.metadata}
+            resolved = replace(resolved, metadata=merged)
         self._records[key] = resolved
         return resolved
 

@@ -25,7 +25,11 @@ from hospo_os.connectors.xero.backfill import (
     build_xero_raw_object_path,
     build_xero_raw_prefix,
 )
-from hospo_os.connectors.xero.oauth import XeroOAuthSettings, build_xero_accounting_client
+from hospo_os.connectors.xero.oauth import (
+    XERO_VAT_SUPPORTED,
+    XeroOAuthSettings,
+    build_xero_accounting_client,
+)
 from hospo_os.connectors.xero.retry import call_with_retry
 from hospo_os.storage.gcs import GcsClient, GcsObject
 
@@ -301,6 +305,7 @@ class XeroIncrementalSyncService:
                 "counts": dict(counts),
                 "raw_gcs_uris": dict(raw_gcs_uris),
                 "cursor_updates": dict(cursor_updates),
+                "vat_supported": XERO_VAT_SUPPORTED,
             }
             run_row = {
                 "tenant_id": cleaned_tenant,

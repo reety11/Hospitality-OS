@@ -17,7 +17,11 @@ from hospo_os.connectors.xero.bq import (
     XERO_BILL_LINES_TABLE,
     XERO_BILLS_TABLE,
 )
-from hospo_os.connectors.xero.oauth import XeroOAuthSettings, build_xero_accounting_client
+from hospo_os.connectors.xero.oauth import (
+    XERO_VAT_SUPPORTED,
+    XeroOAuthSettings,
+    build_xero_accounting_client,
+)
 from hospo_os.connectors.xero.retry import call_with_retry
 from hospo_os.storage import BigQueryAdapter
 from hospo_os.storage.gcs import GcsClient, GcsObject
@@ -430,6 +434,7 @@ class XeroBackfillService:
             metrics = {
                 "counts": dict(counts),
                 "raw_gcs_uris": dict(raw_gcs_uris),
+                "vat_supported": XERO_VAT_SUPPORTED,
             }
             run_row = {
                 "tenant_id": cleaned_tenant,

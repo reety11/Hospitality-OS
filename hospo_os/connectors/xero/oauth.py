@@ -37,6 +37,7 @@ DEFAULT_XERO_SCOPES = (
 DEFAULT_STATE_TTL_SECONDS = 600
 XERO_TENANT_ID_KEY = "xero_tenant_id"
 XERO_TENANT_ID_HEADER = "xero-tenant-id"
+XERO_VAT_SUPPORTED = False
 
 
 class XeroOAuthError(RuntimeError):
@@ -188,6 +189,7 @@ class XeroOAuthService:
                 last_checked_at=now,
                 failure_reason=None,
                 secret_ref="",
+                metadata={"vat_supported": XERO_VAT_SUPPORTED},
             )
         )
         return _build_authorize_url(self._settings, state_token)
@@ -220,6 +222,7 @@ class XeroOAuthService:
             last_checked_at=now,
             failure_reason=None,
             secret_ref=secret.secret_ref,
+            metadata={"vat_supported": XERO_VAT_SUPPORTED},
         )
         self._status_store.upsert(status)
         return XeroOAuthResult(
@@ -273,6 +276,7 @@ class XeroOAuthService:
                 last_checked_at=now,
                 failure_reason=None,
                 secret_ref=new_secret.secret_ref,
+                metadata={"vat_supported": XERO_VAT_SUPPORTED},
             )
         )
         return new_secret
