@@ -3564,3 +3564,34 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Useful context
     - Ledger snapshot idempotency key uses snapshot_type + period_end + as_of.
 ---
+## [2026-02-02 14:27:30 GMT] - XC-010: VAT supported or explicit unsupported mode
+Thread: 
+Run: 20260202-133851-75981 (iteration 4)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-133851-75981-iter-4.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-133851-75981-iter-4.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 9b4c48d feat(xero): record VAT capability flag
+- Post-commit status: .agents/tasks/prd.json, hospo_os/app.py, docs/task_log_telegram_router.md
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> FAIL
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/progress.md
+  - hospo_os/connectors/xero/backfill.py
+  - hospo_os/connectors/xero/incremental.py
+  - hospo_os/connectors/xero/oauth.py
+  - hospo_os/onboarding/connectors.py
+- What was implemented
+  - Recorded vat_supported capability metadata for Xero connector statuses and preserved metadata on updates.
+  - Included vat_supported flag in Xero backfill/incremental run metrics for explicit unsupported mode.
+- **Learnings for future iterations:**
+  - Patterns discovered
+    - Preserving connector metadata in status updates keeps capability flags stable across health checks.
+  - Gotchas encountered
+    - ./scripts/validate.sh currently fails on existing ruff issues in hospo_os/app.py (import order, line length).
+  - Useful context
+    - Xero VAT support is recorded via metadata.vat_supported and run metrics vat_supported.
+---
