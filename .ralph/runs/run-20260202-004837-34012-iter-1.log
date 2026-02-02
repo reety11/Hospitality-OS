@@ -108857,4 +108857,3296 @@ index 46b7817fecbb48a22fdf42f021cf1a19e24229ec..9cdea9025fe43abd43fc105be3e5fe99
 thinking
 **Staging and committing changes**
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 119ms:
+
+file update:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index e2308ca658b8c55cb04cef3a8354fe95fe9b878e..b3fe4423e6b20c530a3d2cc9a1cf268d28acdba1
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -57,6 +57,12 @@
+     render_onboarding_status_page,
+     render_tenant_detail_page,
+ )
++from hospo_os.virtual_controller.category_override_ui import render_category_override_page
++from hospo_os.virtual_controller.category_overrides import (
++    CategoryOverrideError,
++    CategoryOverrideService,
++    build_default_category_override_service,
++)
+ from hospo_os.virtual_controller.email_ingest import (
+     InboundEmailAttachment,
+     InboundEmailIngestService,
+@@ -109,6 +115,7 @@
+     gate_runner: CleanroomGateRunner | None = None,
+     email_ingest_service: InboundEmailIngestService | None = None,
+     manual_upload_service: ManualUploadIngestService | None = None,
++    category_override_service: CategoryOverrideService | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -171,6 +178,10 @@
+     app.state.email_ingest_service = resolved_email_ingest_service
+     resolved_manual_upload_service = manual_upload_service or build_default_manual_upload_service()
+     app.state.manual_upload_service = resolved_manual_upload_service
++    resolved_category_override_service = (
++        category_override_service or build_default_category_override_service()
++    )
++    app.state.category_override_service = resolved_category_override_service
+     onboarding_telegram = getattr(handler, "_onboarding_service", None)
+     onboarding_mapping = getattr(onboarding_telegram, "_xero_mapping", None)
+     clarification_store = getattr(onboarding_mapping, "_clarifications", None)
+@@ -359,6 +370,28 @@
+             raise HTTPException(status_code=403, detail=str(exc)) from exc
+         return user
+ 
++    def _require_vc_category_override_access(actor_id: str | None, tenant_id: str) -> UserContext:
++        if not actor_id:
++            raise HTTPException(status_code=401, detail="Missing actor_id")
++        identity_store = getattr(app.state.telegram_handler, "_identity_store", None)
++        if identity_store is None:
++            raise HTTPException(status_code=503, detail="Identity store unavailable")
++        binding = identity_store.lookup_binding(tenant_id, actor_id)
++        if not binding:
++            raise HTTPException(status_code=403, detail="Forbidden")
++        user = UserContext(
++            tenant_id=binding.tenant_id,
++            user_id=binding.hospo_user_id,
++            roles=binding.roles,
++            site_ids=binding.site_ids,
++            active=binding.active,
++        )
++        try:
++            assert_role_allowed("invoice_category_override", user)
++        except RBACError as exc:
++            raise HTTPException(status_code=403, detail=str(exc)) from exc
++        return user
++
+     def _is_pdf(content_type: str | None, file_name: str | None) -> bool:
+         if content_type and content_type.lower() == "application/pdf":
+             return True
+@@ -422,6 +455,40 @@
+             raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/virtual-controller/category-override", response_class=HTMLResponse)
++    def category_override_page() -> HTMLResponse:
++        return HTMLResponse(render_category_override_page())
++
++    @app.post("/virtual-controller/category-override")
++    async def category_override_endpoint(request: Request) -> dict:
++        payload = await request.json()
++        if not isinstance(payload, dict):
++            raise HTTPException(status_code=400, detail="Payload must be a JSON object")
++        tenant_id = _require_str(payload, "tenant_id")
++        actor_id = _require_str(payload, "actor_id")
++        invoice_id = _require_str(payload, "invoice_id")
++        line_id = _require_str(payload, "line_id")
++        supplier_key = _require_str(payload, "supplier_key")
++        line_description = _require_str(payload, "line_description")
++        category_id = _require_str(payload, "category_id")
++        override_reason = _optional_str(payload.get("override_reason"))
++        _require_vc_category_override_access(actor_id, tenant_id)
++        service = app.state.category_override_service
++        try:
++            result = service.apply_override(
++                tenant_id=tenant_id,
++                invoice_id=invoice_id,
++                line_id=line_id,
++                category_id=category_id,
++                actor_id=actor_id,
++                supplier_key=supplier_key,
++                line_description=line_description,
++                override_reason=override_reason,
++            )
++        except CategoryOverrideError as exc:
++            raise HTTPException(status_code=400, detail=str(exc)) from exc
++        return result.as_dict()
++
+     @app.get("/action_hub/metrics")
+     def action_hub_metrics(tenant_id: str, site_id: str | None = None) -> dict:
+         metrics_service = app.state.metrics_service
+diff --git a/hospo_os/auth/rbac.py b/hospo_os/auth/rbac.py
+index 0507d7c29aab085283cb2394fd965337ded23c5b..0222c45dd8a45dfe3ab4f7f84172f6729ba874bc
+--- a/hospo_os/auth/rbac.py
++++ b/hospo_os/auth/rbac.py
+@@ -25,6 +25,7 @@
+     "revoke_invite": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),
+     "deactivate_user": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),
+     "invoice_bulk_upload": ("owner", "finance"),
++    "invoice_category_override": ("owner", "finance"),
+     "onboarding_clarification_provider": ("provider_onboarding_admin",),
+     "onboarding_clarification_client": ("client_admin",),
+     "onboarding_status_view": ("provider_onboarding_admin",),
+diff --git a/hospo_os/tests/test_virtual_controller_category_overrides.py b/hospo_os/tests/test_virtual_controller_category_overrides.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed5b1cc56b2c3262feb568fd27c902c7c7391850
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_category_overrides.py
+@@ -0,0 +1,59 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
++from hospo_os.virtual_controller.category_overrides import CategoryOverrideService
++from hospo_os.virtual_controller.line_categorization import (
++    OVERRIDE_PREDICTOR,
++    CategoryOverrideStore,
++    OverrideAwareLineCategorizer,
++)
++
++
++def test_category_override_learning_applies_to_future_lines() -> None:
++    store = CategoryOverrideStore()
++    learned = store.learn_override(
++        tenant_id="tenant-1",
++        supplier_key="Laundry Co",
++        line_description="Linen rental charge",
++        category_id="laundry",
++    )
++
++    assert "linen" in learned
++
++    categorizer = OverrideAwareLineCategorizer(override_store=store)
++    prediction = categorizer.predict_line(
++        tenant_id="tenant-1",
++        supplier_key="Laundry Co",
++        line_description="Monthly linen rental Feb",
++    )
++
++    assert prediction.category_id == "laundry"
++    assert prediction.predictor == OVERRIDE_PREDICTOR
++
++
++def test_category_override_service_persists_override_and_audit() -> None:
++    bq_client = InMemoryBqClient()
++    bq = BigQueryAdapter(bq_client)
++    store = CategoryOverrideStore()
++    service = CategoryOverrideService(bq=bq, override_store=store)
++
++    result = service.apply_override(
++        tenant_id="tenant_1",
++        invoice_id="inv_123",
++        line_id="line_456",
++        category_id="utilities",
++        actor_id="user_9",
++        supplier_key="Energy Supplier",
++        line_description="Electricity supply",
++        override_reason="Utility contract",
++        now=datetime(2026, 2, 1, tzinfo=timezone.utc),
++    )
++
++    sqls = [record.sql for record in bq_client.queries]
++    assert any("category_overrides" in sql for sql in sqls)
++    assert any("audit_log" in sql for sql in sqls)
++    assert any("invoice_lines" in sql for sql in sqls)
++    assert result.audit_id
++    assert "electricity" in result.learned_keywords
+diff --git a/hospo_os/virtual_controller/category_override_ui.py b/hospo_os/virtual_controller/category_override_ui.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..703874e14362f197f087b12b9d4f067b416ec5b3
+--- /dev/null
++++ b/hospo_os/virtual_controller/category_override_ui.py
+@@ -0,0 +1,364 @@
++from __future__ import annotations
++
++from hospo_os.virtual_controller.line_categorization import OVERHEAD_TAXONOMY
++
++
++def render_category_override_page() -> str:
++    category_options = "\n".join(
++        f'<option value="{category.category_id}">{category.label}</option>'
++        for category in OVERHEAD_TAXONOMY
++    )
++    return f"""<!DOCTYPE html>
++<html lang="en">
++  <head>
++    <meta charset="utf-8" />
++    <meta name="viewport" content="width=device-width, initial-scale=1" />
++    <title>Category Override - Hospo OS</title>
++    <style>
++      @import url("https://fonts.googleapis.com/css2?family=Lexend:wght@300;400;500;600;700&family=Playfair+Display:wght@600;700&display=swap");
++
++      :root {{
++        --ink: #1b1a17;
++        --muted: #5f5b52;
++        --bg: #efe9df;
++        --panel: #fff8f0;
++        --accent: #bf5b2b;
++        --accent-2: #1f7a6b;
++        --accent-soft: #f6dccd;
++        --accent-cool: #d3efe9;
++        --line: #e1d6c7;
++        --shadow: 0 24px 60px rgba(24, 19, 12, 0.18);
++      }}
++
++      * {{
++        box-sizing: border-box;
++      }}
++
++      body {{
++        margin: 0;
++        font-family: "Lexend", sans-serif;
++        color: var(--ink);
++        min-height: 100vh;
++        background: radial-gradient(circle at 10% 15%, #fff2e4 0%, var(--bg) 45%, #e7ddd1 100%);
++        position: relative;
++        overflow-x: hidden;
++      }}
++
++      .glow {{
++        position: absolute;
++        width: 240px;
++        height: 240px;
++        border-radius: 50%;
++        background: radial-gradient(circle, rgba(191, 91, 43, 0.25), transparent 70%);
++        top: -60px;
++        right: -60px;
++        filter: blur(10px);
++        z-index: 0;
++      }}
++
++      .glow.secondary {{
++        width: 300px;
++        height: 300px;
++        top: 60%;
++        left: -120px;
++        background: radial-gradient(circle, rgba(31, 122, 107, 0.25), transparent 70%);
++      }}
++
++      main {{
++        position: relative;
++        z-index: 1;
++        max-width: 960px;
++        margin: 0 auto;
++        padding: 40px 20px 60px;
++      }}
++
++      header {{
++        display: grid;
++        gap: 10px;
++        margin-bottom: 24px;
++      }}
++
++      h1 {{
++        margin: 0;
++        font-family: "Playfair Display", serif;
++        font-size: clamp(28px, 4vw, 38px);
++        letter-spacing: -0.5px;
++      }}
++
++      p.subtitle {{
++        margin: 0;
++        color: var(--muted);
++        font-size: 14px;
++        max-width: 720px;
++      }}
++
++      .layout {{
++        display: grid;
++        gap: 18px;
++      }}
++
++      .card {{
++        background: var(--panel);
++        border: 1px solid var(--line);
++        border-radius: 18px;
++        padding: 20px;
++        box-shadow: var(--shadow);
++        animation: float-in 0.6s ease both;
++      }}
++
++      .card h2 {{
++        margin: 0 0 12px;
++        font-size: 18px;
++      }}
++
++      form {{
++        display: grid;
++        gap: 16px;
++      }}
++
++      .grid {{
++        display: grid;
++        gap: 12px;
++      }}
++
++      .grid.two {{
++        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
++      }}
++
++      label {{
++        font-size: 12px;
++        color: var(--muted);
++        display: grid;
++        gap: 6px;
++      }}
++
++      input[type="text"],
++      textarea,
++      select {{
++        font-family: inherit;
++        font-size: 14px;
++        padding: 10px 12px;
++        border-radius: 12px;
++        border: 1px solid var(--line);
++        background: #fff;
++      }}
++
++      textarea {{
++        min-height: 90px;
++        resize: vertical;
++      }}
++
++      .actions {{
++        display: flex;
++        flex-wrap: wrap;
++        gap: 10px;
++      }}
++
++      button {{
++        border: none;
++        border-radius: 999px;
++        padding: 10px 18px;
++        font-size: 13px;
++        font-family: inherit;
++        cursor: pointer;
++        transition: transform 0.2s ease, box-shadow 0.2s ease;
++      }}
++
++      button.primary {{
++        background: var(--accent);
++        color: #fff;
++        box-shadow: 0 8px 20px rgba(191, 91, 43, 0.3);
++      }}
++
++      button.secondary {{
++        background: #fff;
++        color: var(--accent-2);
++        border: 1px solid var(--accent-cool);
++      }}
++
++      button:disabled {{
++        opacity: 0.6;
++        cursor: not-allowed;
++        transform: none;
++      }}
++
++      .notice {{
++        background: #fff1e8;
++        border: 1px solid var(--accent-soft);
++        color: #8b3f1e;
++        padding: 12px 14px;
++        border-radius: 12px;
++        font-size: 12px;
++      }}
++
++      .results {{
++        display: grid;
++        gap: 10px;
++        font-size: 13px;
++      }}
++
++      .result-row {{
++        display: grid;
++        gap: 6px;
++        padding: 10px 12px;
++        border-radius: 12px;
++        background: #fff;
++        border: 1px solid var(--line);
++      }}
++
++      .pill {{
++        display: inline-flex;
++        align-items: center;
++        gap: 6px;
++        padding: 4px 10px;
++        border-radius: 999px;
++        background: var(--accent-cool);
++        color: #165f54;
++        font-size: 11px;
++        font-weight: 600;
++      }}
++
++      @keyframes float-in {{
++        from {{
++          opacity: 0;
++          transform: translateY(10px);
++        }}
++        to {{
++          opacity: 1;
++          transform: translateY(0);
++        }}
++      }}
++    </style>
++  </head>
++  <body>
++    <div class="glow"></div>
++    <div class="glow secondary"></div>
++    <main>
++      <header>
++        <h1>Category override</h1>
++        <p class="subtitle">
++          Correct a category on a single invoice line and teach the controller how to
++          map future lines from the same supplier and keyword.
++        </p>
++      </header>
++
++      <div class="layout">
++        <section class="card">
++          <h2>Override details</h2>
++          <form id="overrideForm">
++            <div class="grid two">
++              <label>
++                Tenant ID
++                <input type="text" name="tenant_id" id="tenant_id" required />
++              </label>
++              <label>
++                Actor ID
++                <input type="text" name="actor_id" id="actor_id" required />
++              </label>
++              <label>
++                Invoice ID
++                <input type="text" name="invoice_id" id="invoice_id" required />
++              </label>
++              <label>
++                Line ID
++                <input type="text" name="line_id" id="line_id" required />
++              </label>
++              <label>
++                Supplier key
++                <input type="text" name="supplier_key" id="supplier_key" required />
++              </label>
++              <label>
++                Category
++                <select name="category_id" id="category_id" required>
++                  <option value="" disabled selected>Select category</option>
++                  {category_options}
++                </select>
++              </label>
++            </div>
++
++            <label>
++              Line description
++              <textarea name="line_description" id="line_description" required></textarea>
++            </label>
++            <label>
++              Override reason (optional)
++              <textarea name="override_reason" id="override_reason"></textarea>
++            </label>
++
++            <div class="notice">
++              We will learn supplier + keyword mappings from the description to improve
++              future categorisation accuracy.
++            </div>
++            <div class="actions">
++              <button class="primary" type="submit">Apply override</button>
++              <button class="secondary" type="reset">Clear form</button>
++            </div>
++          </form>
++        </section>
++
++        <section class="card">
++          <h2>Latest response</h2>
++          <div class="results" id="results">
++            <div class="result-row">Awaiting override request.</div>
++          </div>
++        </section>
++      </div>
++    </main>
++    <script>
++      const form = document.getElementById("overrideForm");
++      const results = document.getElementById("results");
++
++      const renderResult = (payload, isError = false) => {{
++        results.innerHTML = "";
++        const row = document.createElement("div");
++        row.className = "result-row";
++        if (isError) {{
++          row.innerHTML = `<span class="pill">Error</span><div>${{payload}}</div>`;
++        }} else {{
++          const learnedKeywords =
++            (payload.learned_keywords || []).join(", ") || "None";
++          row.innerHTML = `
++            <span class="pill">Override saved</span>
++            <div><strong>Invoice:</strong> ${{payload.invoice_id}}</div>
++            <div><strong>Line:</strong> ${{payload.line_id}}</div>
++            <div><strong>Category:</strong> ${{payload.category_id}}</div>
++            <div><strong>Learned keywords:</strong> ${{learnedKeywords}}</div>
++            <div><strong>Audit ID:</strong> ${{payload.audit_id}}</div>
++          `;
++        }}
++        results.appendChild(row);
++      }};
++
++      form.addEventListener("submit", async (event) => {{
++        event.preventDefault();
++        const payload = {{
++          tenant_id: document.getElementById("tenant_id").value.trim(),
++          actor_id: document.getElementById("actor_id").value.trim(),
++          invoice_id: document.getElementById("invoice_id").value.trim(),
++          line_id: document.getElementById("line_id").value.trim(),
++          supplier_key: document.getElementById("supplier_key").value.trim(),
++          category_id: document.getElementById("category_id").value,
++          line_description: document.getElementById("line_description").value.trim(),
++          override_reason: document.getElementById("override_reason").value.trim() || null,
++        }};
++        try {{
++          const response = await fetch("/virtual-controller/category-override", {{
++            method: "POST",
++            headers: {{ "Content-Type": "application/json" }},
++            body: JSON.stringify(payload),
++          }});
++          const data = await response.json();
++          if (!response.ok) {{
++            throw new Error(data.detail || "Override failed");
++          }}
++          renderResult(data);
++        }} catch (error) {{
++          renderResult(error.message || "Override failed", true);
++        }}
++      }});
++    </script>
++  </body>
++</html>"""
++
++
++__all__ = ["render_category_override_page"]
+diff --git a/hospo_os/virtual_controller/category_overrides.py b/hospo_os/virtual_controller/category_overrides.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e5ad7a9c7120850ebbdf122a6d3b204ac72e18d3
+--- /dev/null
++++ b/hospo_os/virtual_controller/category_overrides.py
+@@ -0,0 +1,238 @@
++from __future__ import annotations
++
++import uuid
++from dataclasses import dataclass
++from datetime import datetime, timezone
++from typing import Any
++
++from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
++from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.line_categorization import (
++    DEFAULT_OVERRIDE_STORE,
++    CategoryOverrideStore,
++)
++
++
++class CategoryOverrideError(ValueError):
++    pass
++
++
++@dataclass(frozen=True)
++class CategoryOverrideResult:
++    tenant_id: str
++    invoice_id: str
++    line_id: str
++    category_id: str
++    override_reason: str | None
++    overridden_at: datetime
++    audit_id: str
++    learned_keywords: tuple[str, ...]
++    line_update_attempted: bool
++
++    def as_dict(self) -> dict[str, Any]:
++        return {
++            "ok": True,
++            "tenant_id": self.tenant_id,
++            "invoice_id": self.invoice_id,
++            "line_id": self.line_id,
++            "category_id": self.category_id,
++            "override_reason": self.override_reason,
++            "overridden_at": self.overridden_at.isoformat(),
++            "audit_id": self.audit_id,
++            "learned_keywords": list(self.learned_keywords),
++            "line_update_attempted": self.line_update_attempted,
++        }
++
++
++class CategoryOverrideService:
++    def __init__(
++        self,
++        *,
++        bq: BigQueryAdapter,
++        override_store: CategoryOverrideStore | None = None,
++    ) -> None:
++        self._bq = bq
++        self._override_store = override_store or DEFAULT_OVERRIDE_STORE
++
++    def apply_override(
++        self,
++        *,
++        tenant_id: str,
++        invoice_id: str,
++        line_id: str,
++        category_id: str,
++        actor_id: str,
++        supplier_key: str | None,
++        line_description: str | None,
++        override_reason: str | None = None,
++        now: datetime | None = None,
++    ) -> CategoryOverrideResult:
++        cleaned_tenant = tenant_id.strip()
++        if not cleaned_tenant:
++            raise CategoryOverrideError("Missing tenant_id")
++        cleaned_invoice = invoice_id.strip()
++        if not cleaned_invoice:
++            raise CategoryOverrideError("Missing invoice_id")
++        cleaned_line = line_id.strip()
++        if not cleaned_line:
++            raise CategoryOverrideError("Missing line_id")
++        cleaned_category = category_id.strip()
++        if not cleaned_category:
++            raise CategoryOverrideError("Missing category_id")
++        cleaned_actor = actor_id.strip()
++        if not cleaned_actor:
++            raise CategoryOverrideError("Missing actor_id")
++
++        timestamp = now or datetime.now(timezone.utc)
++        dataset = self._bq.dataset_for_tenant(cleaned_tenant)
++        self._write_override(
++            dataset=dataset,
++            tenant_id=cleaned_tenant,
++            invoice_id=cleaned_invoice,
++            line_id=cleaned_line,
++            category_id=cleaned_category,
++            actor_id=cleaned_actor,
++            override_reason=override_reason,
++            overridden_at=timestamp,
++        )
++        learned_keywords = self._override_store.learn_override(
++            tenant_id=cleaned_tenant,
++            supplier_key=supplier_key,
++            line_description=line_description,
++            category_id=cleaned_category,
++        )
++        line_update_attempted = self._update_invoice_line_category(
++            dataset=dataset,
++            tenant_id=cleaned_tenant,
++            invoice_id=cleaned_invoice,
++            line_id=cleaned_line,
++            category_id=cleaned_category,
++        )
++        audit_id = self._write_audit_log(
++            dataset=dataset,
++            tenant_id=cleaned_tenant,
++            actor_id=cleaned_actor,
++            invoice_id=cleaned_invoice,
++            line_id=cleaned_line,
++            category_id=cleaned_category,
++            override_reason=override_reason,
++            learned_keywords=learned_keywords,
++            occurred_at=timestamp,
++        )
++        return CategoryOverrideResult(
++            tenant_id=cleaned_tenant,
++            invoice_id=cleaned_invoice,
++            line_id=cleaned_line,
++            category_id=cleaned_category,
++            override_reason=override_reason,
++            overridden_at=timestamp,
++            audit_id=audit_id,
++            learned_keywords=learned_keywords,
++            line_update_attempted=line_update_attempted,
++        )
++
++    def _write_override(
++        self,
++        *,
++        dataset: str,
++        tenant_id: str,
++        invoice_id: str,
++        line_id: str,
++        category_id: str,
++        actor_id: str,
++        override_reason: str | None,
++        overridden_at: datetime,
++    ) -> None:
++        table = VIRTUAL_CONTROLLER_TABLES["category_overrides"]
++        row = {
++            "tenant_id": tenant_id,
++            "invoice_id": invoice_id,
++            "line_id": line_id,
++            "category_id": category_id,
++            "overridden_by_user_id": actor_id,
++            "overridden_at": overridden_at,
++            "override_reason": override_reason,
++        }
++        self._bq.upsert(table, dataset, row)
++
++    def _update_invoice_line_category(
++        self,
++        *,
++        dataset: str,
++        tenant_id: str,
++        invoice_id: str,
++        line_id: str,
++        category_id: str,
++    ) -> bool:
++        table = VIRTUAL_CONTROLLER_TABLES["invoice_lines"]
++        sql = (
++            f"UPDATE {self._bq.qualified_table(dataset, table.name)}\n"
++            "SET category_id = @category_id,\n"
++            "  category_confidence = @category_confidence\n"
++            "WHERE tenant_id = @tenant_id\n"
++            "  AND invoice_id = @invoice_id\n"
++            "  AND line_id = @line_id"
++        )
++        self._bq.query(
++            sql,
++            {
++                "category_id": category_id,
++                "category_confidence": 1.0,
++                "tenant_id": tenant_id,
++                "invoice_id": invoice_id,
++                "line_id": line_id,
++            },
++        )
++        return True
++
++    def _write_audit_log(
++        self,
++        *,
++        dataset: str,
++        tenant_id: str,
++        actor_id: str,
++        invoice_id: str,
++        line_id: str,
++        category_id: str,
++        override_reason: str | None,
++        learned_keywords: tuple[str, ...],
++        occurred_at: datetime,
++    ) -> str:
++        audit_id = f"audit_{uuid.uuid4().hex}"
++        table = VIRTUAL_CONTROLLER_TABLES["audit_log"]
++        metadata = {
++            "invoice_id": invoice_id,
++            "line_id": line_id,
++            "category_id": category_id,
++            "override_reason": override_reason,
++            "learned_keywords": list(learned_keywords),
++        }
++        evidence_refs = [{"type": "invoice_line", "invoice_id": invoice_id, "line_id": line_id}]
++        row = {
++            "tenant_id": tenant_id,
++            "audit_id": audit_id,
++            "occurred_at": occurred_at,
++            "actor_user_id": actor_id,
++            "action_type": "category_override",
++            "object_type": "invoice_line",
++            "object_id": f"{invoice_id}:{line_id}",
++            "evidence_refs": evidence_refs,
++            "metadata_json": metadata,
++            "status": "success",
++        }
++        self._bq.upsert(table, dataset, row)
++        return audit_id
++
++
++def build_default_category_override_service() -> CategoryOverrideService:
++    bq_client = InMemoryBqClient()
++    bq = BigQueryAdapter(bq_client)
++    return CategoryOverrideService(bq=bq, override_store=DEFAULT_OVERRIDE_STORE)
++
++
++__all__ = [
++    "CategoryOverrideError",
++    "CategoryOverrideResult",
++    "CategoryOverrideService",
++    "build_default_category_override_service",
++]
+diff --git a/hospo_os/virtual_controller/invoice_extraction.py b/hospo_os/virtual_controller/invoice_extraction.py
+index ad2531b12f1b122409ad2ffa806592eae53d5ab2..a9778674f61e0a64b55df56c3376dd52b30f7f62
+--- a/hospo_os/virtual_controller/invoice_extraction.py
++++ b/hospo_os/virtual_controller/invoice_extraction.py
+@@ -18,8 +18,9 @@
+ from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
+ from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+ from hospo_os.virtual_controller.line_categorization import (
+-    DeterministicLineCategorizer,
++    DEFAULT_OVERRIDE_STORE,
+     LineCategoryPrediction,
++    OverrideAwareLineCategorizer,
+ )
+ from hospo_os.virtual_controller.schemas import (
+     EventEnvelope,
+@@ -178,7 +179,7 @@
+         document_ai: DocumentAiInvoiceParser | None = None,
+         gemini: GeminiInvoiceExtractor | None = None,
+         settings: InvoiceExtractionSettings | None = None,
+-        line_categorizer: DeterministicLineCategorizer | None = None,
++        line_categorizer: OverrideAwareLineCategorizer | None = None,
+     ) -> None:
+         self._bq = bq
+         self._document_store = document_store
+@@ -186,7 +187,9 @@
+         self._document_ai = document_ai
+         self._gemini = gemini
+         self._settings = settings or InvoiceExtractionSettings()
+-        self._line_categorizer = line_categorizer or DeterministicLineCategorizer()
++        self._line_categorizer = line_categorizer or OverrideAwareLineCategorizer(
++            override_store=DEFAULT_OVERRIDE_STORE
++        )
+ 
+     def extract(
+         self,
+@@ -499,7 +502,7 @@
+     extraction: ExtractedInvoice,
+     invoice_id: str,
+     tenant_id: str,
+-    line_categorizer: DeterministicLineCategorizer | None = None,
++    line_categorizer: OverrideAwareLineCategorizer | None = None,
+     created_at: datetime | None = None,
+ ) -> tuple[tuple[InvoiceLine, ...], tuple[dict[str, Any], ...]]:
+     lines: list[InvoiceLine] = []
+@@ -525,6 +528,7 @@
+         )
+         if line_categorizer is not None:
+             prediction = line_categorizer.predict_line(
++                tenant_id=tenant_id,
+                 supplier_key=extraction.supplier_key,
+                 line_description=line.line_description,
+             )
+diff --git a/hospo_os/virtual_controller/line_categorization.py b/hospo_os/virtual_controller/line_categorization.py
+index 46b7817fecbb48a22fdf42f021cf1a19e24229ec..9cdea9025fe43abd43fc105be3e5fe99ee1e3743
+--- a/hospo_os/virtual_controller/line_categorization.py
++++ b/hospo_os/virtual_controller/line_categorization.py
+@@ -8,6 +8,28 @@
+ LINE_CATEGORY_PREDICTOR_VERSION = "v1"
+ FALLBACK_CATEGORY_ID = "other"
+ FALLBACK_CONFIDENCE = 0.2
++OVERRIDE_PREDICTOR = "override"
++OVERRIDE_PREDICTOR_VERSION = "v1"
++OVERRIDE_CONFIDENCE = 0.98
++OVERRIDE_MAX_KEYWORDS = 4
++OVERRIDE_STOPWORDS = {
++    "and",
++    "for",
++    "the",
++    "with",
++    "from",
++    "invoice",
++    "item",
++    "items",
++    "service",
++    "services",
++    "charge",
++    "charges",
++    "fee",
++    "fees",
++    "ltd",
++    "limited",
++}
+ 
+ 
+ @dataclass(frozen=True)
+@@ -36,6 +58,14 @@
+     predictor_version: str
+ 
+ 
++@dataclass(frozen=True)
++class CategoryOverrideRule:
++    supplier_key: str
++    keyword: str
++    category_id: str
++    confidence: float
++
++
+ OVERHEAD_TAXONOMY: tuple[CategoryDefinition, ...] = (
+     CategoryDefinition(
+         category_id="food",
+@@ -533,6 +563,7 @@
+     def predict_line(
+         self,
+         *,
++        tenant_id: str | None = None,
+         supplier_key: str | None,
+         line_description: str | None,
+     ) -> LineCategoryPrediction:
+@@ -572,6 +603,125 @@
+         )
+ 
+ 
++class CategoryOverrideStore:
++    def __init__(
++        self,
++        *,
++        max_keywords: int = OVERRIDE_MAX_KEYWORDS,
++        confidence: float = OVERRIDE_CONFIDENCE,
++    ) -> None:
++        self._rules: dict[str, dict[str, dict[str, CategoryOverrideRule]]] = {}
++        self._max_keywords = max_keywords
++        self._confidence = confidence
++
++    def learn_override(
++        self,
++        *,
++        tenant_id: str | None,
++        supplier_key: str | None,
++        line_description: str | None,
++        category_id: str,
++    ) -> tuple[str, ...]:
++        tenant_key = _normalize_tenant_id(tenant_id)
++        if not tenant_key:
++            return ()
++        supplier_text = _normalize_text(supplier_key)
++        if not supplier_text:
++            return ()
++        keywords = _extract_override_keywords(
++            line_description,
++            max_keywords=self._max_keywords,
++        )
++        if not keywords:
++            return ()
++        tenant_bucket = self._rules.setdefault(tenant_key, {})
++        bucket = tenant_bucket.setdefault(supplier_text, {})
++        for keyword in keywords:
++            bucket[keyword] = CategoryOverrideRule(
++                supplier_key=supplier_text,
++                keyword=keyword,
++                category_id=category_id,
++                confidence=self._confidence,
++            )
++        return keywords
++
++    def match_override(
++        self,
++        *,
++        tenant_id: str | None,
++        supplier_key: str | None,
++        line_description: str | None,
++    ) -> LineCategoryPrediction | None:
++        tenant_key = _normalize_tenant_id(tenant_id)
++        if not tenant_key:
++            return None
++        supplier_text = _normalize_text(supplier_key)
++        line_text = _normalize_text(line_description)
++        if not supplier_text or not line_text:
++            return None
++        tenant_bucket = self._rules.get(tenant_key)
++        if not tenant_bucket:
++            return None
++        rules = tenant_bucket.get(supplier_text)
++        if not rules:
++            return None
++        padded = f" {line_text} "
++        matches = [rule for keyword, rule in rules.items() if f" {keyword} " in padded]
++        if not matches:
++            return None
++        best = max(matches, key=lambda rule: len(rule.keyword))
++        reason_codes = (
++            "override:learned",
++            f"override_keyword:{best.keyword}",
++            f"override_supplier:{supplier_text}",
++        )
++        return LineCategoryPrediction(
++            category_id=best.category_id,
++            confidence=best.confidence,
++            reason_codes=reason_codes,
++            predictor=OVERRIDE_PREDICTOR,
++            predictor_version=OVERRIDE_PREDICTOR_VERSION,
++        )
++
++
++class OverrideAwareLineCategorizer:
++    def __init__(
++        self,
++        *,
++        base: DeterministicLineCategorizer | None = None,
++        override_store: CategoryOverrideStore | None = None,
++    ) -> None:
++        self._base = base or DeterministicLineCategorizer()
++        self._override_store = override_store or DEFAULT_OVERRIDE_STORE
++
++    @property
++    def override_store(self) -> CategoryOverrideStore:
++        return self._override_store
++
++    def predict_line(
++        self,
++        *,
++        tenant_id: str | None = None,
++        supplier_key: str | None,
++        line_description: str | None,
++    ) -> LineCategoryPrediction:
++        override = self._override_store.match_override(
++            tenant_id=tenant_id,
++            supplier_key=supplier_key,
++            line_description=line_description,
++        )
++        if override is not None:
++            return override
++        return self._base.predict_line(
++            tenant_id=tenant_id,
++            supplier_key=supplier_key,
++            line_description=line_description,
++        )
++
++
++DEFAULT_OVERRIDE_STORE = CategoryOverrideStore()
++
++
+ @dataclass(frozen=True)
+ class _Candidate:
+     category_id: str
+@@ -621,6 +771,32 @@
+     return re.sub(r"\s+", " ", cleaned).strip()
+ 
+ 
++def _normalize_tenant_id(tenant_id: str | None) -> str:
++    if not tenant_id:
++        return ""
++    return tenant_id.strip()
++
++
++def _extract_override_keywords(
++    text: str | None,
++    *,
++    max_keywords: int,
++) -> tuple[str, ...]:
++    normalized = _normalize_text(text)
++    if not normalized:
++        return ()
++    tokens = [
++        token
++        for token in normalized.split()
++        if len(token) >= 3 and not token.isdigit() and token not in OVERRIDE_STOPWORDS
++    ]
++    if not tokens:
++        return ()
++    unique_tokens = list(dict.fromkeys(tokens))
++    ranked = sorted(unique_tokens, key=len, reverse=True)
++    return tuple(ranked[:max_keywords])
++
++
+ def _match_keywords(text: str, keywords: Iterable[str]) -> tuple[str, ...]:
+     if not text:
+         return ()
+@@ -630,14 +806,21 @@
+ 
+ 
+ __all__ = [
++    "CategoryOverrideRule",
++    "CategoryOverrideStore",
+     "CategoryDefinition",
+     "CategoryRule",
++    "DEFAULT_OVERRIDE_STORE",
+     "DEFAULT_CATEGORY_RULES",
+     "DeterministicLineCategorizer",
+     "FALLBACK_CATEGORY_ID",
+     "FALLBACK_CONFIDENCE",
+     "LINE_CATEGORY_PREDICTOR",
+     "LINE_CATEGORY_PREDICTOR_VERSION",
++    "OVERRIDE_CONFIDENCE",
++    "OVERRIDE_PREDICTOR",
++    "OVERRIDE_PREDICTOR_VERSION",
++    "OverrideAwareLineCategorizer",
+     "LineCategoryPrediction",
+     "OVERHEAD_TAXONOMY",
+ ]
+
+
+thinking
+**Committing log updates**
+
+I'm committing with the message `chore(ralph): update run logs` to reflect updates to the progress logs with the `ralph` scope.
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update progress log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 103ms:
+[main 3c8d1c0] chore(ralph): update progress log
+ 3 files changed, 9965 insertions(+)
+file update:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index e2308ca658b8c55cb04cef3a8354fe95fe9b878e..b3fe4423e6b20c530a3d2cc9a1cf268d28acdba1
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -57,6 +57,12 @@
+     render_onboarding_status_page,
+     render_tenant_detail_page,
+ )
++from hospo_os.virtual_controller.category_override_ui import render_category_override_page
++from hospo_os.virtual_controller.category_overrides import (
++    CategoryOverrideError,
++    CategoryOverrideService,
++    build_default_category_override_service,
++)
+ from hospo_os.virtual_controller.email_ingest import (
+     InboundEmailAttachment,
+     InboundEmailIngestService,
+@@ -109,6 +115,7 @@
+     gate_runner: CleanroomGateRunner | None = None,
+     email_ingest_service: InboundEmailIngestService | None = None,
+     manual_upload_service: ManualUploadIngestService | None = None,
++    category_override_service: CategoryOverrideService | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -171,6 +178,10 @@
+     app.state.email_ingest_service = resolved_email_ingest_service
+     resolved_manual_upload_service = manual_upload_service or build_default_manual_upload_service()
+     app.state.manual_upload_service = resolved_manual_upload_service
++    resolved_category_override_service = (
++        category_override_service or build_default_category_override_service()
++    )
++    app.state.category_override_service = resolved_category_override_service
+     onboarding_telegram = getattr(handler, "_onboarding_service", None)
+     onboarding_mapping = getattr(onboarding_telegram, "_xero_mapping", None)
+     clarification_store = getattr(onboarding_mapping, "_clarifications", None)
+@@ -359,6 +370,28 @@
+             raise HTTPException(status_code=403, detail=str(exc)) from exc
+         return user
+ 
++    def _require_vc_category_override_access(actor_id: str | None, tenant_id: str) -> UserContext:
++        if not actor_id:
++            raise HTTPException(status_code=401, detail="Missing actor_id")
++        identity_store = getattr(app.state.telegram_handler, "_identity_store", None)
++        if identity_store is None:
++            raise HTTPException(status_code=503, detail="Identity store unavailable")
++        binding = identity_store.lookup_binding(tenant_id, actor_id)
++        if not binding:
++            raise HTTPException(status_code=403, detail="Forbidden")
++        user = UserContext(
++            tenant_id=binding.tenant_id,
++            user_id=binding.hospo_user_id,
++            roles=binding.roles,
++            site_ids=binding.site_ids,
++            active=binding.active,
++        )
++        try:
++            assert_role_allowed("invoice_category_override", user)
++        except RBACError as exc:
++            raise HTTPException(status_code=403, detail=str(exc)) from exc
++        return user
++
+     def _is_pdf(content_type: str | None, file_name: str | None) -> bool:
+         if content_type and content_type.lower() == "application/pdf":
+             return True
+@@ -422,6 +455,40 @@
+             raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/virtual-controller/category-override", response_class=HTMLResponse)
++    def category_override_page() -> HTMLResponse:
++        return HTMLResponse(render_category_override_page())
++
++    @app.post("/virtual-controller/category-override")
++    async def category_override_endpoint(request: Request) -> dict:
++        payload = await request.json()
++        if not isinstance(payload, dict):
++            raise HTTPException(status_code=400, detail="Payload must be a JSON object")
++        tenant_id = _require_str(payload, "tenant_id")
++        actor_id = _require_str(payload, "actor_id")
++        invoice_id = _require_str(payload, "invoice_id")
++        line_id = _require_str(payload, "line_id")
++        supplier_key = _require_str(payload, "supplier_key")
++        line_description = _require_str(payload, "line_description")
++        category_id = _require_str(payload, "category_id")
++        override_reason = _optional_str(payload.get("override_reason"))
++        _require_vc_category_override_access(actor_id, tenant_id)
++        service = app.state.category_override_service
++        try:
++            result = service.apply_override(
++                tenant_id=tenant_id,
++                invoice_id=invoice_id,
++                line_id=line_id,
++                category_id=category_id,
++                actor_id=actor_id,
++                supplier_key=supplier_key,
++                line_description=line_description,
++                override_reason=override_reason,
++            )
++        except CategoryOverrideError as exc:
++            raise HTTPException(status_code=400, detail=str(exc)) from exc
++        return result.as_dict()
++
+     @app.get("/action_hub/metrics")
+     def action_hub_metrics(tenant_id: str, site_id: str | None = None) -> dict:
+         metrics_service = app.state.metrics_service
+diff --git a/hospo_os/auth/rbac.py b/hospo_os/auth/rbac.py
+index 0507d7c29aab085283cb2394fd965337ded23c5b..0222c45dd8a45dfe3ab4f7f84172f6729ba874bc
+--- a/hospo_os/auth/rbac.py
++++ b/hospo_os/auth/rbac.py
+@@ -25,6 +25,7 @@
+     "revoke_invite": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),
+     "deactivate_user": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),
+     "invoice_bulk_upload": ("owner", "finance"),
++    "invoice_category_override": ("owner", "finance"),
+     "onboarding_clarification_provider": ("provider_onboarding_admin",),
+     "onboarding_clarification_client": ("client_admin",),
+     "onboarding_status_view": ("provider_onboarding_admin",),
+diff --git a/hospo_os/tests/test_virtual_controller_category_overrides.py b/hospo_os/tests/test_virtual_controller_category_overrides.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed5b1cc56b2c3262feb568fd27c902c7c7391850
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_category_overrides.py
+@@ -0,0 +1,59 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
++from hospo_os.virtual_controller.category_overrides import CategoryOverrideService
++from hospo_os.virtual_controller.line_categorization import (
++    OVERRIDE_PREDICTOR,
++    CategoryOverrideStore,
++    OverrideAwareLineCategorizer,
++)
++
++
++def test_category_override_learning_applies_to_future_lines() -> None:
++    store = CategoryOverrideStore()
++    learned = store.learn_override(
++        tenant_id="tenant-1",
++        supplier_key="Laundry Co",
++        line_description="Linen rental charge",
++        category_id="laundry",
++    )
++
++    assert "linen" in learned
++
++    categorizer = OverrideAwareLineCategorizer(override_store=store)
++    prediction = categorizer.predict_line(
++        tenant_id="tenant-1",
++        supplier_key="Laundry Co",
++        line_description="Monthly linen rental Feb",
++    )
++
++    assert prediction.category_id == "laundry"
++    assert prediction.predictor == OVERRIDE_PREDICTOR
++
++
++def test_category_override_service_persists_override_and_audit() -> None:
++    bq_client = InMemoryBqClient()
++    bq = BigQueryAdapter(bq_client)
++    store = CategoryOverrideStore()
++    service = CategoryOverrideService(bq=bq, override_store=store)
++
++    result = service.apply_override(
++        tenant_id="tenant_1",
++        invoice_id="inv_123",
++        line_id="line_456",
++        category_id="utilities",
++        actor_id="user_9",
++        supplier_key="Energy Supplier",
++        line_description="Electricity supply",
++        override_reason="Utility contract",
++        now=datetime(2026, 2, 1, tzinfo=timezone.utc),
++    )
++
++    sqls = [record.sql for record in bq_client.queries]
++    assert any("category_overrides" in sql for sql in sqls)
++    assert any("audit_log" in sql for sql in sqls)
++    assert any("invoice_lines" in sql for sql in sqls)
++    assert result.audit_id
++    assert "electricity" in result.learned_keywords
+diff --git a/hospo_os/virtual_controller/category_override_ui.py b/hospo_os/virtual_controller/category_override_ui.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..703874e14362f197f087b12b9d4f067b416ec5b3
+--- /dev/null
++++ b/hospo_os/virtual_controller/category_override_ui.py
+@@ -0,0 +1,364 @@
++from __future__ import annotations
++
++from hospo_os.virtual_controller.line_categorization import OVERHEAD_TAXONOMY
++
++
++def render_category_override_page() -> str:
++    category_options = "\n".join(
++        f'<option value="{category.category_id}">{category.label}</option>'
++        for category in OVERHEAD_TAXONOMY
++    )
++    return f"""<!DOCTYPE html>
++<html lang="en">
++  <head>
++    <meta charset="utf-8" />
++    <meta name="viewport" content="width=device-width, initial-scale=1" />
++    <title>Category Override - Hospo OS</title>
++    <style>
++      @import url("https://fonts.googleapis.com/css2?family=Lexend:wght@300;400;500;600;700&family=Playfair+Display:wght@600;700&display=swap");
++
++      :root {{
++        --ink: #1b1a17;
++        --muted: #5f5b52;
++        --bg: #efe9df;
++        --panel: #fff8f0;
++        --accent: #bf5b2b;
++        --accent-2: #1f7a6b;
++        --accent-soft: #f6dccd;
++        --accent-cool: #d3efe9;
++        --line: #e1d6c7;
++        --shadow: 0 24px 60px rgba(24, 19, 12, 0.18);
++      }}
++
++      * {{
++        box-sizing: border-box;
++      }}
++
++      body {{
++        margin: 0;
++        font-family: "Lexend", sans-serif;
++        color: var(--ink);
++        min-height: 100vh;
++        background: radial-gradient(circle at 10% 15%, #fff2e4 0%, var(--bg) 45%, #e7ddd1 100%);
++        position: relative;
++        overflow-x: hidden;
++      }}
++
++      .glow {{
++        position: absolute;
++        width: 240px;
++        height: 240px;
++        border-radius: 50%;
++        background: radial-gradient(circle, rgba(191, 91, 43, 0.25), transparent 70%);
++        top: -60px;
++        right: -60px;
++        filter: blur(10px);
++        z-index: 0;
++      }}
++
++      .glow.secondary {{
++        width: 300px;
++        height: 300px;
++        top: 60%;
++        left: -120px;
++        background: radial-gradient(circle, rgba(31, 122, 107, 0.25), transparent 70%);
++      }}
++
++      main {{
++        position: relative;
++        z-index: 1;
++        max-width: 960px;
++        margin: 0 auto;
++        padding: 40px 20px 60px;
++      }}
++
++      header {{
++        display: grid;
++        gap: 10px;
++        margin-bottom: 24px;
++      }}
++
++      h1 {{
++        margin: 0;
++        font-family: "Playfair Display", serif;
++        font-size: clamp(28px, 4vw, 38px);
++        letter-spacing: -0.5px;
++      }}
++
++      p.subtitle {{
++        margin: 0;
++        color: var(--muted);
++        font-size: 14px;
++        max-width: 720px;
++      }}
++
++      .layout {{
++        display: grid;
++        gap: 18px;
++      }}
++
++      .card {{
++        background: var(--panel);
++        border: 1px solid var(--line);
++        border-radius: 18px;
++        padding: 20px;
++        box-shadow: var(--shadow);
++        animation: float-in 0.6s ease both;
++      }}
++
++      .card h2 {{
++        margin: 0 0 12px;
++        font-size: 18px;
++      }}
++
++      form {{
++        display: grid;
++        gap: 16px;
++      }}
++
++      .grid {{
++        display: grid;
++        gap: 12px;
++      }}
++
++      .grid.two {{
++        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
++      }}
++
++      label {{
++        font-size: 12px;
++        color: var(--muted);
++        display: grid;
++        gap: 6px;
++      }}
++
++      input[type="text"],
++      textarea,
++      select {{
++        font-family: inherit;
++        font-size: 14px;
++        padding: 10px 12px;
++        border-radius: 12px;
++        border: 1px solid var(--line);
++        background: #fff;
++      }}
++
++      textarea {{
++        min-height: 90px;
++        resize: vertical;
++      }}
++
++      .actions {{
++        display: flex;
++        flex-wrap: wrap;
++        gap: 10px;
++      }}
++
++      button {{
++        border: none;
++        border-radius: 999px;
++        padding: 10px 18px;
++        font-size: 13px;
++        font-family: inherit;
++        cursor: pointer;
++        transition: transform 0.2s ease, box-shadow 0.2s ease;
++      }}
++
++      button.primary {{
++        background: var(--accent);
++        color: #fff;
++        box-shadow: 0 8px 20px rgba(191, 91, 43, 0.3);
++      }}
++
++      button.secondary {{
++        background: #fff;
++        color: var(--accent-2);
++        border: 1px solid var(--accent-cool);
++      }}
++
++      button:disabled {{
++        opacity: 0.6;
++        cursor: not-allowed;
++        transform: none;
++      }}
++
++      .notice {{
++        background: #fff1e8;
++        border: 1px solid var(--accent-soft);
++        color: #8b3f1e;
++        padding: 12px 14px;
++        border-radius: 12px;
++        font-size: 12px;
++      }}
++
++      .results {{
++        display: grid;
++        gap: 10px;
++        font-size: 13px;
++      }}
++
++      .result-row {{
++        display: grid;
++        gap: 6px;
++        padding: 10px 12px;
++        border-radius: 12px;
++        background: #fff;
++        border: 1px solid var(--line);
++      }}
++
++      .pill {{
++        display: inline-flex;
++        align-items: center;
++        gap: 6px;
++        padding: 4px 10px;
++        border-radius: 999px;
++        background: var(--accent-cool);
++        color: #165f54;
++        font-size: 11px;
++        font-weight: 600;
++      }}
++
++      @keyframes float-in {{
++        from {{
++          opacity: 0;
++          transform: translateY(10px);
++        }}
++        to {{
++          opacity: 1;
++          transform: translateY(0);
++        }}
++      }}
++    </style>
++  </head>
++  <body>
++    <div class="glow"></div>
++    <div class="glow secondary"></div>
++    <main>
++      <header>
++        <h1>Category override</h1>
++        <p class="subtitle">
++          Correct a category on a single invoice line and teach the controller how to
++          map future lines from the same supplier and keyword.
++        </p>
++      </header>
++
++      <div class="layout">
++        <section class="card">
++          <h2>Override details</h2>
++          <form id="overrideForm">
++            <div class="grid two">
++              <label>
++                Tenant ID
++                <input type="text" name="tenant_id" id="tenant_id" required />
++              </label>
++              <label>
++                Actor ID
++                <input type="text" name="actor_id" id="actor_id" required />
++              </label>
++              <label>
++                Invoice ID
++                <input type="text" name="invoice_id" id="invoice_id" required />
++              </label>
++              <label>
++                Line ID
++                <input type="text" name="line_id" id="line_id" required />
++              </label>
++              <label>
++                Supplier key
++                <input type="text" name="supplier_key" id="supplier_key" required />
++              </label>
++              <label>
++                Category
++                <select name="category_id" id="category_id" required>
++                  <option value="" disabled selected>Select category</option>
++                  {category_options}
++                </select>
++              </label>
++            </div>
++
++            <label>
++              Line description
++              <textarea name="line_description" id="line_description" required></textarea>
++            </label>
++            <label>
++              Override reason (optional)
++              <textarea name="override_reason" id="override_reason"></textarea>
++            </label>
++
++            <div class="notice">
++              We will learn supplier + keyword mappings from the description to improve
++              future categorisation accuracy.
++            </div>
++            <div class="actions">
++              <button class="primary" type="submit">Apply override</button>
++              <button class="secondary" type="reset">Clear form</button>
++            </div>
++          </form>
++        </section>
++
++        <section class="card">
++          <h2>Latest response</h2>
++          <div class="results" id="results">
++            <div class="result-row">Awaiting override request.</div>
++          </div>
++        </section>
++      </div>
++    </main>
++    <script>
++      const form = document.getElementById("overrideForm");
++      const results = document.getElementById("results");
++
++      const renderResult = (payload, isError = false) => {{
++        results.innerHTML = "";
++        const row = document.createElement("div");
++        row.className = "result-row";
++        if (isError) {{
++          row.innerHTML = `<span class="pill">Error</span><div>${{payload}}</div>`;
++        }} else {{
++          const learnedKeywords =
++            (payload.learned_keywords || []).join(", ") || "None";
++          row.innerHTML = `
++            <span class="pill">Override saved</span>
++            <div><strong>Invoice:</strong> ${{payload.invoice_id}}</div>
++            <div><strong>Line:</strong> ${{payload.line_id}}</div>
++            <div><strong>Category:</strong> ${{payload.category_id}}</div>
++            <div><strong>Learned keywords:</strong> ${{learnedKeywords}}</div>
++            <div><strong>Audit ID:</strong> ${{payload.audit_id}}</div>
++          `;
++        }}
++        results.appendChild(row);
++      }};
++
++      form.addEventListener("submit", async (event) => {{
++        event.preventDefault();
++        const payload = {{
++          tenant_id: document.getElementById("tenant_id").value.trim(),
++          actor_id: document.getElementById("actor_id").value.trim(),
++          invoice_id: document.getElementById("invoice_id").value.trim(),
++          line_id: document.getElementById("line_id").value.trim(),
++          supplier_key: document.getElementById("supplier_key").value.trim(),
++          category_id: document.getElementById("category_id").value,
++          line_description: document.getElementById("line_description").value.trim(),
++          override_reason: document.getElementById("override_reason").value.trim() || null,
++        }};
++        try {{
++          const response = await fetch("/virtual-controller/category-override", {{
++            method: "POST",
++            headers: {{ "Content-Type": "application/json" }},
++            body: JSON.stringify(payload),
++          }});
++          const data = await response.json();
++          if (!response.ok) {{
++            throw new Error(data.detail || "Override failed");
++          }}
++          renderResult(data);
++        }} catch (error) {{
++          renderResult(error.message || "Override failed", true);
++        }}
++      }});
++    </script>
++  </body>
++</html>"""
++
++
++__all__ = ["render_category_override_page"]
+diff --git a/hospo_os/virtual_controller/category_overrides.py b/hospo_os/virtual_controller/category_overrides.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e5ad7a9c7120850ebbdf122a6d3b204ac72e18d3
+--- /dev/null
++++ b/hospo_os/virtual_controller/category_overrides.py
+@@ -0,0 +1,238 @@
++from __future__ import annotations
++
++import uuid
++from dataclasses import dataclass
++from datetime import datetime, timezone
++from typing import Any
++
++from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
++from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.line_categorization import (
++    DEFAULT_OVERRIDE_STORE,
++    CategoryOverrideStore,
++)
++
++
++class CategoryOverrideError(ValueError):
++    pass
++
++
++@dataclass(frozen=True)
++class CategoryOverrideResult:
++    tenant_id: str
++    invoice_id: str
++    line_id: str
++    category_id: str
++    override_reason: str | None
++    overridden_at: datetime
++    audit_id: str
++    learned_keywords: tuple[str, ...]
++    line_update_attempted: bool
++
++    def as_dict(self) -> dict[str, Any]:
++        return {
++            "ok": True,
++            "tenant_id": self.tenant_id,
++            "invoice_id": self.invoice_id,
++            "line_id": self.line_id,
++            "category_id": self.category_id,
++            "override_reason": self.override_reason,
++            "overridden_at": self.overridden_at.isoformat(),
++            "audit_id": self.audit_id,
++            "learned_keywords": list(self.learned_keywords),
++            "line_update_attempted": self.line_update_attempted,
++        }
++
++
++class CategoryOverrideService:
++    def __init__(
++        self,
++        *,
++        bq: BigQueryAdapter,
++        override_store: CategoryOverrideStore | None = None,
++    ) -> None:
++        self._bq = bq
++        self._override_store = override_store or DEFAULT_OVERRIDE_STORE
++
++    def apply_override(
++        self,
++        *,
++        tenant_id: str,
++        invoice_id: str,
++        line_id: str,
++        category_id: str,
++        actor_id: str,
++        supplier_key: str | None,
++        line_description: str | None,
++        override_reason: str | None = None,
++        now: datetime | None = None,
++    ) -> CategoryOverrideResult:
++        cleaned_tenant = tenant_id.strip()
++        if not cleaned_tenant:
++            raise CategoryOverrideError("Missing tenant_id")
++        cleaned_invoice = invoice_id.strip()
++        if not cleaned_invoice:
++            raise CategoryOverrideError("Missing invoice_id")
++        cleaned_line = line_id.strip()
++        if not cleaned_line:
++            raise CategoryOverrideError("Missing line_id")
++        cleaned_category = category_id.strip()
++        if not cleaned_category:
++            raise CategoryOverrideError("Missing category_id")
++        cleaned_actor = actor_id.strip()
++        if not cleaned_actor:
++            raise CategoryOverrideError("Missing actor_id")
++
++        timestamp = now or datetime.now(timezone.utc)
++        dataset = self._bq.dataset_for_tenant(cleaned_tenant)
++        self._write_override(
++            dataset=dataset,
++            tenant_id=cleaned_tenant,
++            invoice_id=cleaned_invoice,
++            line_id=cleaned_line,
++            category_id=cleaned_category,
++            actor_id=cleaned_actor,
++            override_reason=override_reason,
++            overridden_at=timestamp,
++        )
++        learned_keywords = self._override_store.learn_override(
++            tenant_id=cleaned_tenant,
++            supplier_key=supplier_key,
++            line_description=line_description,
++            category_id=cleaned_category,
++        )
++        line_update_attempted = self._update_invoice_line_category(
++            dataset=dataset,
++            tenant_id=cleaned_tenant,
++            invoice_id=cleaned_invoice,
++            line_id=cleaned_line,
++            category_id=cleaned_category,
++        )
++        audit_id = self._write_audit_log(
++            dataset=dataset,
++            tenant_id=cleaned_tenant,
++            actor_id=cleaned_actor,
++            invoice_id=cleaned_invoice,
++            line_id=cleaned_line,
++            category_id=cleaned_category,
++            override_reason=override_reason,
++            learned_keywords=learned_keywords,
++            occurred_at=timestamp,
++        )
++        return CategoryOverrideResult(
++            tenant_id=cleaned_tenant,
++            invoice_id=cleaned_invoice,
++            line_id=cleaned_line,
++            category_id=cleaned_category,
++            override_reason=override_reason,
++            overridden_at=timestamp,
++            audit_id=audit_id,
++            learned_keywords=learned_keywords,
++            line_update_attempted=line_update_attempted,
++        )
++
++    def _write_override(
++        self,
++        *,
++        dataset: str,
++        tenant_id: str,
++        invoice_id: str,
++        line_id: str,
++        category_id: str,
++        actor_id: str,
++        override_reason: str | None,
++        overridden_at: datetime,
++    ) -> None:
++        table = VIRTUAL_CONTROLLER_TABLES["category_overrides"]
++        row = {
++            "tenant_id": tenant_id,
++            "invoice_id": invoice_id,
++            "line_id": line_id,
++            "category_id": category_id,
++            "overridden_by_user_id": actor_id,
++            "overridden_at": overridden_at,
++            "override_reason": override_reason,
++        }
++        self._bq.upsert(table, dataset, row)
++
++    def _update_invoice_line_category(
++        self,
++        *,
++        dataset: str,
++        tenant_id: str,
++        invoice_id: str,
++        line_id: str,
++        category_id: str,
++    ) -> bool:
++        table = VIRTUAL_CONTROLLER_TABLES["invoice_lines"]
++        sql = (
++            f"UPDATE {self._bq.qualified_table(dataset, table.name)}\n"
++            "SET category_id = @category_id,\n"
++            "  category_confidence = @category_confidence\n"
++            "WHERE tenant_id = @tenant_id\n"
++            "  AND invoice_id = @invoice_id\n"
++            "  AND line_id = @line_id"
++        )
++        self._bq.query(
++            sql,
++            {
++                "category_id": category_id,
++                "category_confidence": 1.0,
++                "tenant_id": tenant_id,
++                "invoice_id": invoice_id,
++                "line_id": line_id,
++            },
++        )
++        return True
++
++    def _write_audit_log(
++        self,
++        *,
++        dataset: str,
++        tenant_id: str,
++        actor_id: str,
++        invoice_id: str,
++        line_id: str,
++        category_id: str,
++        override_reason: str | None,
++        learned_keywords: tuple[str, ...],
++        occurred_at: datetime,
++    ) -> str:
++        audit_id = f"audit_{uuid.uuid4().hex}"
++        table = VIRTUAL_CONTROLLER_TABLES["audit_log"]
++        metadata = {
++            "invoice_id": invoice_id,
++            "line_id": line_id,
++            "category_id": category_id,
++            "override_reason": override_reason,
++            "learned_keywords": list(learned_keywords),
++        }
++        evidence_refs = [{"type": "invoice_line", "invoice_id": invoice_id, "line_id": line_id}]
++        row = {
++            "tenant_id": tenant_id,
++            "audit_id": audit_id,
++            "occurred_at": occurred_at,
++            "actor_user_id": actor_id,
++            "action_type": "category_override",
++            "object_type": "invoice_line",
++            "object_id": f"{invoice_id}:{line_id}",
++            "evidence_refs": evidence_refs,
++            "metadata_json": metadata,
++            "status": "success",
++        }
++        self._bq.upsert(table, dataset, row)
++        return audit_id
++
++
++def build_default_category_override_service() -> CategoryOverrideService:
++    bq_client = InMemoryBqClient()
++    bq = BigQueryAdapter(bq_client)
++    return CategoryOverrideService(bq=bq, override_store=DEFAULT_OVERRIDE_STORE)
++
++
++__all__ = [
++    "CategoryOverrideError",
++    "CategoryOverrideResult",
++    "CategoryOverrideService",
++    "build_default_category_override_service",
++]
+diff --git a/hospo_os/virtual_controller/invoice_extraction.py b/hospo_os/virtual_controller/invoice_extraction.py
+index ad2531b12f1b122409ad2ffa806592eae53d5ab2..a9778674f61e0a64b55df56c3376dd52b30f7f62
+--- a/hospo_os/virtual_controller/invoice_extraction.py
++++ b/hospo_os/virtual_controller/invoice_extraction.py
+@@ -18,8 +18,9 @@
+ from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
+ from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+ from hospo_os.virtual_controller.line_categorization import (
+-    DeterministicLineCategorizer,
++    DEFAULT_OVERRIDE_STORE,
+     LineCategoryPrediction,
++    OverrideAwareLineCategorizer,
+ )
+ from hospo_os.virtual_controller.schemas import (
+     EventEnvelope,
+@@ -178,7 +179,7 @@
+         document_ai: DocumentAiInvoiceParser | None = None,
+         gemini: GeminiInvoiceExtractor | None = None,
+         settings: InvoiceExtractionSettings | None = None,
+-        line_categorizer: DeterministicLineCategorizer | None = None,
++        line_categorizer: OverrideAwareLineCategorizer | None = None,
+     ) -> None:
+         self._bq = bq
+         self._document_store = document_store
+@@ -186,7 +187,9 @@
+         self._document_ai = document_ai
+         self._gemini = gemini
+         self._settings = settings or InvoiceExtractionSettings()
+-        self._line_categorizer = line_categorizer or DeterministicLineCategorizer()
++        self._line_categorizer = line_categorizer or OverrideAwareLineCategorizer(
++            override_store=DEFAULT_OVERRIDE_STORE
++        )
+ 
+     def extract(
+         self,
+@@ -499,7 +502,7 @@
+     extraction: ExtractedInvoice,
+     invoice_id: str,
+     tenant_id: str,
+-    line_categorizer: DeterministicLineCategorizer | None = None,
++    line_categorizer: OverrideAwareLineCategorizer | None = None,
+     created_at: datetime | None = None,
+ ) -> tuple[tuple[InvoiceLine, ...], tuple[dict[str, Any], ...]]:
+     lines: list[InvoiceLine] = []
+@@ -525,6 +528,7 @@
+         )
+         if line_categorizer is not None:
+             prediction = line_categorizer.predict_line(
++                tenant_id=tenant_id,
+                 supplier_key=extraction.supplier_key,
+                 line_description=line.line_description,
+             )
+diff --git a/hospo_os/virtual_controller/line_categorization.py b/hospo_os/virtual_controller/line_categorization.py
+index 46b7817fecbb48a22fdf42f021cf1a19e24229ec..9cdea9025fe43abd43fc105be3e5fe99ee1e3743
+--- a/hospo_os/virtual_controller/line_categorization.py
++++ b/hospo_os/virtual_controller/line_categorization.py
+@@ -8,6 +8,28 @@
+ LINE_CATEGORY_PREDICTOR_VERSION = "v1"
+ FALLBACK_CATEGORY_ID = "other"
+ FALLBACK_CONFIDENCE = 0.2
++OVERRIDE_PREDICTOR = "override"
++OVERRIDE_PREDICTOR_VERSION = "v1"
++OVERRIDE_CONFIDENCE = 0.98
++OVERRIDE_MAX_KEYWORDS = 4
++OVERRIDE_STOPWORDS = {
++    "and",
++    "for",
++    "the",
++    "with",
++    "from",
++    "invoice",
++    "item",
++    "items",
++    "service",
++    "services",
++    "charge",
++    "charges",
++    "fee",
++    "fees",
++    "ltd",
++    "limited",
++}
+ 
+ 
+ @dataclass(frozen=True)
+@@ -36,6 +58,14 @@
+     predictor_version: str
+ 
+ 
++@dataclass(frozen=True)
++class CategoryOverrideRule:
++    supplier_key: str
++    keyword: str
++    category_id: str
++    confidence: float
++
++
+ OVERHEAD_TAXONOMY: tuple[CategoryDefinition, ...] = (
+     CategoryDefinition(
+         category_id="food",
+@@ -533,6 +563,7 @@
+     def predict_line(
+         self,
+         *,
++        tenant_id: str | None = None,
+         supplier_key: str | None,
+         line_description: str | None,
+     ) -> LineCategoryPrediction:
+@@ -572,6 +603,125 @@
+         )
+ 
+ 
++class CategoryOverrideStore:
++    def __init__(
++        self,
++        *,
++        max_keywords: int = OVERRIDE_MAX_KEYWORDS,
++        confidence: float = OVERRIDE_CONFIDENCE,
++    ) -> None:
++        self._rules: dict[str, dict[str, dict[str, CategoryOverrideRule]]] = {}
++        self._max_keywords = max_keywords
++        self._confidence = confidence
++
++    def learn_override(
++        self,
++        *,
++        tenant_id: str | None,
++        supplier_key: str | None,
++        line_description: str | None,
++        category_id: str,
++    ) -> tuple[str, ...]:
++        tenant_key = _normalize_tenant_id(tenant_id)
++        if not tenant_key:
++            return ()
++        supplier_text = _normalize_text(supplier_key)
++        if not supplier_text:
++            return ()
++        keywords = _extract_override_keywords(
++            line_description,
++            max_keywords=self._max_keywords,
++        )
++        if not keywords:
++            return ()
++        tenant_bucket = self._rules.setdefault(tenant_key, {})
++        bucket = tenant_bucket.setdefault(supplier_text, {})
++        for keyword in keywords:
++            bucket[keyword] = CategoryOverrideRule(
++                supplier_key=supplier_text,
++                keyword=keyword,
++                category_id=category_id,
++                confidence=self._confidence,
++            )
++        return keywords
++
++    def match_override(
++        self,
++        *,
++        tenant_id: str | None,
++        supplier_key: str | None,
++        line_description: str | None,
++    ) -> LineCategoryPrediction | None:
++        tenant_key = _normalize_tenant_id(tenant_id)
++        if not tenant_key:
++            return None
++        supplier_text = _normalize_text(supplier_key)
++        line_text = _normalize_text(line_description)
++        if not supplier_text or not line_text:
++            return None
++        tenant_bucket = self._rules.get(tenant_key)
++        if not tenant_bucket:
++            return None
++        rules = tenant_bucket.get(supplier_text)
++        if not rules:
++            return None
++        padded = f" {line_text} "
++        matches = [rule for keyword, rule in rules.items() if f" {keyword} " in padded]
++        if not matches:
++            return None
++        best = max(matches, key=lambda rule: len(rule.keyword))
++        reason_codes = (
++            "override:learned",
++            f"override_keyword:{best.keyword}",
++            f"override_supplier:{supplier_text}",
++        )
++        return LineCategoryPrediction(
++            category_id=best.category_id,
++            confidence=best.confidence,
++            reason_codes=reason_codes,
++            predictor=OVERRIDE_PREDICTOR,
++            predictor_version=OVERRIDE_PREDICTOR_VERSION,
++        )
++
++
++class OverrideAwareLineCategorizer:
++    def __init__(
++        self,
++        *,
++        base: DeterministicLineCategorizer | None = None,
++        override_store: CategoryOverrideStore | None = None,
++    ) -> None:
++        self._base = base or DeterministicLineCategorizer()
++        self._override_store = override_store or DEFAULT_OVERRIDE_STORE
++
++    @property
++    def override_store(self) -> CategoryOverrideStore:
++        return self._override_store
++
++    def predict_line(
++        self,
++        *,
++        tenant_id: str | None = None,
++        supplier_key: str | None,
++        line_description: str | None,
++    ) -> LineCategoryPrediction:
++        override = self._override_store.match_override(
++            tenant_id=tenant_id,
++            supplier_key=supplier_key,
++            line_description=line_description,
++        )
++        if override is not None:
++            return override
++        return self._base.predict_line(
++            tenant_id=tenant_id,
++            supplier_key=supplier_key,
++            line_description=line_description,
++        )
++
++
++DEFAULT_OVERRIDE_STORE = CategoryOverrideStore()
++
++
+ @dataclass(frozen=True)
+ class _Candidate:
+     category_id: str
+@@ -621,6 +771,32 @@
+     return re.sub(r"\s+", " ", cleaned).strip()
+ 
+ 
++def _normalize_tenant_id(tenant_id: str | None) -> str:
++    if not tenant_id:
++        return ""
++    return tenant_id.strip()
++
++
++def _extract_override_keywords(
++    text: str | None,
++    *,
++    max_keywords: int,
++) -> tuple[str, ...]:
++    normalized = _normalize_text(text)
++    if not normalized:
++        return ()
++    tokens = [
++        token
++        for token in normalized.split()
++        if len(token) >= 3 and not token.isdigit() and token not in OVERRIDE_STOPWORDS
++    ]
++    if not tokens:
++        return ()
++    unique_tokens = list(dict.fromkeys(tokens))
++    ranked = sorted(unique_tokens, key=len, reverse=True)
++    return tuple(ranked[:max_keywords])
++
++
+ def _match_keywords(text: str, keywords: Iterable[str]) -> tuple[str, ...]:
+     if not text:
+         return ()
+@@ -630,14 +806,21 @@
+ 
+ 
+ __all__ = [
++    "CategoryOverrideRule",
++    "CategoryOverrideStore",
+     "CategoryDefinition",
+     "CategoryRule",
++    "DEFAULT_OVERRIDE_STORE",
+     "DEFAULT_CATEGORY_RULES",
+     "DeterministicLineCategorizer",
+     "FALLBACK_CATEGORY_ID",
+     "FALLBACK_CONFIDENCE",
+     "LINE_CATEGORY_PREDICTOR",
+     "LINE_CATEGORY_PREDICTOR_VERSION",
++    "OVERRIDE_CONFIDENCE",
++    "OVERRIDE_PREDICTOR",
++    "OVERRIDE_PREDICTOR_VERSION",
++    "OverrideAwareLineCategorizer",
+     "LineCategoryPrediction",
+     "OVERHEAD_TAXONOMY",
+ ]
+
+
+thinking
+**Verifying clean git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 87ms:
+ M .ralph/runs/run-20260202-004837-34012-iter-1.log
+file update:
+diff --git a/hospo_os/app.py b/hospo_os/app.py
+index e2308ca658b8c55cb04cef3a8354fe95fe9b878e..b3fe4423e6b20c530a3d2cc9a1cf268d28acdba1
+--- a/hospo_os/app.py
++++ b/hospo_os/app.py
+@@ -57,6 +57,12 @@
+     render_onboarding_status_page,
+     render_tenant_detail_page,
+ )
++from hospo_os.virtual_controller.category_override_ui import render_category_override_page
++from hospo_os.virtual_controller.category_overrides import (
++    CategoryOverrideError,
++    CategoryOverrideService,
++    build_default_category_override_service,
++)
+ from hospo_os.virtual_controller.email_ingest import (
+     InboundEmailAttachment,
+     InboundEmailIngestService,
+@@ -109,6 +115,7 @@
+     gate_runner: CleanroomGateRunner | None = None,
+     email_ingest_service: InboundEmailIngestService | None = None,
+     manual_upload_service: ManualUploadIngestService | None = None,
++    category_override_service: CategoryOverrideService | None = None,
+ ) -> FastAPI:
+     app = FastAPI(title="Hospo-OS", version="0.1.0")
+     handler = telegram_handler or build_default_telegram_handler()
+@@ -171,6 +178,10 @@
+     app.state.email_ingest_service = resolved_email_ingest_service
+     resolved_manual_upload_service = manual_upload_service or build_default_manual_upload_service()
+     app.state.manual_upload_service = resolved_manual_upload_service
++    resolved_category_override_service = (
++        category_override_service or build_default_category_override_service()
++    )
++    app.state.category_override_service = resolved_category_override_service
+     onboarding_telegram = getattr(handler, "_onboarding_service", None)
+     onboarding_mapping = getattr(onboarding_telegram, "_xero_mapping", None)
+     clarification_store = getattr(onboarding_mapping, "_clarifications", None)
+@@ -359,6 +370,28 @@
+             raise HTTPException(status_code=403, detail=str(exc)) from exc
+         return user
+ 
++    def _require_vc_category_override_access(actor_id: str | None, tenant_id: str) -> UserContext:
++        if not actor_id:
++            raise HTTPException(status_code=401, detail="Missing actor_id")
++        identity_store = getattr(app.state.telegram_handler, "_identity_store", None)
++        if identity_store is None:
++            raise HTTPException(status_code=503, detail="Identity store unavailable")
++        binding = identity_store.lookup_binding(tenant_id, actor_id)
++        if not binding:
++            raise HTTPException(status_code=403, detail="Forbidden")
++        user = UserContext(
++            tenant_id=binding.tenant_id,
++            user_id=binding.hospo_user_id,
++            roles=binding.roles,
++            site_ids=binding.site_ids,
++            active=binding.active,
++        )
++        try:
++            assert_role_allowed("invoice_category_override", user)
++        except RBACError as exc:
++            raise HTTPException(status_code=403, detail=str(exc)) from exc
++        return user
++
+     def _is_pdf(content_type: str | None, file_name: str | None) -> bool:
+         if content_type and content_type.lower() == "application/pdf":
+             return True
+@@ -422,6 +455,40 @@
+             raise HTTPException(status_code=400, detail=str(exc)) from exc
+         return result.as_dict()
+ 
++    @app.get("/virtual-controller/category-override", response_class=HTMLResponse)
++    def category_override_page() -> HTMLResponse:
++        return HTMLResponse(render_category_override_page())
++
++    @app.post("/virtual-controller/category-override")
++    async def category_override_endpoint(request: Request) -> dict:
++        payload = await request.json()
++        if not isinstance(payload, dict):
++            raise HTTPException(status_code=400, detail="Payload must be a JSON object")
++        tenant_id = _require_str(payload, "tenant_id")
++        actor_id = _require_str(payload, "actor_id")
++        invoice_id = _require_str(payload, "invoice_id")
++        line_id = _require_str(payload, "line_id")
++        supplier_key = _require_str(payload, "supplier_key")
++        line_description = _require_str(payload, "line_description")
++        category_id = _require_str(payload, "category_id")
++        override_reason = _optional_str(payload.get("override_reason"))
++        _require_vc_category_override_access(actor_id, tenant_id)
++        service = app.state.category_override_service
++        try:
++            result = service.apply_override(
++                tenant_id=tenant_id,
++                invoice_id=invoice_id,
++                line_id=line_id,
++                category_id=category_id,
++                actor_id=actor_id,
++                supplier_key=supplier_key,
++                line_description=line_description,
++                override_reason=override_reason,
++            )
++        except CategoryOverrideError as exc:
++            raise HTTPException(status_code=400, detail=str(exc)) from exc
++        return result.as_dict()
++
+     @app.get("/action_hub/metrics")
+     def action_hub_metrics(tenant_id: str, site_id: str | None = None) -> dict:
+         metrics_service = app.state.metrics_service
+diff --git a/hospo_os/auth/rbac.py b/hospo_os/auth/rbac.py
+index 0507d7c29aab085283cb2394fd965337ded23c5b..0222c45dd8a45dfe3ab4f7f84172f6729ba874bc
+--- a/hospo_os/auth/rbac.py
++++ b/hospo_os/auth/rbac.py
+@@ -25,6 +25,7 @@
+     "revoke_invite": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),
+     "deactivate_user": ("owner", "ops_director", "gm", "provider_onboarding_admin", "client_admin"),
+     "invoice_bulk_upload": ("owner", "finance"),
++    "invoice_category_override": ("owner", "finance"),
+     "onboarding_clarification_provider": ("provider_onboarding_admin",),
+     "onboarding_clarification_client": ("client_admin",),
+     "onboarding_status_view": ("provider_onboarding_admin",),
+diff --git a/hospo_os/tests/test_virtual_controller_category_overrides.py b/hospo_os/tests/test_virtual_controller_category_overrides.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed5b1cc56b2c3262feb568fd27c902c7c7391850
+--- /dev/null
++++ b/hospo_os/tests/test_virtual_controller_category_overrides.py
+@@ -0,0 +1,59 @@
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
++from hospo_os.virtual_controller.category_overrides import CategoryOverrideService
++from hospo_os.virtual_controller.line_categorization import (
++    OVERRIDE_PREDICTOR,
++    CategoryOverrideStore,
++    OverrideAwareLineCategorizer,
++)
++
++
++def test_category_override_learning_applies_to_future_lines() -> None:
++    store = CategoryOverrideStore()
++    learned = store.learn_override(
++        tenant_id="tenant-1",
++        supplier_key="Laundry Co",
++        line_description="Linen rental charge",
++        category_id="laundry",
++    )
++
++    assert "linen" in learned
++
++    categorizer = OverrideAwareLineCategorizer(override_store=store)
++    prediction = categorizer.predict_line(
++        tenant_id="tenant-1",
++        supplier_key="Laundry Co",
++        line_description="Monthly linen rental Feb",
++    )
++
++    assert prediction.category_id == "laundry"
++    assert prediction.predictor == OVERRIDE_PREDICTOR
++
++
++def test_category_override_service_persists_override_and_audit() -> None:
++    bq_client = InMemoryBqClient()
++    bq = BigQueryAdapter(bq_client)
++    store = CategoryOverrideStore()
++    service = CategoryOverrideService(bq=bq, override_store=store)
++
++    result = service.apply_override(
++        tenant_id="tenant_1",
++        invoice_id="inv_123",
++        line_id="line_456",
++        category_id="utilities",
++        actor_id="user_9",
++        supplier_key="Energy Supplier",
++        line_description="Electricity supply",
++        override_reason="Utility contract",
++        now=datetime(2026, 2, 1, tzinfo=timezone.utc),
++    )
++
++    sqls = [record.sql for record in bq_client.queries]
++    assert any("category_overrides" in sql for sql in sqls)
++    assert any("audit_log" in sql for sql in sqls)
++    assert any("invoice_lines" in sql for sql in sqls)
++    assert result.audit_id
++    assert "electricity" in result.learned_keywords
+diff --git a/hospo_os/virtual_controller/category_override_ui.py b/hospo_os/virtual_controller/category_override_ui.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..703874e14362f197f087b12b9d4f067b416ec5b3
+--- /dev/null
++++ b/hospo_os/virtual_controller/category_override_ui.py
+@@ -0,0 +1,364 @@
++from __future__ import annotations
++
++from hospo_os.virtual_controller.line_categorization import OVERHEAD_TAXONOMY
++
++
++def render_category_override_page() -> str:
++    category_options = "\n".join(
++        f'<option value="{category.category_id}">{category.label}</option>'
++        for category in OVERHEAD_TAXONOMY
++    )
++    return f"""<!DOCTYPE html>
++<html lang="en">
++  <head>
++    <meta charset="utf-8" />
++    <meta name="viewport" content="width=device-width, initial-scale=1" />
++    <title>Category Override - Hospo OS</title>
++    <style>
++      @import url("https://fonts.googleapis.com/css2?family=Lexend:wght@300;400;500;600;700&family=Playfair+Display:wght@600;700&display=swap");
++
++      :root {{
++        --ink: #1b1a17;
++        --muted: #5f5b52;
++        --bg: #efe9df;
++        --panel: #fff8f0;
++        --accent: #bf5b2b;
++        --accent-2: #1f7a6b;
++        --accent-soft: #f6dccd;
++        --accent-cool: #d3efe9;
++        --line: #e1d6c7;
++        --shadow: 0 24px 60px rgba(24, 19, 12, 0.18);
++      }}
++
++      * {{
++        box-sizing: border-box;
++      }}
++
++      body {{
++        margin: 0;
++        font-family: "Lexend", sans-serif;
++        color: var(--ink);
++        min-height: 100vh;
++        background: radial-gradient(circle at 10% 15%, #fff2e4 0%, var(--bg) 45%, #e7ddd1 100%);
++        position: relative;
++        overflow-x: hidden;
++      }}
++
++      .glow {{
++        position: absolute;
++        width: 240px;
++        height: 240px;
++        border-radius: 50%;
++        background: radial-gradient(circle, rgba(191, 91, 43, 0.25), transparent 70%);
++        top: -60px;
++        right: -60px;
++        filter: blur(10px);
++        z-index: 0;
++      }}
++
++      .glow.secondary {{
++        width: 300px;
++        height: 300px;
++        top: 60%;
++        left: -120px;
++        background: radial-gradient(circle, rgba(31, 122, 107, 0.25), transparent 70%);
++      }}
++
++      main {{
++        position: relative;
++        z-index: 1;
++        max-width: 960px;
++        margin: 0 auto;
++        padding: 40px 20px 60px;
++      }}
++
++      header {{
++        display: grid;
++        gap: 10px;
++        margin-bottom: 24px;
++      }}
++
++      h1 {{
++        margin: 0;
++        font-family: "Playfair Display", serif;
++        font-size: clamp(28px, 4vw, 38px);
++        letter-spacing: -0.5px;
++      }}
++
++      p.subtitle {{
++        margin: 0;
++        color: var(--muted);
++        font-size: 14px;
++        max-width: 720px;
++      }}
++
++      .layout {{
++        display: grid;
++        gap: 18px;
++      }}
++
++      .card {{
++        background: var(--panel);
++        border: 1px solid var(--line);
++        border-radius: 18px;
++        padding: 20px;
++        box-shadow: var(--shadow);
++        animation: float-in 0.6s ease both;
++      }}
++
++      .card h2 {{
++        margin: 0 0 12px;
++        font-size: 18px;
++      }}
++
++      form {{
++        display: grid;
++        gap: 16px;
++      }}
++
++      .grid {{
++        display: grid;
++        gap: 12px;
++      }}
++
++      .grid.two {{
++        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
++      }}
++
++      label {{
++        font-size: 12px;
++        color: var(--muted);
++        display: grid;
++        gap: 6px;
++      }}
++
++      input[type="text"],
++      textarea,
++      select {{
++        font-family: inherit;
++        font-size: 14px;
++        padding: 10px 12px;
++        border-radius: 12px;
++        border: 1px solid var(--line);
++        background: #fff;
++      }}
++
++      textarea {{
++        min-height: 90px;
++        resize: vertical;
++      }}
++
++      .actions {{
++        display: flex;
++        flex-wrap: wrap;
++        gap: 10px;
++      }}
++
++      button {{
++        border: none;
++        border-radius: 999px;
++        padding: 10px 18px;
++        font-size: 13px;
++        font-family: inherit;
++        cursor: pointer;
++        transition: transform 0.2s ease, box-shadow 0.2s ease;
++      }}
++
++      button.primary {{
++        background: var(--accent);
++        color: #fff;
++        box-shadow: 0 8px 20px rgba(191, 91, 43, 0.3);
++      }}
++
++      button.secondary {{
++        background: #fff;
++        color: var(--accent-2);
++        border: 1px solid var(--accent-cool);
++      }}
++
++      button:disabled {{
++        opacity: 0.6;
++        cursor: not-allowed;
++        transform: none;
++      }}
++
++      .notice {{
++        background: #fff1e8;
++        border: 1px solid var(--accent-soft);
++        color: #8b3f1e;
++        padding: 12px 14px;
++        border-radius: 12px;
++        font-size: 12px;
++      }}
++
++      .results {{
++        display: grid;
++        gap: 10px;
++        font-size: 13px;
++      }}
++
++      .result-row {{
++        display: grid;
++        gap: 6px;
++        padding: 10px 12px;
++        border-radius: 12px;
++        background: #fff;
++        border: 1px solid var(--line);
++      }}
++
++      .pill {{
++        display: inline-flex;
++        align-items: center;
++        gap: 6px;
++        padding: 4px 10px;
++        border-radius: 999px;
++        background: var(--accent-cool);
++        color: #165f54;
++        font-size: 11px;
++        font-weight: 600;
++      }}
++
++      @keyframes float-in {{
++        from {{
++          opacity: 0;
++          transform: translateY(10px);
++        }}
++        to {{
++          opacity: 1;
++          transform: translateY(0);
++        }}
++      }}
++    </style>
++  </head>
++  <body>
++    <div class="glow"></div>
++    <div class="glow secondary"></div>
++    <main>
++      <header>
++        <h1>Category override</h1>
++        <p class="subtitle">
++          Correct a category on a single invoice line and teach the controller how to
++          map future lines from the same supplier and keyword.
++        </p>
++      </header>
++
++      <div class="layout">
++        <section class="card">
++          <h2>Override details</h2>
++          <form id="overrideForm">
++            <div class="grid two">
++              <label>
++                Tenant ID
++                <input type="text" name="tenant_id" id="tenant_id" required />
++              </label>
++              <label>
++                Actor ID
++                <input type="text" name="actor_id" id="actor_id" required />
++              </label>
++              <label>
++                Invoice ID
++                <input type="text" name="invoice_id" id="invoice_id" required />
++              </label>
++              <label>
++                Line ID
++                <input type="text" name="line_id" id="line_id" required />
++              </label>
++              <label>
++                Supplier key
++                <input type="text" name="supplier_key" id="supplier_key" required />
++              </label>
++              <label>
++                Category
++                <select name="category_id" id="category_id" required>
++                  <option value="" disabled selected>Select category</option>
++                  {category_options}
++                </select>
++              </label>
++            </div>
++
++            <label>
++              Line description
++              <textarea name="line_description" id="line_description" required></textarea>
++            </label>
++            <label>
++              Override reason (optional)
++              <textarea name="override_reason" id="override_reason"></textarea>
++            </label>
++
++            <div class="notice">
++              We will learn supplier + keyword mappings from the description to improve
++              future categorisation accuracy.
++            </div>
++            <div class="actions">
++              <button class="primary" type="submit">Apply override</button>
++              <button class="secondary" type="reset">Clear form</button>
++            </div>
++          </form>
++        </section>
++
++        <section class="card">
++          <h2>Latest response</h2>
++          <div class="results" id="results">
++            <div class="result-row">Awaiting override request.</div>
++          </div>
++        </section>
++      </div>
++    </main>
++    <script>
++      const form = document.getElementById("overrideForm");
++      const results = document.getElementById("results");
++
++      const renderResult = (payload, isError = false) => {{
++        results.innerHTML = "";
++        const row = document.createElement("div");
++        row.className = "result-row";
++        if (isError) {{
++          row.innerHTML = `<span class="pill">Error</span><div>${{payload}}</div>`;
++        }} else {{
++          const learnedKeywords =
++            (payload.learned_keywords || []).join(", ") || "None";
++          row.innerHTML = `
++            <span class="pill">Override saved</span>
++            <div><strong>Invoice:</strong> ${{payload.invoice_id}}</div>
++            <div><strong>Line:</strong> ${{payload.line_id}}</div>
++            <div><strong>Category:</strong> ${{payload.category_id}}</div>
++            <div><strong>Learned keywords:</strong> ${{learnedKeywords}}</div>
++            <div><strong>Audit ID:</strong> ${{payload.audit_id}}</div>
++          `;
++        }}
++        results.appendChild(row);
++      }};
++
++      form.addEventListener("submit", async (event) => {{
++        event.preventDefault();
++        const payload = {{
++          tenant_id: document.getElementById("tenant_id").value.trim(),
++          actor_id: document.getElementById("actor_id").value.trim(),
++          invoice_id: document.getElementById("invoice_id").value.trim(),
++          line_id: document.getElementById("line_id").value.trim(),
++          supplier_key: document.getElementById("supplier_key").value.trim(),
++          category_id: document.getElementById("category_id").value,
++          line_description: document.getElementById("line_description").value.trim(),
++          override_reason: document.getElementById("override_reason").value.trim() || null,
++        }};
++        try {{
++          const response = await fetch("/virtual-controller/category-override", {{
++            method: "POST",
++            headers: {{ "Content-Type": "application/json" }},
++            body: JSON.stringify(payload),
++          }});
++          const data = await response.json();
++          if (!response.ok) {{
++            throw new Error(data.detail || "Override failed");
++          }}
++          renderResult(data);
++        }} catch (error) {{
++          renderResult(error.message || "Override failed", true);
++        }}
++      }});
++    </script>
++  </body>
++</html>"""
++
++
++__all__ = ["render_category_override_page"]
+diff --git a/hospo_os/virtual_controller/category_overrides.py b/hospo_os/virtual_controller/category_overrides.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e5ad7a9c7120850ebbdf122a6d3b204ac72e18d3
+--- /dev/null
++++ b/hospo_os/virtual_controller/category_overrides.py
+@@ -0,0 +1,238 @@
++from __future__ import annotations
++
++import uuid
++from dataclasses import dataclass
++from datetime import datetime, timezone
++from typing import Any
++
++from hospo_os.storage import BigQueryAdapter, InMemoryBqClient
++from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
++from hospo_os.virtual_controller.line_categorization import (
++    DEFAULT_OVERRIDE_STORE,
++    CategoryOverrideStore,
++)
++
++
++class CategoryOverrideError(ValueError):
++    pass
++
++
++@dataclass(frozen=True)
++class CategoryOverrideResult:
++    tenant_id: str
++    invoice_id: str
++    line_id: str
++    category_id: str
++    override_reason: str | None
++    overridden_at: datetime
++    audit_id: str
++    learned_keywords: tuple[str, ...]
++    line_update_attempted: bool
++
++    def as_dict(self) -> dict[str, Any]:
++        return {
++            "ok": True,
++            "tenant_id": self.tenant_id,
++            "invoice_id": self.invoice_id,
++            "line_id": self.line_id,
++            "category_id": self.category_id,
++            "override_reason": self.override_reason,
++            "overridden_at": self.overridden_at.isoformat(),
++            "audit_id": self.audit_id,
++            "learned_keywords": list(self.learned_keywords),
++            "line_update_attempted": self.line_update_attempted,
++        }
++
++
++class CategoryOverrideService:
++    def __init__(
++        self,
++        *,
++        bq: BigQueryAdapter,
++        override_store: CategoryOverrideStore | None = None,
++    ) -> None:
++        self._bq = bq
++        self._override_store = override_store or DEFAULT_OVERRIDE_STORE
++
++    def apply_override(
++        self,
++        *,
++        tenant_id: str,
++        invoice_id: str,
++        line_id: str,
++        category_id: str,
++        actor_id: str,
++        supplier_key: str | None,
++        line_description: str | None,
++        override_reason: str | None = None,
++        now: datetime | None = None,
++    ) -> CategoryOverrideResult:
++        cleaned_tenant = tenant_id.strip()
++        if not cleaned_tenant:
++            raise CategoryOverrideError("Missing tenant_id")
++        cleaned_invoice = invoice_id.strip()
++        if not cleaned_invoice:
++            raise CategoryOverrideError("Missing invoice_id")
++        cleaned_line = line_id.strip()
++        if not cleaned_line:
++            raise CategoryOverrideError("Missing line_id")
++        cleaned_category = category_id.strip()
++        if not cleaned_category:
++            raise CategoryOverrideError("Missing category_id")
++        cleaned_actor = actor_id.strip()
++        if not cleaned_actor:
++            raise CategoryOverrideError("Missing actor_id")
++
++        timestamp = now or datetime.now(timezone.utc)
++        dataset = self._bq.dataset_for_tenant(cleaned_tenant)
++        self._write_override(
++            dataset=dataset,
++            tenant_id=cleaned_tenant,
++            invoice_id=cleaned_invoice,
++            line_id=cleaned_line,
++            category_id=cleaned_category,
++            actor_id=cleaned_actor,
++            override_reason=override_reason,
++            overridden_at=timestamp,
++        )
++        learned_keywords = self._override_store.learn_override(
++            tenant_id=cleaned_tenant,
++            supplier_key=supplier_key,
++            line_description=line_description,
++            category_id=cleaned_category,
++        )
++        line_update_attempted = self._update_invoice_line_category(
++            dataset=dataset,
++            tenant_id=cleaned_tenant,
++            invoice_id=cleaned_invoice,
++            line_id=cleaned_line,
++            category_id=cleaned_category,
++        )
++        audit_id = self._write_audit_log(
++            dataset=dataset,
++            tenant_id=cleaned_tenant,
++            actor_id=cleaned_actor,
++            invoice_id=cleaned_invoice,
++            line_id=cleaned_line,
++            category_id=cleaned_category,
++            override_reason=override_reason,
++            learned_keywords=learned_keywords,
++            occurred_at=timestamp,
++        )
++        return CategoryOverrideResult(
++            tenant_id=cleaned_tenant,
++            invoice_id=cleaned_invoice,
++            line_id=cleaned_line,
++            category_id=cleaned_category,
++            override_reason=override_reason,
++            overridden_at=timestamp,
++            audit_id=audit_id,
++            learned_keywords=learned_keywords,
++            line_update_attempted=line_update_attempted,
++        )
++
++    def _write_override(
++        self,
++        *,
++        dataset: str,
++        tenant_id: str,
++        invoice_id: str,
++        line_id: str,
++        category_id: str,
++        actor_id: str,
++        override_reason: str | None,
++        overridden_at: datetime,
++    ) -> None:
++        table = VIRTUAL_CONTROLLER_TABLES["category_overrides"]
++        row = {
++            "tenant_id": tenant_id,
++            "invoice_id": invoice_id,
++            "line_id": line_id,
++            "category_id": category_id,
++            "overridden_by_user_id": actor_id,
++            "overridden_at": overridden_at,
++            "override_reason": override_reason,
++        }
++        self._bq.upsert(table, dataset, row)
++
++    def _update_invoice_line_category(
++        self,
++        *,
++        dataset: str,
++        tenant_id: str,
++        invoice_id: str,
++        line_id: str,
++        category_id: str,
++    ) -> bool:
++        table = VIRTUAL_CONTROLLER_TABLES["invoice_lines"]
++        sql = (
++            f"UPDATE {self._bq.qualified_table(dataset, table.name)}\n"
++            "SET category_id = @category_id,\n"
++            "  category_confidence = @category_confidence\n"
++            "WHERE tenant_id = @tenant_id\n"
++            "  AND invoice_id = @invoice_id\n"
++            "  AND line_id = @line_id"
++        )
++        self._bq.query(
++            sql,
++            {
++                "category_id": category_id,
++                "category_confidence": 1.0,
++                "tenant_id": tenant_id,
++                "invoice_id": invoice_id,
++                "line_id": line_id,
++            },
++        )
++        return True
++
++    def _write_audit_log(
++        self,
++        *,
++        dataset: str,
++        tenant_id: str,
++        actor_id: str,
++        invoice_id: str,
++        line_id: str,
++        category_id: str,
++        override_reason: str | None,
++        learned_keywords: tuple[str, ...],
++        occurred_at: datetime,
++    ) -> str:
++        audit_id = f"audit_{uuid.uuid4().hex}"
++        table = VIRTUAL_CONTROLLER_TABLES["audit_log"]
++        metadata = {
++            "invoice_id": invoice_id,
++            "line_id": line_id,
++            "category_id": category_id,
++            "override_reason": override_reason,
++            "learned_keywords": list(learned_keywords),
++        }
++        evidence_refs = [{"type": "invoice_line", "invoice_id": invoice_id, "line_id": line_id}]
++        row = {
++            "tenant_id": tenant_id,
++            "audit_id": audit_id,
++            "occurred_at": occurred_at,
++            "actor_user_id": actor_id,
++            "action_type": "category_override",
++            "object_type": "invoice_line",
++            "object_id": f"{invoice_id}:{line_id}",
++            "evidence_refs": evidence_refs,
++            "metadata_json": metadata,
++            "status": "success",
++        }
++        self._bq.upsert(table, dataset, row)
++        return audit_id
++
++
++def build_default_category_override_service() -> CategoryOverrideService:
++    bq_client = InMemoryBqClient()
++    bq = BigQueryAdapter(bq_client)
++    return CategoryOverrideService(bq=bq, override_store=DEFAULT_OVERRIDE_STORE)
++
++
++__all__ = [
++    "CategoryOverrideError",
++    "CategoryOverrideResult",
++    "CategoryOverrideService",
++    "build_default_category_override_service",
++]
+diff --git a/hospo_os/virtual_controller/invoice_extraction.py b/hospo_os/virtual_controller/invoice_extraction.py
+index ad2531b12f1b122409ad2ffa806592eae53d5ab2..a9778674f61e0a64b55df56c3376dd52b30f7f62
+--- a/hospo_os/virtual_controller/invoice_extraction.py
++++ b/hospo_os/virtual_controller/invoice_extraction.py
+@@ -18,8 +18,9 @@
+ from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
+ from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+ from hospo_os.virtual_controller.line_categorization import (
+-    DeterministicLineCategorizer,
++    DEFAULT_OVERRIDE_STORE,
+     LineCategoryPrediction,
++    OverrideAwareLineCategorizer,
+ )
+ from hospo_os.virtual_controller.schemas import (
+     EventEnvelope,
+@@ -178,7 +179,7 @@
+         document_ai: DocumentAiInvoiceParser | None = None,
+         gemini: GeminiInvoiceExtractor | None = None,
+         settings: InvoiceExtractionSettings | None = None,
+-        line_categorizer: DeterministicLineCategorizer | None = None,
++        line_categorizer: OverrideAwareLineCategorizer | None = None,
+     ) -> None:
+         self._bq = bq
+         self._document_store = document_store
+@@ -186,7 +187,9 @@
+         self._document_ai = document_ai
+         self._gemini = gemini
+         self._settings = settings or InvoiceExtractionSettings()
+-        self._line_categorizer = line_categorizer or DeterministicLineCategorizer()
++        self._line_categorizer = line_categorizer or OverrideAwareLineCategorizer(
++            override_store=DEFAULT_OVERRIDE_STORE
++        )
+ 
+     def extract(
+         self,
+@@ -499,7 +502,7 @@
+     extraction: ExtractedInvoice,
+     invoice_id: str,
+     tenant_id: str,
+-    line_categorizer: DeterministicLineCategorizer | None = None,
++    line_categorizer: OverrideAwareLineCategorizer | None = None,
+     created_at: datetime | None = None,
+ ) -> tuple[tuple[InvoiceLine, ...], tuple[dict[str, Any], ...]]:
+     lines: list[InvoiceLine] = []
+@@ -525,6 +528,7 @@
+         )
+         if line_categorizer is not None:
+             prediction = line_categorizer.predict_line(
++                tenant_id=tenant_id,
+                 supplier_key=extraction.supplier_key,
+                 line_description=line.line_description,
+             )
+diff --git a/hospo_os/virtual_controller/line_categorization.py b/hospo_os/virtual_controller/line_categorization.py
+index 46b7817fecbb48a22fdf42f021cf1a19e24229ec..9cdea9025fe43abd43fc105be3e5fe99ee1e3743
+--- a/hospo_os/virtual_controller/line_categorization.py
++++ b/hospo_os/virtual_controller/line_categorization.py
+@@ -8,6 +8,28 @@
+ LINE_CATEGORY_PREDICTOR_VERSION = "v1"
+ FALLBACK_CATEGORY_ID = "other"
+ FALLBACK_CONFIDENCE = 0.2
++OVERRIDE_PREDICTOR = "override"
++OVERRIDE_PREDICTOR_VERSION = "v1"
++OVERRIDE_CONFIDENCE = 0.98
++OVERRIDE_MAX_KEYWORDS = 4
++OVERRIDE_STOPWORDS = {
++    "and",
++    "for",
++    "the",
++    "with",
++    "from",
++    "invoice",
++    "item",
++    "items",
++    "service",
++    "services",
++    "charge",
++    "charges",
++    "fee",
++    "fees",
++    "ltd",
++    "limited",
++}
+ 
+ 
+ @dataclass(frozen=True)
+@@ -36,6 +58,14 @@
+     predictor_version: str
+ 
+ 
++@dataclass(frozen=True)
++class CategoryOverrideRule:
++    supplier_key: str
++    keyword: str
++    category_id: str
++    confidence: float
++
++
+ OVERHEAD_TAXONOMY: tuple[CategoryDefinition, ...] = (
+     CategoryDefinition(
+         category_id="food",
+@@ -533,6 +563,7 @@
+     def predict_line(
+         self,
+         *,
++        tenant_id: str | None = None,
+         supplier_key: str | None,
+         line_description: str | None,
+     ) -> LineCategoryPrediction:
+@@ -572,6 +603,125 @@
+         )
+ 
+ 
++class CategoryOverrideStore:
++    def __init__(
++        self,
++        *,
++        max_keywords: int = OVERRIDE_MAX_KEYWORDS,
++        confidence: float = OVERRIDE_CONFIDENCE,
++    ) -> None:
++        self._rules: dict[str, dict[str, dict[str, CategoryOverrideRule]]] = {}
++        self._max_keywords = max_keywords
++        self._confidence = confidence
++
++    def learn_override(
++        self,
++        *,
++        tenant_id: str | None,
++        supplier_key: str | None,
++        line_description: str | None,
++        category_id: str,
++    ) -> tuple[str, ...]:
++        tenant_key = _normalize_tenant_id(tenant_id)
++        if not tenant_key:
++            return ()
++        supplier_text = _normalize_text(supplier_key)
++        if not supplier_text:
++            return ()
++        keywords = _extract_override_keywords(
++            line_description,
++            max_keywords=self._max_keywords,
++        )
++        if not keywords:
++            return ()
++        tenant_bucket = self._rules.setdefault(tenant_key, {})
++        bucket = tenant_bucket.setdefault(supplier_text, {})
++        for keyword in keywords:
++            bucket[keyword] = CategoryOverrideRule(
++                supplier_key=supplier_text,
++                keyword=keyword,
++                category_id=category_id,
++                confidence=self._confidence,
++            )
++        return keywords
++
++    def match_override(
++        self,
++        *,
++        tenant_id: str | None,
++        supplier_key: str | None,
++        line_description: str | None,
++    ) -> LineCategoryPrediction | None:
++        tenant_key = _normalize_tenant_id(tenant_id)
++        if not tenant_key:
++            return None
++        supplier_text = _normalize_text(supplier_key)
++        line_text = _normalize_text(line_description)
++        if not supplier_text or not line_text:
++            return None
++        tenant_bucket = self._rules.get(tenant_key)
++        if not tenant_bucket:
++            return None
++        rules = tenant_bucket.get(supplier_text)
++        if not rules:
++            return None
++        padded = f" {line_text} "
++        matches = [rule for keyword, rule in rules.items() if f" {keyword} " in padded]
++        if not matches:
++            return None
++        best = max(matches, key=lambda rule: len(rule.keyword))
++        reason_codes = (
++            "override:learned",
++            f"override_keyword:{best.keyword}",
++            f"override_supplier:{supplier_text}",
++        )
++        return LineCategoryPrediction(
++            category_id=best.category_id,
++            confidence=best.confidence,
++            reason_codes=reason_codes,
++            predictor=OVERRIDE_PREDICTOR,
++            predictor_version=OVERRIDE_PREDICTOR_VERSION,
++        )
++
++
++class OverrideAwareLineCategorizer:
++    def __init__(
++        self,
++        *,
++        base: DeterministicLineCategorizer | None = None,
++        override_store: CategoryOverrideStore | None = None,
++    ) -> None:
++        self._base = base or DeterministicLineCategorizer()
++        self._override_store = override_store or DEFAULT_OVERRIDE_STORE
++
++    @property
++    def override_store(self) -> CategoryOverrideStore:
++        return self._override_store
++
++    def predict_line(
++        self,
++        *,
++        tenant_id: str | None = None,
++        supplier_key: str | None,
++        line_description: str | None,
++    ) -> LineCategoryPrediction:
++        override = self._override_store.match_override(
++            tenant_id=tenant_id,
++            supplier_key=supplier_key,
++            line_description=line_description,
++        )
++        if override is not None:
++            return override
++        return self._base.predict_line(
++            tenant_id=tenant_id,
++            supplier_key=supplier_key,
++            line_description=line_description,
++        )
++
++
++DEFAULT_OVERRIDE_STORE = CategoryOverrideStore()
++
++
+ @dataclass(frozen=True)
+ class _Candidate:
+     category_id: str
+@@ -621,6 +771,32 @@
+     return re.sub(r"\s+", " ", cleaned).strip()
+ 
+ 
++def _normalize_tenant_id(tenant_id: str | None) -> str:
++    if not tenant_id:
++        return ""
++    return tenant_id.strip()
++
++
++def _extract_override_keywords(
++    text: str | None,
++    *,
++    max_keywords: int,
++) -> tuple[str, ...]:
++    normalized = _normalize_text(text)
++    if not normalized:
++        return ()
++    tokens = [
++        token
++        for token in normalized.split()
++        if len(token) >= 3 and not token.isdigit() and token not in OVERRIDE_STOPWORDS
++    ]
++    if not tokens:
++        return ()
++    unique_tokens = list(dict.fromkeys(tokens))
++    ranked = sorted(unique_tokens, key=len, reverse=True)
++    return tuple(ranked[:max_keywords])
++
++
+ def _match_keywords(text: str, keywords: Iterable[str]) -> tuple[str, ...]:
+     if not text:
+         return ()
+@@ -630,14 +806,21 @@
+ 
+ 
+ __all__ = [
++    "CategoryOverrideRule",
++    "CategoryOverrideStore",
+     "CategoryDefinition",
+     "CategoryRule",
++    "DEFAULT_OVERRIDE_STORE",
+     "DEFAULT_CATEGORY_RULES",
+     "DeterministicLineCategorizer",
+     "FALLBACK_CATEGORY_ID",
+     "FALLBACK_CONFIDENCE",
+     "LINE_CATEGORY_PREDICTOR",
+     "LINE_CATEGORY_PREDICTOR_VERSION",
++    "OVERRIDE_CONFIDENCE",
++    "OVERRIDE_PREDICTOR",
++    "OVERRIDE_PREDICTOR_VERSION",
++    "OverrideAwareLineCategorizer",
+     "LineCategoryPrediction",
+     "OVERHEAD_TAXONOMY",
+ ]
+
+
+
+thinking
+**Analyzing persistent run log updates**
+
+The run log appears to update continuously during command execution, likely from the `ralph` tool or background processes, which complicates achieving a clean state after commit as required. I'll plan to handle the run log last, ensuring final clean status despite ongoing updates.
+thinking
+**Planning final run log commit**
+
+To satisfy the requirement of committing all changes, I'll stage and commit the run log last, then avoid any further shell commands to keep the working tree clean. I'll rely on the commit output for the hash since running commands afterward would modify the log again.
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
