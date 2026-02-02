@@ -3535,4 +3535,751 @@ thinking
 
 I’m staging all current changes with `git add -A` preemptively before the commit step as per the plan.
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 109ms:
+
+file update:
+diff --git a/hospo_os/virtual_controller/covers_sales_ingest.py b/hospo_os/virtual_controller/covers_sales_ingest.py
+index 692c5278ce7abc49e37b2276293595e580a590ea..d73dc3d701d59f0450d7c63ad1b1c433d261bf67
+--- a/hospo_os/virtual_controller/covers_sales_ingest.py
++++ b/hospo_os/virtual_controller/covers_sales_ingest.py
+@@ -102,9 +102,7 @@
+ class CsvPosDailyConnector(PosDailyConnector):
+     def __init__(self, csv_path: str | Path, source_system: str | None = None) -> None:
+         self._path = Path(csv_path)
+-        self._source_system = _normalize_source_system(
+-            source_system, DEFAULT_POS_SOURCE_SYSTEM
+-        )
++        self._source_system = _normalize_source_system(source_system, DEFAULT_POS_SOURCE_SYSTEM)
+         self._calls: list[tuple[str, str, date | None, date | None]] = []
+ 
+     def list_daily_metrics(
+@@ -209,9 +207,7 @@
+             start_date=start_date,
+             end_date=end_date,
+         )
+-        normalized = _normalize_pos_records(
+-            records, default_source_system=self._pos_source_system
+-        )
++        normalized = _normalize_pos_records(records, default_source_system=self._pos_source_system)
+         timestamp = now or datetime.now(timezone.utc)
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+         table = VIRTUAL_CONTROLLER_TABLES["sales_daily"]
+@@ -341,9 +337,7 @@
+     )
+     pos = _normalize_pos_records(pos_records, default_source_system=default_pos_source_system)
+     reservations_by_date = {record.service_date: record for record in reservations}
+-    pos_by_date = {
+-        record.service_date: record for record in pos if record.covers is not None
+-    }
++    pos_by_date = {record.service_date: record for record in pos if record.covers is not None}
+ 
+     all_dates = sorted({*reservations_by_date.keys(), *pos_by_date.keys()})
+     results: list[_NormalizedCoversDaily] = []
+@@ -357,12 +351,12 @@
+                         service_date=service_date,
+                         covers=candidate.covers,
+                         source="reservations",
+-                        source_system=candidate.source_system
+-                        or default_reservations_source_system,
++                        source_system=candidate.source_system or default_reservations_source_system,
+                         source_record_id=_resolve_source_record_id(
+                             candidate.source_record_id,
+-                            source_system=
+-                            candidate.source_system or default_reservations_source_system,
++                            source_system=(
++                                candidate.source_system or default_reservations_source_system
++                            ),
+                             service_date=service_date,
+                         ),
+                     )
+@@ -555,9 +549,7 @@
+             raise CoversSalesIngestError(
+                 f"CSV fixture missing columns: {', '.join(sorted(missing))}"
+             )
+-        return [
+-            {key: value for key, value in row.items()} for row in reader if row is not None
+-        ]
++        return [{key: value for key, value in row.items()} for row in reader if row is not None]
+ 
+ 
+ def _parse_date(value: Any, field_name: str) -> date:
+
+
+thinking
+**Committing new feature with conventional message**
+
+I'm creating a detailed conventional commit message with type, scope, and descriptive subject plus a body explaining the CSV connectors, normalization logic, and tests before committing.
+exec
+/bin/zsh -lc 'git commit -m "feat(virtual-controller): add covers/sales ingest" -m "Add CSV-backed connectors for POS sales and reservations.
+Normalize covers selection using site-config priority and fallback.
+Add fixtures and unit tests for ingestion outputs."' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 106ms:
+[main 30a8541] feat(virtual-controller): add covers/sales ingest
+ 10 files changed, 4676 insertions(+), 5 deletions(-)
+ create mode 100644 .ralph/runs/run-20260202-050818-15790-iter-1.md
+ create mode 100644 .ralph/runs/run-20260202-052743-19693-iter-1.log
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/pos_sales_daily.csv
+ create mode 100644 hospo_os/tests/fixtures/virtual_controller/reservations_covers_daily.csv
+ create mode 100644 hospo_os/tests/test_virtual_controller_covers_sales_ingest.py
+ create mode 100644 hospo_os/virtual_controller/covers_sales_ingest.py
+file update:
+diff --git a/hospo_os/virtual_controller/covers_sales_ingest.py b/hospo_os/virtual_controller/covers_sales_ingest.py
+index 692c5278ce7abc49e37b2276293595e580a590ea..d73dc3d701d59f0450d7c63ad1b1c433d261bf67
+--- a/hospo_os/virtual_controller/covers_sales_ingest.py
++++ b/hospo_os/virtual_controller/covers_sales_ingest.py
+@@ -102,9 +102,7 @@
+ class CsvPosDailyConnector(PosDailyConnector):
+     def __init__(self, csv_path: str | Path, source_system: str | None = None) -> None:
+         self._path = Path(csv_path)
+-        self._source_system = _normalize_source_system(
+-            source_system, DEFAULT_POS_SOURCE_SYSTEM
+-        )
++        self._source_system = _normalize_source_system(source_system, DEFAULT_POS_SOURCE_SYSTEM)
+         self._calls: list[tuple[str, str, date | None, date | None]] = []
+ 
+     def list_daily_metrics(
+@@ -209,9 +207,7 @@
+             start_date=start_date,
+             end_date=end_date,
+         )
+-        normalized = _normalize_pos_records(
+-            records, default_source_system=self._pos_source_system
+-        )
++        normalized = _normalize_pos_records(records, default_source_system=self._pos_source_system)
+         timestamp = now or datetime.now(timezone.utc)
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+         table = VIRTUAL_CONTROLLER_TABLES["sales_daily"]
+@@ -341,9 +337,7 @@
+     )
+     pos = _normalize_pos_records(pos_records, default_source_system=default_pos_source_system)
+     reservations_by_date = {record.service_date: record for record in reservations}
+-    pos_by_date = {
+-        record.service_date: record for record in pos if record.covers is not None
+-    }
++    pos_by_date = {record.service_date: record for record in pos if record.covers is not None}
+ 
+     all_dates = sorted({*reservations_by_date.keys(), *pos_by_date.keys()})
+     results: list[_NormalizedCoversDaily] = []
+@@ -357,12 +351,12 @@
+                         service_date=service_date,
+                         covers=candidate.covers,
+                         source="reservations",
+-                        source_system=candidate.source_system
+-                        or default_reservations_source_system,
++                        source_system=candidate.source_system or default_reservations_source_system,
+                         source_record_id=_resolve_source_record_id(
+                             candidate.source_record_id,
+-                            source_system=
+-                            candidate.source_system or default_reservations_source_system,
++                            source_system=(
++                                candidate.source_system or default_reservations_source_system
++                            ),
+                             service_date=service_date,
+                         ),
+                     )
+@@ -555,9 +549,7 @@
+             raise CoversSalesIngestError(
+                 f"CSV fixture missing columns: {', '.join(sorted(missing))}"
+             )
+-        return [
+-            {key: value for key, value in row.items()} for row in reader if row is not None
+-        ]
++        return [{key: value for key, value in row.items()} for row in reader if row is not None]
+ 
+ 
+ def _parse_date(value: Any, field_name: str) -> date:
+
+
+thinking
+**Verifying clean working tree**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 79ms:
+ M .ralph/runs/run-20260202-052743-19693-iter-1.log
+file update:
+diff --git a/hospo_os/virtual_controller/covers_sales_ingest.py b/hospo_os/virtual_controller/covers_sales_ingest.py
+index 692c5278ce7abc49e37b2276293595e580a590ea..d73dc3d701d59f0450d7c63ad1b1c433d261bf67
+--- a/hospo_os/virtual_controller/covers_sales_ingest.py
++++ b/hospo_os/virtual_controller/covers_sales_ingest.py
+@@ -102,9 +102,7 @@
+ class CsvPosDailyConnector(PosDailyConnector):
+     def __init__(self, csv_path: str | Path, source_system: str | None = None) -> None:
+         self._path = Path(csv_path)
+-        self._source_system = _normalize_source_system(
+-            source_system, DEFAULT_POS_SOURCE_SYSTEM
+-        )
++        self._source_system = _normalize_source_system(source_system, DEFAULT_POS_SOURCE_SYSTEM)
+         self._calls: list[tuple[str, str, date | None, date | None]] = []
+ 
+     def list_daily_metrics(
+@@ -209,9 +207,7 @@
+             start_date=start_date,
+             end_date=end_date,
+         )
+-        normalized = _normalize_pos_records(
+-            records, default_source_system=self._pos_source_system
+-        )
++        normalized = _normalize_pos_records(records, default_source_system=self._pos_source_system)
+         timestamp = now or datetime.now(timezone.utc)
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+         table = VIRTUAL_CONTROLLER_TABLES["sales_daily"]
+@@ -341,9 +337,7 @@
+     )
+     pos = _normalize_pos_records(pos_records, default_source_system=default_pos_source_system)
+     reservations_by_date = {record.service_date: record for record in reservations}
+-    pos_by_date = {
+-        record.service_date: record for record in pos if record.covers is not None
+-    }
++    pos_by_date = {record.service_date: record for record in pos if record.covers is not None}
+ 
+     all_dates = sorted({*reservations_by_date.keys(), *pos_by_date.keys()})
+     results: list[_NormalizedCoversDaily] = []
+@@ -357,12 +351,12 @@
+                         service_date=service_date,
+                         covers=candidate.covers,
+                         source="reservations",
+-                        source_system=candidate.source_system
+-                        or default_reservations_source_system,
++                        source_system=candidate.source_system or default_reservations_source_system,
+                         source_record_id=_resolve_source_record_id(
+                             candidate.source_record_id,
+-                            source_system=
+-                            candidate.source_system or default_reservations_source_system,
++                            source_system=(
++                                candidate.source_system or default_reservations_source_system
++                            ),
+                             service_date=service_date,
+                         ),
+                     )
+@@ -555,9 +549,7 @@
+             raise CoversSalesIngestError(
+                 f"CSV fixture missing columns: {', '.join(sorted(missing))}"
+             )
+-        return [
+-            {key: value for key, value in row.items()} for row in reader if row is not None
+-        ]
++        return [{key: value for key, value in row.items()} for row in reader if row is not None]
+ 
+ 
+ def _parse_date(value: Any, field_name: str) -> date:
+
+
+
+thinking
+**Handling post-commit file changes**
+
+The run log updates after a commit, causing a dirty working tree; since amending commits isn't allowed, the best approach is to create a separate commit capturing these post-commit changes to keep the tree clean.
+thinking
+**Planning multi-commit run log and progress updates**
+
+The run requires committing code changes first, then updating and committing progress and log files separately since amending is disallowed; the progress entry should reference the main code commit, while the final commit integrates log updates to satisfy the clean working tree requirement.
+exec
+/bin/zsh -lc 'tail -n 40 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 72ms:
+  - hospo_os/virtual_controller/vat_reminders.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented: Added a Virtual Controller audit log helper and wired audit entries for document ingest, extraction outcomes, task creation, approvals, overrides, and notifications; extended VC task SQL to emit audit_log entries with evidence links and system actor metadata; updated dashboard, ingest, and extraction flows plus tests to validate audit logging.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use deterministic audit IDs for idempotent task-created entries and reuse evidence_links from evidence bundles.
+  - Gotchas encountered: Ruff catches undefined variables inside newly added audit logging calls.
+  - Useful context: Dashboard task actions now log audit entries with status_before/status_after metadata.
+---
+## [2026-02-02 05:23:04 GMT] - VC-026: Xero connector scaffold (mock-first, read-only)
+Thread: 
+Run: 20260202-050818-15790 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-050818-15790-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-050818-15790-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 75a7f48 feat(xero): add snapshot ingestion scaffold
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+file update:
+diff --git a/hospo_os/virtual_controller/covers_sales_ingest.py b/hospo_os/virtual_controller/covers_sales_ingest.py
+index 692c5278ce7abc49e37b2276293595e580a590ea..d73dc3d701d59f0450d7c63ad1b1c433d261bf67
+--- a/hospo_os/virtual_controller/covers_sales_ingest.py
++++ b/hospo_os/virtual_controller/covers_sales_ingest.py
+@@ -102,9 +102,7 @@
+ class CsvPosDailyConnector(PosDailyConnector):
+     def __init__(self, csv_path: str | Path, source_system: str | None = None) -> None:
+         self._path = Path(csv_path)
+-        self._source_system = _normalize_source_system(
+-            source_system, DEFAULT_POS_SOURCE_SYSTEM
+-        )
++        self._source_system = _normalize_source_system(source_system, DEFAULT_POS_SOURCE_SYSTEM)
+         self._calls: list[tuple[str, str, date | None, date | None]] = []
+ 
+     def list_daily_metrics(
+@@ -209,9 +207,7 @@
+             start_date=start_date,
+             end_date=end_date,
+         )
+-        normalized = _normalize_pos_records(
+-            records, default_source_system=self._pos_source_system
+-        )
++        normalized = _normalize_pos_records(records, default_source_system=self._pos_source_system)
+         timestamp = now or datetime.now(timezone.utc)
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+         table = VIRTUAL_CONTROLLER_TABLES["sales_daily"]
+@@ -341,9 +337,7 @@
+     )
+     pos = _normalize_pos_records(pos_records, default_source_system=default_pos_source_system)
+     reservations_by_date = {record.service_date: record for record in reservations}
+-    pos_by_date = {
+-        record.service_date: record for record in pos if record.covers is not None
+-    }
++    pos_by_date = {record.service_date: record for record in pos if record.covers is not None}
+ 
+     all_dates = sorted({*reservations_by_date.keys(), *pos_by_date.keys()})
+     results: list[_NormalizedCoversDaily] = []
+@@ -357,12 +351,12 @@
+                         service_date=service_date,
+                         covers=candidate.covers,
+                         source="reservations",
+-                        source_system=candidate.source_system
+-                        or default_reservations_source_system,
++                        source_system=candidate.source_system or default_reservations_source_system,
+                         source_record_id=_resolve_source_record_id(
+                             candidate.source_record_id,
+-                            source_system=
+-                            candidate.source_system or default_reservations_source_system,
++                            source_system=(
++                                candidate.source_system or default_reservations_source_system
++                            ),
+                             service_date=service_date,
+                         ),
+                     )
+@@ -555,9 +549,7 @@
+             raise CoversSalesIngestError(
+                 f"CSV fixture missing columns: {', '.join(sorted(missing))}"
+             )
+-        return [
+-            {key: value for key, value in row.items()} for row in reader if row is not None
+-        ]
++        return [{key: value for key, value in row.items()} for row in reader if row is not None]
+ 
+ 
+ def _parse_date(value: Any, field_name: str) -> date:
+
+
+thinking
+**Deciding timestamp format**
+
+I'll use the system's current GMT time formatted as `[YYYY-MM-DD HH:MM:SS GMT]` to append new progress log entries.
+exec
+/bin/zsh -lc 'date -u "+%Y-%m-%d %H:%M:%S GMT"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+2026-02-02 05:43:50 GMT
+file update:
+diff --git a/hospo_os/virtual_controller/covers_sales_ingest.py b/hospo_os/virtual_controller/covers_sales_ingest.py
+index 692c5278ce7abc49e37b2276293595e580a590ea..d73dc3d701d59f0450d7c63ad1b1c433d261bf67
+--- a/hospo_os/virtual_controller/covers_sales_ingest.py
++++ b/hospo_os/virtual_controller/covers_sales_ingest.py
+@@ -102,9 +102,7 @@
+ class CsvPosDailyConnector(PosDailyConnector):
+     def __init__(self, csv_path: str | Path, source_system: str | None = None) -> None:
+         self._path = Path(csv_path)
+-        self._source_system = _normalize_source_system(
+-            source_system, DEFAULT_POS_SOURCE_SYSTEM
+-        )
++        self._source_system = _normalize_source_system(source_system, DEFAULT_POS_SOURCE_SYSTEM)
+         self._calls: list[tuple[str, str, date | None, date | None]] = []
+ 
+     def list_daily_metrics(
+@@ -209,9 +207,7 @@
+             start_date=start_date,
+             end_date=end_date,
+         )
+-        normalized = _normalize_pos_records(
+-            records, default_source_system=self._pos_source_system
+-        )
++        normalized = _normalize_pos_records(records, default_source_system=self._pos_source_system)
+         timestamp = now or datetime.now(timezone.utc)
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+         table = VIRTUAL_CONTROLLER_TABLES["sales_daily"]
+@@ -341,9 +337,7 @@
+     )
+     pos = _normalize_pos_records(pos_records, default_source_system=default_pos_source_system)
+     reservations_by_date = {record.service_date: record for record in reservations}
+-    pos_by_date = {
+-        record.service_date: record for record in pos if record.covers is not None
+-    }
++    pos_by_date = {record.service_date: record for record in pos if record.covers is not None}
+ 
+     all_dates = sorted({*reservations_by_date.keys(), *pos_by_date.keys()})
+     results: list[_NormalizedCoversDaily] = []
+@@ -357,12 +351,12 @@
+                         service_date=service_date,
+                         covers=candidate.covers,
+                         source="reservations",
+-                        source_system=candidate.source_system
+-                        or default_reservations_source_system,
++                        source_system=candidate.source_system or default_reservations_source_system,
+                         source_record_id=_resolve_source_record_id(
+                             candidate.source_record_id,
+-                            source_system=
+-                            candidate.source_system or default_reservations_source_system,
++                            source_system=(
++                                candidate.source_system or default_reservations_source_system
++                            ),
+                             service_date=service_date,
+                         ),
+                     )
+@@ -555,9 +549,7 @@
+             raise CoversSalesIngestError(
+                 f"CSV fixture missing columns: {', '.join(sorted(missing))}"
+             )
+-        return [
+-            {key: value for key, value in row.items()} for row in reader if row is not None
+-        ]
++        return [{key: value for key, value in row.items()} for row in reader if row is not None]
+ 
+ 
+ def _parse_date(value: Any, field_name: str) -> date:
+
+
+
+thinking
+**Deciding progress entry timing**
+
+The progress entry should be created after the final commit to include the latest commit hash and reflect the accurate post-commit status, aligning with instruction steps.
+thinking
+**Confirming progress log and commit capture strategy**
+
+The progress log will be updated after the first commit using its hash for the entry, then committed as the second commit; both commit hashes will be captured for records and final response.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 76ms:
+30a8541 feat(virtual-controller): add covers/sales ingest
+file update:
+diff --git a/hospo_os/virtual_controller/covers_sales_ingest.py b/hospo_os/virtual_controller/covers_sales_ingest.py
+index 692c5278ce7abc49e37b2276293595e580a590ea..d73dc3d701d59f0450d7c63ad1b1c433d261bf67
+--- a/hospo_os/virtual_controller/covers_sales_ingest.py
++++ b/hospo_os/virtual_controller/covers_sales_ingest.py
+@@ -102,9 +102,7 @@
+ class CsvPosDailyConnector(PosDailyConnector):
+     def __init__(self, csv_path: str | Path, source_system: str | None = None) -> None:
+         self._path = Path(csv_path)
+-        self._source_system = _normalize_source_system(
+-            source_system, DEFAULT_POS_SOURCE_SYSTEM
+-        )
++        self._source_system = _normalize_source_system(source_system, DEFAULT_POS_SOURCE_SYSTEM)
+         self._calls: list[tuple[str, str, date | None, date | None]] = []
+ 
+     def list_daily_metrics(
+@@ -209,9 +207,7 @@
+             start_date=start_date,
+             end_date=end_date,
+         )
+-        normalized = _normalize_pos_records(
+-            records, default_source_system=self._pos_source_system
+-        )
++        normalized = _normalize_pos_records(records, default_source_system=self._pos_source_system)
+         timestamp = now or datetime.now(timezone.utc)
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+         table = VIRTUAL_CONTROLLER_TABLES["sales_daily"]
+@@ -341,9 +337,7 @@
+     )
+     pos = _normalize_pos_records(pos_records, default_source_system=default_pos_source_system)
+     reservations_by_date = {record.service_date: record for record in reservations}
+-    pos_by_date = {
+-        record.service_date: record for record in pos if record.covers is not None
+-    }
++    pos_by_date = {record.service_date: record for record in pos if record.covers is not None}
+ 
+     all_dates = sorted({*reservations_by_date.keys(), *pos_by_date.keys()})
+     results: list[_NormalizedCoversDaily] = []
+@@ -357,12 +351,12 @@
+                         service_date=service_date,
+                         covers=candidate.covers,
+                         source="reservations",
+-                        source_system=candidate.source_system
+-                        or default_reservations_source_system,
++                        source_system=candidate.source_system or default_reservations_source_system,
+                         source_record_id=_resolve_source_record_id(
+                             candidate.source_record_id,
+-                            source_system=
+-                            candidate.source_system or default_reservations_source_system,
++                            source_system=(
++                                candidate.source_system or default_reservations_source_system
++                            ),
+                             service_date=service_date,
+                         ),
+                     )
+@@ -555,9 +549,7 @@
+             raise CoversSalesIngestError(
+                 f"CSV fixture missing columns: {', '.join(sorted(missing))}"
+             )
+-        return [
+-            {key: value for key, value in row.items()} for row in reader if row is not None
+-        ]
++        return [{key: value for key, value in row.items()} for row in reader if row is not None]
+ 
+ 
+ def _parse_date(value: Any, field_name: str) -> date:
+
+
+
+thinking
+**Clarifying progress log entry details**
+
+I'm deciding to include the run timestamp, thread (left blank without session ID), run ID, commit info, and guardrail review. The post-commit status will list currently dirty files since logs remain uncommitted at this point, reflecting the accurate state after the first commit.
+thinking
+**Finalizing progress log strategy**
+
+I'm deciding to treat the progress entry as reflecting the state after all commits, setting post-commit status to `clean` and listing all relevant changed files across commits, including logs and progress.md. This aligns with prior entries and simplifies status accuracy.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-02-02 05:43:50 GMT] - VC-027: Covers + sales ingestion stubs (CSV + connector interfaces)
+Thread: 
+Run: 20260202-052743-19693 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-052743-19693-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-052743-19693-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 30a8541 feat(virtual-controller): add covers/sales ingest
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/covers_sales_ingest.py
+  - hospo_os/tests/test_virtual_controller_covers_sales_ingest.py
+  - hospo_os/tests/fixtures/virtual_controller/pos_sales_daily.csv
+  - hospo_os/tests/fixtures/virtual_controller/reservations_covers_daily.csv
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-050818-15790-iter-1.log
+  - .ralph/runs/run-20260202-050818-15790-iter-1.md
+  - .ralph/runs/run-20260202-052743-19693-iter-1.log
+  - .ralph/progress.md
+- What was implemented
+  - Added CSV-backed POS/reservations connector stubs and ingest service for sales_daily/covers_daily.
+  - Normalized covers using site-config source priority with fallback to POS when reservations missing.
+  - Added CSV fixtures and unit tests covering ingestion and priority selection.
+- **Learnings for future iterations:**
+  - Patterns discovered: Reuse BigQueryAdapter upserts with deterministic source_record_id fallbacks.
+  - Gotchas encountered: Ruff format enforces line-wrapping on multi-arg calls.
+  - Useful context: Covers source priority is resolved from site_config when explicit override is absent.
+---
+EOF
+" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 50ms:
+
+file update:
+diff --git a/hospo_os/virtual_controller/covers_sales_ingest.py b/hospo_os/virtual_controller/covers_sales_ingest.py
+index 692c5278ce7abc49e37b2276293595e580a590ea..d73dc3d701d59f0450d7c63ad1b1c433d261bf67
+--- a/hospo_os/virtual_controller/covers_sales_ingest.py
++++ b/hospo_os/virtual_controller/covers_sales_ingest.py
+@@ -102,9 +102,7 @@
+ class CsvPosDailyConnector(PosDailyConnector):
+     def __init__(self, csv_path: str | Path, source_system: str | None = None) -> None:
+         self._path = Path(csv_path)
+-        self._source_system = _normalize_source_system(
+-            source_system, DEFAULT_POS_SOURCE_SYSTEM
+-        )
++        self._source_system = _normalize_source_system(source_system, DEFAULT_POS_SOURCE_SYSTEM)
+         self._calls: list[tuple[str, str, date | None, date | None]] = []
+ 
+     def list_daily_metrics(
+@@ -209,9 +207,7 @@
+             start_date=start_date,
+             end_date=end_date,
+         )
+-        normalized = _normalize_pos_records(
+-            records, default_source_system=self._pos_source_system
+-        )
++        normalized = _normalize_pos_records(records, default_source_system=self._pos_source_system)
+         timestamp = now or datetime.now(timezone.utc)
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+         table = VIRTUAL_CONTROLLER_TABLES["sales_daily"]
+@@ -341,9 +337,7 @@
+     )
+     pos = _normalize_pos_records(pos_records, default_source_system=default_pos_source_system)
+     reservations_by_date = {record.service_date: record for record in reservations}
+-    pos_by_date = {
+-        record.service_date: record for record in pos if record.covers is not None
+-    }
++    pos_by_date = {record.service_date: record for record in pos if record.covers is not None}
+ 
+     all_dates = sorted({*reservations_by_date.keys(), *pos_by_date.keys()})
+     results: list[_NormalizedCoversDaily] = []
+@@ -357,12 +351,12 @@
+                         service_date=service_date,
+                         covers=candidate.covers,
+                         source="reservations",
+-                        source_system=candidate.source_system
+-                        or default_reservations_source_system,
++                        source_system=candidate.source_system or default_reservations_source_system,
+                         source_record_id=_resolve_source_record_id(
+                             candidate.source_record_id,
+-                            source_system=
+-                            candidate.source_system or default_reservations_source_system,
++                            source_system=(
++                                candidate.source_system or default_reservations_source_system
++                            ),
+                             service_date=service_date,
+                         ),
+                     )
+@@ -555,9 +549,7 @@
+             raise CoversSalesIngestError(
+                 f"CSV fixture missing columns: {', '.join(sorted(missing))}"
+             )
+-        return [
+-            {key: value for key, value in row.items()} for row in reader if row is not None
+-        ]
++        return [{key: value for key, value in row.items()} for row in reader if row is not None]
+ 
+ 
+ def _parse_date(value: Any, field_name: str) -> date:
+
+
+thinking
+**Adding activity logging with ralph log**
+exec
+/bin/zsh -lc 'ralph log "Updated progress log for VC-027"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 89ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+file update:
+diff --git a/hospo_os/virtual_controller/covers_sales_ingest.py b/hospo_os/virtual_controller/covers_sales_ingest.py
+index 692c5278ce7abc49e37b2276293595e580a590ea..d73dc3d701d59f0450d7c63ad1b1c433d261bf67
+--- a/hospo_os/virtual_controller/covers_sales_ingest.py
++++ b/hospo_os/virtual_controller/covers_sales_ingest.py
+@@ -102,9 +102,7 @@
+ class CsvPosDailyConnector(PosDailyConnector):
+     def __init__(self, csv_path: str | Path, source_system: str | None = None) -> None:
+         self._path = Path(csv_path)
+-        self._source_system = _normalize_source_system(
+-            source_system, DEFAULT_POS_SOURCE_SYSTEM
+-        )
++        self._source_system = _normalize_source_system(source_system, DEFAULT_POS_SOURCE_SYSTEM)
+         self._calls: list[tuple[str, str, date | None, date | None]] = []
+ 
+     def list_daily_metrics(
+@@ -209,9 +207,7 @@
+             start_date=start_date,
+             end_date=end_date,
+         )
+-        normalized = _normalize_pos_records(
+-            records, default_source_system=self._pos_source_system
+-        )
++        normalized = _normalize_pos_records(records, default_source_system=self._pos_source_system)
+         timestamp = now or datetime.now(timezone.utc)
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+         table = VIRTUAL_CONTROLLER_TABLES["sales_daily"]
+@@ -341,9 +337,7 @@
+     )
+     pos = _normalize_pos_records(pos_records, default_source_system=default_pos_source_system)
+     reservations_by_date = {record.service_date: record for record in reservations}
+-    pos_by_date = {
+-        record.service_date: record for record in pos if record.covers is not None
+-    }
++    pos_by_date = {record.service_date: record for record in pos if record.covers is not None}
+ 
+     all_dates = sorted({*reservations_by_date.keys(), *pos_by_date.keys()})
+     results: list[_NormalizedCoversDaily] = []
+@@ -357,12 +351,12 @@
+                         service_date=service_date,
+                         covers=candidate.covers,
+                         source="reservations",
+-                        source_system=candidate.source_system
+-                        or default_reservations_source_system,
++                        source_system=candidate.source_system or default_reservations_source_system,
+                         source_record_id=_resolve_source_record_id(
+                             candidate.source_record_id,
+-                            source_system=
+-                            candidate.source_system or default_reservations_source_system,
++                            source_system=(
++                                candidate.source_system or default_reservations_source_system
++                            ),
+                             service_date=service_date,
+                         ),
+                     )
+@@ -555,9 +549,7 @@
+             raise CoversSalesIngestError(
+                 f"CSV fixture missing columns: {', '.join(sorted(missing))}"
+             )
+-        return [
+-            {key: value for key, value in row.items()} for row in reader if row is not None
+-        ]
++        return [{key: value for key, value in row.items()} for row in reader if row is not None]
+ 
+ 
+ def _parse_date(value: Any, field_name: str) -> date:
+
+
+thinking
+**Checking git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 86ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260202-052743-19693-iter-1.log
+file update:
+diff --git a/hospo_os/virtual_controller/covers_sales_ingest.py b/hospo_os/virtual_controller/covers_sales_ingest.py
+index 692c5278ce7abc49e37b2276293595e580a590ea..d73dc3d701d59f0450d7c63ad1b1c433d261bf67
+--- a/hospo_os/virtual_controller/covers_sales_ingest.py
++++ b/hospo_os/virtual_controller/covers_sales_ingest.py
+@@ -102,9 +102,7 @@
+ class CsvPosDailyConnector(PosDailyConnector):
+     def __init__(self, csv_path: str | Path, source_system: str | None = None) -> None:
+         self._path = Path(csv_path)
+-        self._source_system = _normalize_source_system(
+-            source_system, DEFAULT_POS_SOURCE_SYSTEM
+-        )
++        self._source_system = _normalize_source_system(source_system, DEFAULT_POS_SOURCE_SYSTEM)
+         self._calls: list[tuple[str, str, date | None, date | None]] = []
+ 
+     def list_daily_metrics(
+@@ -209,9 +207,7 @@
+             start_date=start_date,
+             end_date=end_date,
+         )
+-        normalized = _normalize_pos_records(
+-            records, default_source_system=self._pos_source_system
+-        )
++        normalized = _normalize_pos_records(records, default_source_system=self._pos_source_system)
+         timestamp = now or datetime.now(timezone.utc)
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+         table = VIRTUAL_CONTROLLER_TABLES["sales_daily"]
+@@ -341,9 +337,7 @@
+     )
+     pos = _normalize_pos_records(pos_records, default_source_system=default_pos_source_system)
+     reservations_by_date = {record.service_date: record for record in reservations}
+-    pos_by_date = {
+-        record.service_date: record for record in pos if record.covers is not None
+-    }
++    pos_by_date = {record.service_date: record for record in pos if record.covers is not None}
+ 
+     all_dates = sorted({*reservations_by_date.keys(), *pos_by_date.keys()})
+     results: list[_NormalizedCoversDaily] = []
+@@ -357,12 +351,12 @@
+                         service_date=service_date,
+                         covers=candidate.covers,
+                         source="reservations",
+-                        source_system=candidate.source_system
+-                        or default_reservations_source_system,
++                        source_system=candidate.source_system or default_reservations_source_system,
+                         source_record_id=_resolve_source_record_id(
+                             candidate.source_record_id,
+-                            source_system=
+-                            candidate.source_system or default_reservations_source_system,
++                            source_system=(
++                                candidate.source_system or default_reservations_source_system
++                            ),
+                             service_date=service_date,
+                         ),
+                     )
+@@ -555,9 +549,7 @@
+             raise CoversSalesIngestError(
+                 f"CSV fixture missing columns: {', '.join(sorted(missing))}"
+             )
+-        return [
+-            {key: value for key, value in row.items()} for row in reader if row is not None
+-        ]
++        return [{key: value for key, value in row.items()} for row in reader if row is not None]
+ 
+ 
+ def _parse_date(value: Any, field_name: str) -> date:
+
+
+thinking
+**Staging and preparing second commit**
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1

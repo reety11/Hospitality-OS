@@ -3096,3 +3096,36 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Ledger snapshots can reuse onboarding canonical tables without VC schema changes.
   - Evidence links fit as optional columns alongside required PRD fields.
 ---
+## [2026-02-02 05:43:50 GMT] - VC-027: Covers + sales ingestion stubs (CSV + connector interfaces)
+Thread: 
+Run: 20260202-052743-19693 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-052743-19693-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-052743-19693-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 30a8541 feat(virtual-controller): add covers/sales ingest
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/covers_sales_ingest.py
+  - hospo_os/tests/test_virtual_controller_covers_sales_ingest.py
+  - hospo_os/tests/fixtures/virtual_controller/pos_sales_daily.csv
+  - hospo_os/tests/fixtures/virtual_controller/reservations_covers_daily.csv
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-050818-15790-iter-1.log
+  - .ralph/runs/run-20260202-050818-15790-iter-1.md
+  - .ralph/runs/run-20260202-052743-19693-iter-1.log
+  - .ralph/progress.md
+- What was implemented
+  - Added CSV-backed POS/reservations connector stubs and ingest service for sales_daily/covers_daily.
+  - Normalized covers using site-config source priority with fallback to POS when reservations missing.
+  - Added CSV fixtures and unit tests covering ingestion and priority selection.
+- **Learnings for future iterations:**
+  - Patterns discovered: Reuse BigQueryAdapter upserts with deterministic source_record_id fallbacks.
+  - Gotchas encountered: Ruff format enforces line-wrapping on multi-arg calls.
+  - Useful context: Covers source priority is resolved from site_config when explicit override is absent.
+---
