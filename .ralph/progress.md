@@ -2746,3 +2746,31 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Ralph run logs can update during the run, requiring a follow-up commit.
   - Useful context: Duplicate detection uses invoice_headers with a configurable date window and evidence links.
 ---
+## [2026-02-02 01:53:38] - VC-016: Recurring charge detection + owner notification by % of sales
+Thread: 
+Run: 20260202-014224-54187 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-014224-54187-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-014224-54187-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 4a4d7bd feat(virtual-controller): add recurring charge detection
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/recurring_charge_detection.py
+  - hospo_os/tests/test_virtual_controller_recurring_charge_detection.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-013053-51825-iter-1.log
+  - .ralph/runs/run-20260202-013053-51825-iter-1.md
+  - .ralph/runs/run-20260202-014224-54187-iter-1.log
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/progress.md
+- What was implemented: Added a recurring charge detection job that scans invoice line cadence, computes run-rate and baseline deltas, creates GM tasks with evidence, and conditionally generates Owner alerts based on percent-of-sales thresholds.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use grouped invoice-line occurrences to stabilise cadence and run-rate calculations.
+  - Gotchas encountered: Ruff enforces line length inside SQL strings, so wrap long literals with CONCAT.
+  - Useful context: Owner notification thresholds live in tenant_config JSON under subscription_owner_notify_floor_pct_sales.
+---
