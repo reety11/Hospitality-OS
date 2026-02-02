@@ -2690,3 +2690,31 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: f-string HTML templates require escaping JS template literals.
   - Useful context: Use BigQuery parameterised UPDATE for line category changes without overwriting totals.
 ---
+## [2026-02-02 01:26:48] - VC-014: Model-assisted categorisation adapter (Vertex Gemini) with schema guardrails
+Thread: 
+Run: 20260202-011206-47062 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-011206-47062-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-011206-47062-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: e48df36 feat(virtual-controller): add llm line categorizer
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-004837-34012-iter-1.log
+  - .ralph/runs/run-20260202-004837-34012-iter-1.md
+  - .ralph/runs/run-20260202-011206-47062-iter-1.log
+  - docs/schemas/virtual_controller_line_categorization.schema.json
+  - hospo_os/tests/test_virtual_controller_line_categorization_llm.py
+  - hospo_os/virtual_controller/line_categorization_llm.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented: Added a Vertex Gemini line categorisation adapter with schema-validated output, confidence-based LLM gating and token usage logging, plus a new JSON schema and unit tests using stubbed responses.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use model adapters with validate-with-repair to enforce schema guardrails.
+  - Gotchas encountered: Ruff formatting checks require running both check --fix and format.
+  - Useful context: agent_runs table can capture token usage for LLM-backed features.
+---
