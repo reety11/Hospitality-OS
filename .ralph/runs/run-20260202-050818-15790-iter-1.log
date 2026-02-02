@@ -6310,4 +6310,382 @@ thinking
 
 Planning to run `git add -A` before a second commit with message "chore(ralph): update progress log" to capture all changes, then check if the run log update after commit persists or not.
 exec
-/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 89ms:
+
+file update:
+diff --git a/hospo_os/virtual_controller/bq.py b/hospo_os/virtual_controller/bq.py
+index 0ed36955f81a728f53bce6ae568b84dac4f42c0b..62b3ef42467ca21ffc277abc446547d985f31709
+--- a/hospo_os/virtual_controller/bq.py
++++ b/hospo_os/virtual_controller/bq.py
+@@ -249,6 +249,7 @@
+             BqField("balance_gbp", "NUMERIC"),
+             BqField("source_system", "STRING"),
+             BqField("source_record_id", "STRING"),
++            BqField("evidence_link", "STRING"),
+             BqField("currency", "STRING"),
+         ),
+         primary_key=("tenant_id", "account_id", "as_of"),
+@@ -280,6 +281,7 @@
+             BqField("as_of", "TIMESTAMP"),
+             BqField("net_vat_position_gbp", "NUMERIC"),
+             BqField("evidence_link", "STRING"),
++            BqField("source_record_id", "STRING"),
+             BqField("payload_json", "JSON"),
+         ),
+         primary_key=("tenant_id", "vat_period_id", "snapshot_source", "as_of"),
+diff --git a/hospo_os/virtual_controller/xero_connector.py b/hospo_os/virtual_controller/xero_connector.py
+index 5309674279df74d1dd78f8bb87b89a7252cc18aa..b878208fe450747bbd8def3814d69032f5b90c9b
+--- a/hospo_os/virtual_controller/xero_connector.py
++++ b/hospo_os/virtual_controller/xero_connector.py
+@@ -157,7 +157,9 @@
+ class XeroSnapshotIngestService:
+     def __init__(self, *, bq: BigQueryAdapter, source_system: str | None = None) -> None:
+         self._bq = bq
+-        self._source_system = (source_system or DEFAULT_XERO_SOURCE_SYSTEM).strip() or DEFAULT_XERO_SOURCE_SYSTEM
++        self._source_system = (
++            source_system or DEFAULT_XERO_SOURCE_SYSTEM
++        ).strip() or DEFAULT_XERO_SOURCE_SYSTEM
+ 
+     def ingest_bank_balance_snapshots(
+         self,
+@@ -165,12 +167,10 @@
+         tenant_id: str,
+         connector: XeroConnector,
+         as_of: datetime | None = None,
+-        now: datetime | None = None,
+     ) -> tuple[XeroBankBalanceIngestOutcome, ...]:
+         cleaned_tenant = _clean_tenant_id(tenant_id)
+         snapshots = connector.list_bank_balance_snapshots(tenant_id=cleaned_tenant, as_of=as_of)
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+-        timestamp = now or datetime.now(timezone.utc)
+ 
+         outcomes: list[XeroBankBalanceIngestOutcome] = []
+         table = VIRTUAL_CONTROLLER_TABLES["bank_balance_snapshots"]
+@@ -198,8 +198,6 @@
+                 )
+             )
+ 
+-        if snapshots and now is None:
+-            _ = timestamp
+         return tuple(outcomes)
+ 
+     def ingest_vat_snapshot(
+@@ -209,7 +207,6 @@
+         vat_period_id: str,
+         connector: XeroConnector,
+         as_of: datetime | None = None,
+-        now: datetime | None = None,
+     ) -> XeroVatSnapshotIngestOutcome:
+         cleaned_tenant = _clean_tenant_id(tenant_id)
+         cleaned_period = _clean_required(vat_period_id, "vat_period_id")
+@@ -242,9 +239,6 @@
+         table = VIRTUAL_CONTROLLER_TABLES["vat_snapshots"]
+         self._bq.upsert(table, dataset, row)
+ 
+-        if now is None:
+-            _ = now or datetime.now(timezone.utc)
+-
+         return XeroVatSnapshotIngestOutcome(
+             status="upserted",
+             vat_period_id=cleaned_period,
+@@ -295,8 +289,6 @@
+                 )
+             )
+ 
+-        if snapshots and now is None:
+-            _ = timestamp
+         return tuple(outcomes)
+ 
+ 
+
+
+thinking
+**Committing progress log update**
+exec
+/bin/zsh -lc 'git commit -m "chore(ralph): update progress log"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 110ms:
+[main 1919fe3] chore(ralph): update progress log
+ 3 files changed, 1332 insertions(+)
+file update:
+diff --git a/hospo_os/virtual_controller/bq.py b/hospo_os/virtual_controller/bq.py
+index 0ed36955f81a728f53bce6ae568b84dac4f42c0b..62b3ef42467ca21ffc277abc446547d985f31709
+--- a/hospo_os/virtual_controller/bq.py
++++ b/hospo_os/virtual_controller/bq.py
+@@ -249,6 +249,7 @@
+             BqField("balance_gbp", "NUMERIC"),
+             BqField("source_system", "STRING"),
+             BqField("source_record_id", "STRING"),
++            BqField("evidence_link", "STRING"),
+             BqField("currency", "STRING"),
+         ),
+         primary_key=("tenant_id", "account_id", "as_of"),
+@@ -280,6 +281,7 @@
+             BqField("as_of", "TIMESTAMP"),
+             BqField("net_vat_position_gbp", "NUMERIC"),
+             BqField("evidence_link", "STRING"),
++            BqField("source_record_id", "STRING"),
+             BqField("payload_json", "JSON"),
+         ),
+         primary_key=("tenant_id", "vat_period_id", "snapshot_source", "as_of"),
+diff --git a/hospo_os/virtual_controller/xero_connector.py b/hospo_os/virtual_controller/xero_connector.py
+index 5309674279df74d1dd78f8bb87b89a7252cc18aa..b878208fe450747bbd8def3814d69032f5b90c9b
+--- a/hospo_os/virtual_controller/xero_connector.py
++++ b/hospo_os/virtual_controller/xero_connector.py
+@@ -157,7 +157,9 @@
+ class XeroSnapshotIngestService:
+     def __init__(self, *, bq: BigQueryAdapter, source_system: str | None = None) -> None:
+         self._bq = bq
+-        self._source_system = (source_system or DEFAULT_XERO_SOURCE_SYSTEM).strip() or DEFAULT_XERO_SOURCE_SYSTEM
++        self._source_system = (
++            source_system or DEFAULT_XERO_SOURCE_SYSTEM
++        ).strip() or DEFAULT_XERO_SOURCE_SYSTEM
+ 
+     def ingest_bank_balance_snapshots(
+         self,
+@@ -165,12 +167,10 @@
+         tenant_id: str,
+         connector: XeroConnector,
+         as_of: datetime | None = None,
+-        now: datetime | None = None,
+     ) -> tuple[XeroBankBalanceIngestOutcome, ...]:
+         cleaned_tenant = _clean_tenant_id(tenant_id)
+         snapshots = connector.list_bank_balance_snapshots(tenant_id=cleaned_tenant, as_of=as_of)
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+-        timestamp = now or datetime.now(timezone.utc)
+ 
+         outcomes: list[XeroBankBalanceIngestOutcome] = []
+         table = VIRTUAL_CONTROLLER_TABLES["bank_balance_snapshots"]
+@@ -198,8 +198,6 @@
+                 )
+             )
+ 
+-        if snapshots and now is None:
+-            _ = timestamp
+         return tuple(outcomes)
+ 
+     def ingest_vat_snapshot(
+@@ -209,7 +207,6 @@
+         vat_period_id: str,
+         connector: XeroConnector,
+         as_of: datetime | None = None,
+-        now: datetime | None = None,
+     ) -> XeroVatSnapshotIngestOutcome:
+         cleaned_tenant = _clean_tenant_id(tenant_id)
+         cleaned_period = _clean_required(vat_period_id, "vat_period_id")
+@@ -242,9 +239,6 @@
+         table = VIRTUAL_CONTROLLER_TABLES["vat_snapshots"]
+         self._bq.upsert(table, dataset, row)
+ 
+-        if now is None:
+-            _ = now or datetime.now(timezone.utc)
+-
+         return XeroVatSnapshotIngestOutcome(
+             status="upserted",
+             vat_period_id=cleaned_period,
+@@ -295,8 +289,6 @@
+                 )
+             )
+ 
+-        if snapshots and now is None:
+-            _ = timestamp
+         return tuple(outcomes)
+ 
+ 
+
+
+thinking
+**Capturing final commit hash**
+
+I'll run `git show` after the final commit to capture the commit hash and subject per instructions, even though it modifies the run log; then I'll verify the repo status.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 68ms:
+1919fe3 chore(ralph): update progress log
+file update:
+diff --git a/hospo_os/virtual_controller/bq.py b/hospo_os/virtual_controller/bq.py
+index 0ed36955f81a728f53bce6ae568b84dac4f42c0b..62b3ef42467ca21ffc277abc446547d985f31709
+--- a/hospo_os/virtual_controller/bq.py
++++ b/hospo_os/virtual_controller/bq.py
+@@ -249,6 +249,7 @@
+             BqField("balance_gbp", "NUMERIC"),
+             BqField("source_system", "STRING"),
+             BqField("source_record_id", "STRING"),
++            BqField("evidence_link", "STRING"),
+             BqField("currency", "STRING"),
+         ),
+         primary_key=("tenant_id", "account_id", "as_of"),
+@@ -280,6 +281,7 @@
+             BqField("as_of", "TIMESTAMP"),
+             BqField("net_vat_position_gbp", "NUMERIC"),
+             BqField("evidence_link", "STRING"),
++            BqField("source_record_id", "STRING"),
+             BqField("payload_json", "JSON"),
+         ),
+         primary_key=("tenant_id", "vat_period_id", "snapshot_source", "as_of"),
+diff --git a/hospo_os/virtual_controller/xero_connector.py b/hospo_os/virtual_controller/xero_connector.py
+index 5309674279df74d1dd78f8bb87b89a7252cc18aa..b878208fe450747bbd8def3814d69032f5b90c9b
+--- a/hospo_os/virtual_controller/xero_connector.py
++++ b/hospo_os/virtual_controller/xero_connector.py
+@@ -157,7 +157,9 @@
+ class XeroSnapshotIngestService:
+     def __init__(self, *, bq: BigQueryAdapter, source_system: str | None = None) -> None:
+         self._bq = bq
+-        self._source_system = (source_system or DEFAULT_XERO_SOURCE_SYSTEM).strip() or DEFAULT_XERO_SOURCE_SYSTEM
++        self._source_system = (
++            source_system or DEFAULT_XERO_SOURCE_SYSTEM
++        ).strip() or DEFAULT_XERO_SOURCE_SYSTEM
+ 
+     def ingest_bank_balance_snapshots(
+         self,
+@@ -165,12 +167,10 @@
+         tenant_id: str,
+         connector: XeroConnector,
+         as_of: datetime | None = None,
+-        now: datetime | None = None,
+     ) -> tuple[XeroBankBalanceIngestOutcome, ...]:
+         cleaned_tenant = _clean_tenant_id(tenant_id)
+         snapshots = connector.list_bank_balance_snapshots(tenant_id=cleaned_tenant, as_of=as_of)
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+-        timestamp = now or datetime.now(timezone.utc)
+ 
+         outcomes: list[XeroBankBalanceIngestOutcome] = []
+         table = VIRTUAL_CONTROLLER_TABLES["bank_balance_snapshots"]
+@@ -198,8 +198,6 @@
+                 )
+             )
+ 
+-        if snapshots and now is None:
+-            _ = timestamp
+         return tuple(outcomes)
+ 
+     def ingest_vat_snapshot(
+@@ -209,7 +207,6 @@
+         vat_period_id: str,
+         connector: XeroConnector,
+         as_of: datetime | None = None,
+-        now: datetime | None = None,
+     ) -> XeroVatSnapshotIngestOutcome:
+         cleaned_tenant = _clean_tenant_id(tenant_id)
+         cleaned_period = _clean_required(vat_period_id, "vat_period_id")
+@@ -242,9 +239,6 @@
+         table = VIRTUAL_CONTROLLER_TABLES["vat_snapshots"]
+         self._bq.upsert(table, dataset, row)
+ 
+-        if now is None:
+-            _ = now or datetime.now(timezone.utc)
+-
+         return XeroVatSnapshotIngestOutcome(
+             status="upserted",
+             vat_period_id=cleaned_period,
+@@ -295,8 +289,6 @@
+                 )
+             )
+ 
+-        if snapshots and now is None:
+-            _ = timestamp
+         return tuple(outcomes)
+ 
+ 
+
+
+thinking
+**Checking git status for cleanliness**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 70ms:
+ M .ralph/runs/run-20260202-050818-15790-iter-1.log
+file update:
+diff --git a/hospo_os/virtual_controller/bq.py b/hospo_os/virtual_controller/bq.py
+index 0ed36955f81a728f53bce6ae568b84dac4f42c0b..62b3ef42467ca21ffc277abc446547d985f31709
+--- a/hospo_os/virtual_controller/bq.py
++++ b/hospo_os/virtual_controller/bq.py
+@@ -249,6 +249,7 @@
+             BqField("balance_gbp", "NUMERIC"),
+             BqField("source_system", "STRING"),
+             BqField("source_record_id", "STRING"),
++            BqField("evidence_link", "STRING"),
+             BqField("currency", "STRING"),
+         ),
+         primary_key=("tenant_id", "account_id", "as_of"),
+@@ -280,6 +281,7 @@
+             BqField("as_of", "TIMESTAMP"),
+             BqField("net_vat_position_gbp", "NUMERIC"),
+             BqField("evidence_link", "STRING"),
++            BqField("source_record_id", "STRING"),
+             BqField("payload_json", "JSON"),
+         ),
+         primary_key=("tenant_id", "vat_period_id", "snapshot_source", "as_of"),
+diff --git a/hospo_os/virtual_controller/xero_connector.py b/hospo_os/virtual_controller/xero_connector.py
+index 5309674279df74d1dd78f8bb87b89a7252cc18aa..b878208fe450747bbd8def3814d69032f5b90c9b
+--- a/hospo_os/virtual_controller/xero_connector.py
++++ b/hospo_os/virtual_controller/xero_connector.py
+@@ -157,7 +157,9 @@
+ class XeroSnapshotIngestService:
+     def __init__(self, *, bq: BigQueryAdapter, source_system: str | None = None) -> None:
+         self._bq = bq
+-        self._source_system = (source_system or DEFAULT_XERO_SOURCE_SYSTEM).strip() or DEFAULT_XERO_SOURCE_SYSTEM
++        self._source_system = (
++            source_system or DEFAULT_XERO_SOURCE_SYSTEM
++        ).strip() or DEFAULT_XERO_SOURCE_SYSTEM
+ 
+     def ingest_bank_balance_snapshots(
+         self,
+@@ -165,12 +167,10 @@
+         tenant_id: str,
+         connector: XeroConnector,
+         as_of: datetime | None = None,
+-        now: datetime | None = None,
+     ) -> tuple[XeroBankBalanceIngestOutcome, ...]:
+         cleaned_tenant = _clean_tenant_id(tenant_id)
+         snapshots = connector.list_bank_balance_snapshots(tenant_id=cleaned_tenant, as_of=as_of)
+         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+-        timestamp = now or datetime.now(timezone.utc)
+ 
+         outcomes: list[XeroBankBalanceIngestOutcome] = []
+         table = VIRTUAL_CONTROLLER_TABLES["bank_balance_snapshots"]
+@@ -198,8 +198,6 @@
+                 )
+             )
+ 
+-        if snapshots and now is None:
+-            _ = timestamp
+         return tuple(outcomes)
+ 
+     def ingest_vat_snapshot(
+@@ -209,7 +207,6 @@
+         vat_period_id: str,
+         connector: XeroConnector,
+         as_of: datetime | None = None,
+-        now: datetime | None = None,
+     ) -> XeroVatSnapshotIngestOutcome:
+         cleaned_tenant = _clean_tenant_id(tenant_id)
+         cleaned_period = _clean_required(vat_period_id, "vat_period_id")
+@@ -242,9 +239,6 @@
+         table = VIRTUAL_CONTROLLER_TABLES["vat_snapshots"]
+         self._bq.upsert(table, dataset, row)
+ 
+-        if now is None:
+-            _ = now or datetime.now(timezone.utc)
+-
+         return XeroVatSnapshotIngestOutcome(
+             status="upserted",
+             vat_period_id=cleaned_period,
+@@ -295,8 +289,6 @@
+                 )
+             )
+ 
+-        if snapshots and now is None:
+-            _ = timestamp
+         return tuple(outcomes)
+ 
+ 
+
+
+
+thinking
+**Resolving run log update in commits**
+
+Run log changed after running git show/status, preventing a clean working tree; the plan is to stage and commit the run log updates as a third commit, then stop running commands to avoid further changes, accepting this as the final clean state even if it can't be re-verified.
+thinking
+**Planning final run log commit without further commands**
+
+Decided to stage and commit run log changes as a third commit with a chore message, then stop running any commands afterward to avoid recurring run log updates, accepting not capturing a post-commit git show for this final commit since the previous commit's info suffices.
+exec
+/bin/zsh -lc 'git add .ralph/runs/run-20260202-050818-15790-iter-1.log' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
