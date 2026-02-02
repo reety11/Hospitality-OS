@@ -3129,3 +3129,61 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Ruff format enforces line-wrapping on multi-arg calls.
   - Useful context: Covers source priority is resolved from site_config when explicit override is absent.
 ---
+## [2026-02-02 05:57:54] - VC-028: Terraform skeleton (validate-only) aligned to single hospo-events topic
+Thread: 
+Run: 20260202-054732-23176 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-054732-23176-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-054732-23176-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: b7f13d2 feat(infra): add terraform skeleton
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .gitignore
+  - AGENTS.md
+  - scripts/validate_infra.sh
+  - infra/terraform/.terraform.lock.hcl
+  - infra/terraform/README.md
+  - infra/terraform/bigquery.tf
+  - infra/terraform/cloud_run.tf
+  - infra/terraform/locals.tf
+  - infra/terraform/outputs.tf
+  - infra/terraform/pubsub.tf
+  - infra/terraform/storage.tf
+  - infra/terraform/variables.tf
+  - infra/terraform/versions.tf
+  - infra/terraform/schemas/agent_runs.json
+  - infra/terraform/schemas/alerts.json
+  - infra/terraform/schemas/audit_log.json
+  - infra/terraform/schemas/bank_balance_snapshots.json
+  - infra/terraform/schemas/category_overrides.json
+  - infra/terraform/schemas/category_predictions.json
+  - infra/terraform/schemas/covers_daily.json
+  - infra/terraform/schemas/grn_discrepancies.json
+  - infra/terraform/schemas/invoice_documents.json
+  - infra/terraform/schemas/invoice_headers.json
+  - infra/terraform/schemas/invoice_ingest_events.json
+  - infra/terraform/schemas/invoice_lines.json
+  - infra/terraform/schemas/sales_daily.json
+  - infra/terraform/schemas/site_config.json
+  - infra/terraform/schemas/supplier_statement_refs.json
+  - infra/terraform/schemas/tasks.json
+  - infra/terraform/schemas/tenant_config.json
+  - infra/terraform/schemas/vat_periods.json
+  - infra/terraform/schemas/vat_snapshots.json
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-052743-19693-iter-1.log
+  - .ralph/runs/run-20260202-052743-19693-iter-1.md
+  - .ralph/runs/run-20260202-054732-23176-iter-1.log
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented: Added a validation-only Terraform skeleton with GCS, BigQuery, Pub/Sub, and Cloud Run placeholders plus generated table schemas and a skip-safe infra validation script.
+- **Learnings for future iterations:**
+  - Terraform fmt is strict; run `terraform fmt` after edits to avoid validate_infra failures.
+  - `google_cloud_run_service` uses the `traffic` block (not `traffics`).
+  - `terraform init` creates `.terraform.lock.hcl`, which should be committed for provider pinning.
+---

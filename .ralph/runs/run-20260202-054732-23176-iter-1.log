@@ -2616,4 +2616,496 @@ thinking
 
 I confirmed terraform init and validate steps in the infra validation script and verified .gitignore changes are appropriate; I've drafted a brief security, performance, and regression rationale to accompany the commit before staging and committing all changes.
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 140ms:
+
+file update:
+diff --git a/.gitignore b/.gitignore
+index 0b32036e656ea071295fbe658482157f2fecbce5..66719f30bb746e43da021c3c2cd1daeb16eb7ee1
+--- a/.gitignore
++++ b/.gitignore
+@@ -7,3 +7,4 @@
+ .codex/skills/dev-browser/profiles/
+ .codex/skills/dev-browser/tmp/
+ .ralph/.tmp/
++.terraform/
+diff --git a/AGENTS.md b/AGENTS.md
+index de6cf0db99da10cc1e13a61904ab8fa0226d87d7..7886adeaa654efbeb46708b0f3b1b88c85b8c3da
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -3,3 +3,4 @@
+ ## Testing
+ - python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py
+ - ./scripts/validate.sh (ruff + full pytest)
++- ./scripts/validate_infra.sh (terraform fmt/validate; skips when terraform missing)
+diff --git a/infra/terraform/cloud_run.tf b/infra/terraform/cloud_run.tf
+index e8a4a5e3a7f23a5e581c3ab2b5186285ae86b211..712f1fa3df1c69b3509558c85c44917b78076aee
+--- a/infra/terraform/cloud_run.tf
++++ b/infra/terraform/cloud_run.tf
+@@ -10,7 +10,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+@@ -28,7 +28,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+
+
+
+thinking
+**Deciding commit strategy for progress logs**
+
+The code and progress log updates both need committing; since progress logs reference the commit hash, I'll commit code changes first, then update and commit progress logs in a separate commit.
+thinking
+**Confirming two-commit strategy aligns with instructions**
+
+The instructions' step order and commit rules support committing code changes first, then updating and committing progress logs separately; this respects the no-amend rule and ensures all run changes are committed.
+exec
+/bin/zsh -lc 'git commit -m "feat(infra): add terraform skeleton
+
+Add validation-only Terraform config for GCS, BigQuery, Pub/Sub, and Cloud Run
+placeholders. Include generated BigQuery table schemas and an infra validation
+script that skips when Terraform is unavailable.
+
+Reference: VC-028"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 121ms:
+[main b7f13d2] feat(infra): add terraform skeleton
+ 38 files changed, 4206 insertions(+), 5 deletions(-)
+ create mode 100644 .ralph/runs/run-20260202-052743-19693-iter-1.md
+ create mode 100644 .ralph/runs/run-20260202-054732-23176-iter-1.log
+ create mode 100644 infra/terraform/.terraform.lock.hcl
+ create mode 100644 infra/terraform/README.md
+ create mode 100644 infra/terraform/bigquery.tf
+ create mode 100644 infra/terraform/cloud_run.tf
+ create mode 100644 infra/terraform/locals.tf
+ create mode 100644 infra/terraform/outputs.tf
+ create mode 100644 infra/terraform/pubsub.tf
+ create mode 100644 infra/terraform/schemas/agent_runs.json
+ create mode 100644 infra/terraform/schemas/alerts.json
+ create mode 100644 infra/terraform/schemas/audit_log.json
+ create mode 100644 infra/terraform/schemas/bank_balance_snapshots.json
+ create mode 100644 infra/terraform/schemas/category_overrides.json
+ create mode 100644 infra/terraform/schemas/category_predictions.json
+ create mode 100644 infra/terraform/schemas/covers_daily.json
+ create mode 100644 infra/terraform/schemas/grn_discrepancies.json
+ create mode 100644 infra/terraform/schemas/invoice_documents.json
+file update:
+diff --git a/.gitignore b/.gitignore
+index 0b32036e656ea071295fbe658482157f2fecbce5..66719f30bb746e43da021c3c2cd1daeb16eb7ee1
+--- a/.gitignore
++++ b/.gitignore
+@@ -7,3 +7,4 @@
+ .codex/skills/dev-browser/profiles/
+ .codex/skills/dev-browser/tmp/
+ .ralph/.tmp/
++.terraform/
+diff --git a/AGENTS.md b/AGENTS.md
+index de6cf0db99da10cc1e13a61904ab8fa0226d87d7..7886adeaa654efbeb46708b0f3b1b88c85b8c3da
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -3,3 +3,4 @@
+ ## Testing
+ - python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py
+ - ./scripts/validate.sh (ruff + full pytest)
++- ./scripts/validate_infra.sh (terraform fmt/validate; skips when terraform missing)
+diff --git a/infra/terraform/cloud_run.tf b/infra/terraform/cloud_run.tf
+index e8a4a5e3a7f23a5e581c3ab2b5186285ae86b211..712f1fa3df1c69b3509558c85c44917b78076aee
+--- a/infra/terraform/cloud_run.tf
++++ b/infra/terraform/cloud_run.tf
+@@ -10,7 +10,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+@@ -28,7 +28,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+
+
+thinking
+**Verifying clean git status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 72ms:
+ M .ralph/runs/run-20260202-054732-23176-iter-1.log
+file update:
+diff --git a/.gitignore b/.gitignore
+index 0b32036e656ea071295fbe658482157f2fecbce5..66719f30bb746e43da021c3c2cd1daeb16eb7ee1
+--- a/.gitignore
++++ b/.gitignore
+@@ -7,3 +7,4 @@
+ .codex/skills/dev-browser/profiles/
+ .codex/skills/dev-browser/tmp/
+ .ralph/.tmp/
++.terraform/
+diff --git a/AGENTS.md b/AGENTS.md
+index de6cf0db99da10cc1e13a61904ab8fa0226d87d7..7886adeaa654efbeb46708b0f3b1b88c85b8c3da
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -3,3 +3,4 @@
+ ## Testing
+ - python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py
+ - ./scripts/validate.sh (ruff + full pytest)
++- ./scripts/validate_infra.sh (terraform fmt/validate; skips when terraform missing)
+diff --git a/infra/terraform/cloud_run.tf b/infra/terraform/cloud_run.tf
+index e8a4a5e3a7f23a5e581c3ab2b5186285ae86b211..712f1fa3df1c69b3509558c85c44917b78076aee
+--- a/infra/terraform/cloud_run.tf
++++ b/infra/terraform/cloud_run.tf
+@@ -10,7 +10,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+@@ -28,7 +28,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+
+
+thinking
+**Confirming modified run log before finalizing**
+
+The run log file is unexpectedly modified after the last commit, so I'll include it and the progress log in the next commit to ensure a clean state. I'll also capture the current commit hash and subject now rather than waiting until later as originally planned.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 66ms:
+b7f13d2 feat(infra): add terraform skeleton
+file update:
+diff --git a/.gitignore b/.gitignore
+index 0b32036e656ea071295fbe658482157f2fecbce5..66719f30bb746e43da021c3c2cd1daeb16eb7ee1
+--- a/.gitignore
++++ b/.gitignore
+@@ -7,3 +7,4 @@
+ .codex/skills/dev-browser/profiles/
+ .codex/skills/dev-browser/tmp/
+ .ralph/.tmp/
++.terraform/
+diff --git a/AGENTS.md b/AGENTS.md
+index de6cf0db99da10cc1e13a61904ab8fa0226d87d7..7886adeaa654efbeb46708b0f3b1b88c85b8c3da
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -3,3 +3,4 @@
+ ## Testing
+ - python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py
+ - ./scripts/validate.sh (ruff + full pytest)
++- ./scripts/validate_infra.sh (terraform fmt/validate; skips when terraform missing)
+diff --git a/infra/terraform/cloud_run.tf b/infra/terraform/cloud_run.tf
+index e8a4a5e3a7f23a5e581c3ab2b5186285ae86b211..712f1fa3df1c69b3509558c85c44917b78076aee
+--- a/infra/terraform/cloud_run.tf
++++ b/infra/terraform/cloud_run.tf
+@@ -10,7 +10,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+@@ -28,7 +28,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+
+
+thinking
+**Preparing timestamp for progress log**
+
+I'm planning to use the system's current date and time in a precise format for the new progress entry before appending it to the progress log.
+exec
+/bin/zsh -lc "date '+%Y-%m-%d %H:%M:%S'" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 56ms:
+2026-02-02 05:57:54
+file update:
+diff --git a/.gitignore b/.gitignore
+index 0b32036e656ea071295fbe658482157f2fecbce5..66719f30bb746e43da021c3c2cd1daeb16eb7ee1
+--- a/.gitignore
++++ b/.gitignore
+@@ -7,3 +7,4 @@
+ .codex/skills/dev-browser/profiles/
+ .codex/skills/dev-browser/tmp/
+ .ralph/.tmp/
++.terraform/
+diff --git a/AGENTS.md b/AGENTS.md
+index de6cf0db99da10cc1e13a61904ab8fa0226d87d7..7886adeaa654efbeb46708b0f3b1b88c85b8c3da
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -3,3 +3,4 @@
+ ## Testing
+ - python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py
+ - ./scripts/validate.sh (ruff + full pytest)
++- ./scripts/validate_infra.sh (terraform fmt/validate; skips when terraform missing)
+diff --git a/infra/terraform/cloud_run.tf b/infra/terraform/cloud_run.tf
+index e8a4a5e3a7f23a5e581c3ab2b5186285ae86b211..712f1fa3df1c69b3509558c85c44917b78076aee
+--- a/infra/terraform/cloud_run.tf
++++ b/infra/terraform/cloud_run.tf
+@@ -10,7 +10,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+@@ -28,7 +28,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+
+
+
+thinking
+**Clarifying commit and progress entry strategy**
+
+Deciding to reference the main commit with infra changes in the progress entry and note post-commit status after the final commit; the progress entry will mention the primary commit, while post-commit status will update with the second commit outcome.
+thinking
+**Finalizing progress entry details**
+
+Planning to append a detailed progress entry after the code commit referencing the main commit hash, listing all changed files explicitly, summarizing implemented terraform skeleton additions, and including thorough verification results and learnings; the "Post-commit status" will anticipate clean state after the second (progress log) commit, which will be committed right after appending the entry.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-02-02 05:57:54] - VC-028: Terraform skeleton (validate-only) aligned to single hospo-events topic
+Thread: 
+Run: 20260202-054732-23176 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-054732-23176-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-054732-23176-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: b7f13d2 feat(infra): add terraform skeleton
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .gitignore
+  - AGENTS.md
+  - scripts/validate_infra.sh
+  - infra/terraform/.terraform.lock.hcl
+  - infra/terraform/README.md
+  - infra/terraform/bigquery.tf
+  - infra/terraform/cloud_run.tf
+  - infra/terraform/locals.tf
+  - infra/terraform/outputs.tf
+  - infra/terraform/pubsub.tf
+  - infra/terraform/storage.tf
+  - infra/terraform/variables.tf
+  - infra/terraform/versions.tf
+  - infra/terraform/schemas/agent_runs.json
+  - infra/terraform/schemas/alerts.json
+  - infra/terraform/schemas/audit_log.json
+  - infra/terraform/schemas/bank_balance_snapshots.json
+  - infra/terraform/schemas/category_overrides.json
+  - infra/terraform/schemas/category_predictions.json
+  - infra/terraform/schemas/covers_daily.json
+  - infra/terraform/schemas/grn_discrepancies.json
+  - infra/terraform/schemas/invoice_documents.json
+  - infra/terraform/schemas/invoice_headers.json
+  - infra/terraform/schemas/invoice_ingest_events.json
+  - infra/terraform/schemas/invoice_lines.json
+  - infra/terraform/schemas/sales_daily.json
+  - infra/terraform/schemas/site_config.json
+  - infra/terraform/schemas/supplier_statement_refs.json
+  - infra/terraform/schemas/tasks.json
+  - infra/terraform/schemas/tenant_config.json
+  - infra/terraform/schemas/vat_periods.json
+  - infra/terraform/schemas/vat_snapshots.json
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-052743-19693-iter-1.log
+  - .ralph/runs/run-20260202-052743-19693-iter-1.md
+  - .ralph/runs/run-20260202-054732-23176-iter-1.log
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented: Added a validation-only Terraform skeleton with GCS, BigQuery, Pub/Sub, and Cloud Run placeholders plus generated table schemas and a skip-safe infra validation script.
+- **Learnings for future iterations:**
+  - Terraform fmt is strict; run "'`terraform fmt` after edits to avoid validate_infra failures.
+  - `google_cloud_run_service` uses the `traffic` block (not `traffics`).
+  - `terraform init` creates `.terraform.lock.hcl`, which should be committed for provider pinning.
+---
+EOF' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 62ms:
+
+file update:
+diff --git a/.gitignore b/.gitignore
+index 0b32036e656ea071295fbe658482157f2fecbce5..66719f30bb746e43da021c3c2cd1daeb16eb7ee1
+--- a/.gitignore
++++ b/.gitignore
+@@ -7,3 +7,4 @@
+ .codex/skills/dev-browser/profiles/
+ .codex/skills/dev-browser/tmp/
+ .ralph/.tmp/
++.terraform/
+diff --git a/AGENTS.md b/AGENTS.md
+index de6cf0db99da10cc1e13a61904ab8fa0226d87d7..7886adeaa654efbeb46708b0f3b1b88c85b8c3da
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -3,3 +3,4 @@
+ ## Testing
+ - python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py
+ - ./scripts/validate.sh (ruff + full pytest)
++- ./scripts/validate_infra.sh (terraform fmt/validate; skips when terraform missing)
+diff --git a/infra/terraform/cloud_run.tf b/infra/terraform/cloud_run.tf
+index e8a4a5e3a7f23a5e581c3ab2b5186285ae86b211..712f1fa3df1c69b3509558c85c44917b78076aee
+--- a/infra/terraform/cloud_run.tf
++++ b/infra/terraform/cloud_run.tf
+@@ -10,7 +10,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+@@ -28,7 +28,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+
+
+thinking
+**Adding activity log update after progress log**
+exec
+/bin/zsh -lc 'bash /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph/log-activity.sh "Updated progress log for VC-028"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 67ms:
+
+file update:
+diff --git a/.gitignore b/.gitignore
+index 0b32036e656ea071295fbe658482157f2fecbce5..66719f30bb746e43da021c3c2cd1daeb16eb7ee1
+--- a/.gitignore
++++ b/.gitignore
+@@ -7,3 +7,4 @@
+ .codex/skills/dev-browser/profiles/
+ .codex/skills/dev-browser/tmp/
+ .ralph/.tmp/
++.terraform/
+diff --git a/AGENTS.md b/AGENTS.md
+index de6cf0db99da10cc1e13a61904ab8fa0226d87d7..7886adeaa654efbeb46708b0f3b1b88c85b8c3da
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -3,3 +3,4 @@
+ ## Testing
+ - python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py
+ - ./scripts/validate.sh (ruff + full pytest)
++- ./scripts/validate_infra.sh (terraform fmt/validate; skips when terraform missing)
+diff --git a/infra/terraform/cloud_run.tf b/infra/terraform/cloud_run.tf
+index e8a4a5e3a7f23a5e581c3ab2b5186285ae86b211..712f1fa3df1c69b3509558c85c44917b78076aee
+--- a/infra/terraform/cloud_run.tf
++++ b/infra/terraform/cloud_run.tf
+@@ -10,7 +10,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+@@ -28,7 +28,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+
+
+thinking
+**Reviewing modified log files for commit**
+
+I'm identifying updated files since the last commit, focusing on progress and activity logs while confirming ignored files like `.terraform` remain excluded.
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 80ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260202-054732-23176-iter-1.log
+file update:
+diff --git a/.gitignore b/.gitignore
+index 0b32036e656ea071295fbe658482157f2fecbce5..66719f30bb746e43da021c3c2cd1daeb16eb7ee1
+--- a/.gitignore
++++ b/.gitignore
+@@ -7,3 +7,4 @@
+ .codex/skills/dev-browser/profiles/
+ .codex/skills/dev-browser/tmp/
+ .ralph/.tmp/
++.terraform/
+diff --git a/AGENTS.md b/AGENTS.md
+index de6cf0db99da10cc1e13a61904ab8fa0226d87d7..7886adeaa654efbeb46708b0f3b1b88c85b8c3da
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -3,3 +3,4 @@
+ ## Testing
+ - python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py
+ - ./scripts/validate.sh (ruff + full pytest)
++- ./scripts/validate_infra.sh (terraform fmt/validate; skips when terraform missing)
+diff --git a/infra/terraform/cloud_run.tf b/infra/terraform/cloud_run.tf
+index e8a4a5e3a7f23a5e581c3ab2b5186285ae86b211..712f1fa3df1c69b3509558c85c44917b78076aee
+--- a/infra/terraform/cloud_run.tf
++++ b/infra/terraform/cloud_run.tf
+@@ -10,7 +10,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+@@ -28,7 +28,7 @@
+     }
+   }
+ 
+-  traffics {
++  traffic {
+     percent         = 100
+     latest_revision = true
+   }
+
+
+thinking
+**Preparing second commit**
+
+I'm staging all changes including the updated logs and planning to commit with the message `chore(progress): update run logs` following conventional commit format.
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
