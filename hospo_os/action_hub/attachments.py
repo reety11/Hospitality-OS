@@ -88,8 +88,7 @@ def store_email_attachment(
     site_segment = site_id or "unscoped"
     safe_name = _safe_filename(file_name)
     object_path = (
-        f"tenants/{tenant_id}/sites/{site_segment}/email/{message_id}/"
-        f"{attachment_id}-{safe_name}"
+        f"tenants/{tenant_id}/sites/{site_segment}/email/{message_id}/{attachment_id}-{safe_name}"
     )
     uploaded = gcs.upload_bytes(
         bucket=bucket,

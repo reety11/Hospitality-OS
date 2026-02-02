@@ -213,7 +213,7 @@ def build_module_prompt(
         ]
         if snapshot.as_of:
             lines.append(
-                "Data updated as of: " f"{snapshot.as_of.astimezone(timezone.utc).isoformat()}"
+                f"Data updated as of: {snapshot.as_of.astimezone(timezone.utc).isoformat()}"
             )
         return "\n".join(lines)
     return template.question

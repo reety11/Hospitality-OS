@@ -2834,9 +2834,7 @@ def _metrics_summary_line(sections: list[ShiftReportSection]) -> str | None:
             sales = _format_metric(metrics.get("sales_gbp"))
             bookings = _format_metric(metrics.get("bookings"))
             weather = _format_metric(metrics.get("weather"))
-            return (
-                f"Covers: {covers} | Sales: {sales} | " f"Bookings: {bookings} | Weather: {weather}"
-            )
+            return f"Covers: {covers} | Sales: {sales} | Bookings: {bookings} | Weather: {weather}"
     return None
 
 

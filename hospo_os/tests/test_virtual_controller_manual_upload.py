@@ -19,15 +19,13 @@ from hospo_os.virtual_controller.manual_upload import (
 )
 
 
-def _build_service() -> (
-    tuple[
-        ManualUploadIngestService,
-        InMemoryGcsClient,
-        InMemoryBqClient,
-        InMemoryEventLogStore,
-        InMemoryVirtualControllerDocumentStore,
-    ]
-):
+def _build_service() -> tuple[
+    ManualUploadIngestService,
+    InMemoryGcsClient,
+    InMemoryBqClient,
+    InMemoryEventLogStore,
+    InMemoryVirtualControllerDocumentStore,
+]:
     gcs = InMemoryGcsClient()
     bq_client = InMemoryBqClient()
     bq = BigQueryAdapter(bq_client)

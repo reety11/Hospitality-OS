@@ -414,7 +414,7 @@ def _render_recent(packs: Sequence[ControllerPackPayload]) -> str:
 <section class="recent">
   <h2>Recent packs</h2>
   <div class="recent-grid">
-    {''.join(rows)}
+    {"".join(rows)}
   </div>
 </section>
 """
@@ -439,8 +439,7 @@ def _format_alert_list(items: object) -> list[str]:
         severity = escape(str(alert.get("severity") or ""))
         summary = escape(str(alert.get("summary") or ""))
         lines.append(
-            f'<strong>{title}</strong> <span class="pill">{severity}</span>'
-            f"<span>{summary}</span>"
+            f'<strong>{title}</strong> <span class="pill">{severity}</span><span>{summary}</span>'
         )
     return lines
 

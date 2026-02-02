@@ -274,7 +274,7 @@ def _build_llm_prompt(
         context_lines.append(f"Invoice total GBP: {invoice_total_gbp:.2f}")
     if baseline is not None:
         context_lines.append(
-            "Baseline suggestion: " f"{baseline.category_id} (confidence {baseline.confidence:.2f})"
+            f"Baseline suggestion: {baseline.category_id} (confidence {baseline.confidence:.2f})"
         )
     context_text = "\n".join(context_lines)
     categories_text = _format_categories(OVERHEAD_TAXONOMY)

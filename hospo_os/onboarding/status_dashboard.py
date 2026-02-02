@@ -527,11 +527,11 @@ def _render_connector_row(
     )
     return (
         "<tr>"
-        f"<td><a class=\"link-inline\" href=\"{link}\">{escape(connector.label)}</a></td>"
-        f"<td><span class=\"status {status_class}\">{escape(status_label)}</span></td>"
+        f'<td><a class="link-inline" href="{link}">{escape(connector.label)}</a></td>'
+        f'<td><span class="status {status_class}">{escape(status_label)}</span></td>'
         f"<td>{_format_dt(connector.last_sync_at)}</td>"
         f"<td>{escape(connector.last_error or '--')}</td>"
-        f"<td><a class=\"link-inline\" href=\"{link}\">Troubleshoot</a></td>"
+        f'<td><a class="link-inline" href="{link}">Troubleshoot</a></td>'
         "</tr>"
     )
 
@@ -539,14 +539,14 @@ def _render_connector_row(
 def _render_connector_summary(connector: ConnectorSnapshot) -> str:
     status_label, status_class = _status_badge(connector.status)
     return (
-        "<div class=\"connector-grid\">"
-        f"<div><span class=\"label\">Status</span>"
-        f"<span class=\"status {status_class}\">{escape(status_label)}</span></div>"
-        f"<div><span class=\"label\">Last sync</span>"
+        '<div class="connector-grid">'
+        f'<div><span class="label">Status</span>'
+        f'<span class="status {status_class}">{escape(status_label)}</span></div>'
+        f'<div><span class="label">Last sync</span>'
         f"<span>{_format_dt(connector.last_sync_at)}</span></div>"
-        f"<div><span class=\"label\">Last check</span>"
+        f'<div><span class="label">Last check</span>'
         f"<span>{_format_dt(connector.last_checked_at)}</span></div>"
-        f"<div><span class=\"label\">Last error</span>"
+        f'<div><span class="label">Last error</span>'
         f"<span>{escape(connector.last_error or '--')}</span></div>"
         "</div>"
     )
@@ -557,7 +557,7 @@ def _render_status_record_row(record: ConnectorStatus) -> str:
     return (
         "<tr>"
         f"<td>{escape(record.external_account_id)}</td>"
-        f"<td><span class=\"status {status_class}\">{escape(status_label)}</span></td>"
+        f'<td><span class="status {status_class}">{escape(status_label)}</span></td>'
         f"<td>{_format_dt(record.last_checked_at)}</td>"
         f"<td>{_format_dt(record.last_success_at)}</td>"
         f"<td>{escape(record.failure_reason or '--')}</td>"
@@ -571,7 +571,7 @@ def _render_audit_row(entry: AuditLogEntry) -> str:
         "<tr>"
         f"<td>{_format_dt(entry.created_at)}</td>"
         f"<td>{escape(entry.action)}</td>"
-        f"<td><span class=\"status {status_class}\">{escape(status_label)}</span></td>"
+        f'<td><span class="status {status_class}">{escape(status_label)}</span></td>'
         f"<td>{escape(entry.message or '--')}</td>"
         "</tr>"
     )
