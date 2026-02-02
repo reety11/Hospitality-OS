@@ -17,6 +17,10 @@ from hospo_os.storage import BigQueryAdapter
 from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
 from hospo_os.virtual_controller.document_classification import DOCUMENT_TYPE_STATEMENT
 from hospo_os.virtual_controller.documents import VirtualControllerDocumentStore
+from hospo_os.virtual_controller.line_categorization import (
+    DeterministicLineCategorizer,
+    LineCategoryPrediction,
+)
 from hospo_os.virtual_controller.schemas import (
     EventEnvelope,
     EvidenceBundle,
@@ -174,6 +178,7 @@ class InvoiceExtractionPipeline:
         document_ai: DocumentAiInvoiceParser | None = None,
         gemini: GeminiInvoiceExtractor | None = None,
         settings: InvoiceExtractionSettings | None = None,
+        line_categorizer: DeterministicLineCategorizer | None = None,
     ) -> None:
         self._bq = bq
         self._document_store = document_store
@@ -181,6 +186,7 @@ class InvoiceExtractionPipeline:
         self._document_ai = document_ai
         self._gemini = gemini
         self._settings = settings or InvoiceExtractionSettings()
+        self._line_categorizer = line_categorizer or DeterministicLineCategorizer()
 
     def extract(
         self,
@@ -292,10 +298,12 @@ class InvoiceExtractionPipeline:
             document_id=cleaned_document,
             evidence_gcs_uri=record.gcs_uri,
         )
-        lines = _build_invoice_lines(
+        lines, predictions = _build_invoice_lines(
             extraction=extraction,
             invoice_id=invoice_id,
             tenant_id=cleaned_tenant,
+            line_categorizer=self._line_categorizer,
+            created_at=timestamp,
         )
         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
         self._write_invoice_header(dataset=dataset, header=header)
@@ -305,6 +313,7 @@ class InvoiceExtractionPipeline:
             invoice_id=invoice_id,
             lines=lines,
         )
+        self._write_category_predictions(dataset=dataset, predictions=predictions)
         envelope = _build_invoice_processed_event(
             tenant_id=cleaned_tenant,
             site_id=site_id,
@@ -387,6 +396,19 @@ class InvoiceExtractionPipeline:
             row = line.model_dump(mode="json", exclude_none=True)
             row["document_id"] = document_id
             row["invoice_id"] = invoice_id
+            self._bq.upsert(table, dataset, row)
+
+    def _write_category_predictions(
+        self,
+        *,
+        dataset: str,
+        predictions: tuple[dict[str, Any], ...],
+    ) -> None:
+        if not predictions:
+            return
+        table = VIRTUAL_CONTROLLER_TABLES["category_predictions"]
+        for prediction in predictions:
+            row = dict(prediction)
             self._bq.upsert(table, dataset, row)
 
     def _write_task(self, *, dataset: str, task: Task) -> None:
@@ -477,30 +499,73 @@ def _build_invoice_lines(
     extraction: ExtractedInvoice,
     invoice_id: str,
     tenant_id: str,
-) -> tuple[InvoiceLine, ...]:
+    line_categorizer: DeterministicLineCategorizer | None = None,
+    created_at: datetime | None = None,
+) -> tuple[tuple[InvoiceLine, ...], tuple[dict[str, Any], ...]]:
     lines: list[InvoiceLine] = []
+    predictions: list[dict[str, Any]] = []
     for index, line in enumerate(extraction.lines, start=1):
         line_id = build_line_id(
             invoice_id=invoice_id,
             index=index,
             description=line.line_description,
         )
-        lines.append(
-            InvoiceLine(
-                tenant_id=tenant_id,
-                invoice_id=invoice_id,
-                line_id=line_id,
-                line_description=line.line_description,
-                quantity=line.quantity,
-                uom=line.uom,
-                unit_price_gbp=line.unit_price_gbp,
-                line_total_gbp=line.line_total_gbp,
-                vat_rate=line.vat_rate,
-                category_id=None,
-                category_confidence=None,
-            )
+        invoice_line = InvoiceLine(
+            tenant_id=tenant_id,
+            invoice_id=invoice_id,
+            line_id=line_id,
+            line_description=line.line_description,
+            quantity=line.quantity,
+            uom=line.uom,
+            unit_price_gbp=line.unit_price_gbp,
+            line_total_gbp=line.line_total_gbp,
+            vat_rate=line.vat_rate,
+            category_id=None,
+            category_confidence=None,
         )
-    return tuple(lines)
+        if line_categorizer is not None:
+            prediction = line_categorizer.predict_line(
+                supplier_key=extraction.supplier_key,
+                line_description=line.line_description,
+            )
+            invoice_line = invoice_line.model_copy(
+                update={
+                    "category_id": prediction.category_id,
+                    "category_confidence": prediction.confidence,
+                }
+            )
+            predictions.append(
+                _build_prediction_row(
+                    tenant_id=tenant_id,
+                    invoice_id=invoice_id,
+                    line_id=line_id,
+                    prediction=prediction,
+                    created_at=created_at,
+                )
+            )
+        lines.append(invoice_line)
+    return tuple(lines), tuple(predictions)
+
+
+def _build_prediction_row(
+    *,
+    tenant_id: str,
+    invoice_id: str,
+    line_id: str,
+    prediction: LineCategoryPrediction,
+    created_at: datetime | None,
+) -> dict[str, Any]:
+    return {
+        "tenant_id": tenant_id,
+        "invoice_id": invoice_id,
+        "line_id": line_id,
+        "predictor_version": prediction.predictor_version,
+        "category_id": prediction.category_id,
+        "confidence": prediction.confidence,
+        "predictor": prediction.predictor,
+        "created_at": created_at or datetime.now(timezone.utc),
+        "reason_codes": list(prediction.reason_codes) if prediction.reason_codes else None,
+    }
 
 
 def _build_invoice_processed_event(

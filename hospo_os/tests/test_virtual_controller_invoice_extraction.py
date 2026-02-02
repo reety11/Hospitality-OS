@@ -106,6 +106,27 @@ def test_invoice_extraction_prefers_document_ai_and_emits_event() -> None:
     sqls = [record.sql for record in bq_client.queries]
     assert any("invoice_headers" in sql for sql in sqls)
     assert any("invoice_lines" in sql for sql in sqls)
+    assert any("category_predictions" in sql for sql in sqls)
+    line_query = next(
+        record
+        for record in bq_client.queries
+        if "invoice_lines" in record.sql
+        and any(
+            param.name == "line_description" and param.value == "Milk"
+            for param in record.parameters
+        )
+    )
+    line_params = {param.name: param.value for param in line_query.parameters}
+    assert line_params["category_id"] == "food"
+    assert line_params["category_confidence"] is not None
+    prediction_query = next(
+        record for record in bq_client.queries if "category_predictions" in record.sql
+    )
+    prediction_params = {param.name: param.value for param in prediction_query.parameters}
+    assert prediction_params["category_id"] == "food"
+    assert prediction_params["predictor"] == "deterministic"
+    assert prediction_params["predictor_version"] == "v1"
+    assert "line_keyword:milk" in prediction_params["reason_codes"]
     events = event_store.list_all()
     assert len(events) == 1
     assert events[0].event_type == "invoice.processed"
