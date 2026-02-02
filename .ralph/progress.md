@@ -2802,3 +2802,32 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Ruff enforces line length inside SQL strings, so wrap long SQL lines.
   - Useful context: Coverage ratio is derived from invoice_documents vs invoice_headers over the baseline window.
 ---
+## [2026-02-02 02:27:56] - VC-018: Supplier invoice coverage monitor (cadence learning + missing tasks)
+Thread: 
+Run: 20260202-021544-60673 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-021544-60673-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-021544-60673-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: c1da1bb feat(virtual-controller): add invoice coverage monitor
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/invoice_coverage_monitor.py
+  - hospo_os/storage/bq_client.py
+  - hospo_os/tests/test_virtual_controller_invoice_coverage_monitor.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-015704-56791-iter-1.log
+  - .ralph/runs/run-20260202-015704-56791-iter-1.md
+  - .ralph/runs/run-20260202-021544-60673-iter-1.log
+  - .ralph/progress.md
+- What was implemented: Added a daily invoice coverage monitor that infers supplier cadence, creates missing-invoice tasks for GMs, and emits a data_quality.invoice_coverage.low event when coverage drops.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use a dedicated summary query plus query_rows to drive data-quality events from BigQuery outputs.
+  - Gotchas encountered: Keep cadence thresholds aligned with recurring charge detection ranges to avoid mismatched classification.
+  - Useful context: invoice_headers lacks site_id, so coverage tasks rely on the scheduled site_id input.
+---

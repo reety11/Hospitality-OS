@@ -3985,4 +3985,1023 @@ thinking
 
 The run requires two commits: first for code changes and logs (including run logs), then capturing that commit hash; second for appending the progress entry and updating related logs, ensuring all changes are committed per instructions while preserving commit hash reference in progress.
 exec
+/bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 120ms:
+
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+thinking
+**Checking git staged status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 74ms:
+M  .ralph/activity.log
+M  .ralph/errors.log
+M  .ralph/runs/run-20260202-015704-56791-iter-1.log
+A  .ralph/runs/run-20260202-015704-56791-iter-1.md
+AM .ralph/runs/run-20260202-021544-60673-iter-1.log
+M  hospo_os/storage/bq_client.py
+A  hospo_os/tests/test_virtual_controller_invoice_coverage_monitor.py
+A  hospo_os/virtual_controller/invoice_coverage_monitor.py
+M  ralph/prd_virtual_controller_v0.1_loop.json
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+thinking
+**Preparing detailed commit message**
+
+I'm drafting a concise commit message with a clear subject and bullet points explaining the invoice coverage monitor features to accompany the staged code and run log changes.
+exec
+/bin/zsh -lc 'git commit -m "feat(virtual-controller): add invoice coverage monitor
+
+- learn supplier cadence from invoice gap stats
+- create cadence-missing tasks and coverage events
+- add BQ query_rows support for summary queries
+- add coverage monitor tests"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 99ms:
+[main c1da1bb] feat(virtual-controller): add invoice coverage monitor
+ 9 files changed, 7507 insertions(+), 5 deletions(-)
+ create mode 100644 .ralph/runs/run-20260202-015704-56791-iter-1.md
+ create mode 100644 .ralph/runs/run-20260202-021544-60673-iter-1.log
+ create mode 100644 hospo_os/tests/test_virtual_controller_invoice_coverage_monitor.py
+ create mode 100644 hospo_os/virtual_controller/invoice_coverage_monitor.py
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+thinking
+**Confirming commit status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 69ms:
+ M .ralph/runs/run-20260202-021544-60673-iter-1.log
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+thinking
+**Capturing commit hash and message**
+
+I'll capture the current commit's short hash and subject using `git show` to include in the progress log as required after committing.
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 69ms:
+c1da1bb feat(virtual-controller): add invoice coverage monitor
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+
+thinking
+**Preparing detailed progress entry**
+
+I'm assembling a progress entry including commit hash c1da1bb, test results, updated files list, implemented features summary, and learning points to append with date/time to .ralph/progress.md before updating related logs and committing.
+thinking
+**Deciding timestamp format**
+
+I'm confirming to use the current local date/time via the `date` command formatted as `%Y-%m-%d %H:%M:%S` for the progress entry timestamp.
+exec
+/bin/zsh -lc 'date "+%Y-%m-%d %H:%M:%S"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 86ms:
+2026-02-02 02:27:56
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+
+thinking
+**Clarifying progress entry timing**
+
+Deciding to append the progress entry before the final commit but have the post-commit status reflect the final clean state after that commit, committing progress afterwards.
+thinking
+**Finalizing commit and progress log strategy**
+
+Deciding to keep the main code commit hash in the progress entry while creating a separate second commit for progress and run log updates, setting post-commit status as clean after all commits; the progress entry will reflect the code commit, and the second commit will include logs and progress updates.
+exec
+/bin/zsh -lc 'tail -n 20 /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 59ms:
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/overhead_anomaly_detection.py
+  - hospo_os/tests/test_virtual_controller_overhead_anomaly_detection.py
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-014224-54187-iter-1.log
+  - .ralph/runs/run-20260202-014224-54187-iter-1.md
+  - .ralph/runs/run-20260202-015704-56791-iter-1.log
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/progress.md
+- What was implemented: Added overhead anomaly detection with weekly/monthly aggregation, covers/net-sales normalization, baseline variance checks, low-confidence tagging on coverage gaps, and task/alert creation for GM/dashboard.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use tenant_config.overhead_thresholds with optional overhead_driver/overhead_category_drivers overrides for normalization.
+  - Gotchas encountered: Ruff enforces line length inside SQL strings, so wrap long SQL lines.
+  - Useful context: Coverage ratio is derived from invoice_documents vs invoice_headers over the baseline window.
+---
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+thinking
+**Appending progress entry with clean status and file list**
+
+I'm preparing a detailed progress entry that includes a one-line implementation summary, learnings like query_rows usage and reused cadence thresholds, and a complete list of changed files including .ralph/progress.md, plus a "Post-commit status: clean" note after the second commit.
+exec
+/bin/zsh -lc "cat <<'EOF' >> /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/progress.md
+## [2026-02-02 02:27:56] - VC-018: Supplier invoice coverage monitor (cadence learning + missing tasks)
+Thread: 
+Run: 20260202-021544-60673 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-021544-60673-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-021544-60673-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: c1da1bb feat(virtual-controller): add invoice coverage monitor
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - hospo_os/virtual_controller/invoice_coverage_monitor.py
+  - hospo_os/storage/bq_client.py
+  - hospo_os/tests/test_virtual_controller_invoice_coverage_monitor.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-015704-56791-iter-1.log
+  - .ralph/runs/run-20260202-015704-56791-iter-1.md
+  - .ralph/runs/run-20260202-021544-60673-iter-1.log
+  - .ralph/progress.md
+- What was implemented: Added a daily invoice coverage monitor that infers supplier cadence, creates missing-invoice tasks for GMs, and emits a data_quality.invoice_coverage.low event when coverage drops.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use a dedicated summary query plus query_rows to drive data-quality events from BigQuery outputs.
+  - Gotchas encountered: Keep cadence thresholds aligned with recurring charge detection ranges to avoid mismatched classification.
+  - Useful context: invoice_headers lacks site_id, so coverage tasks rely on the scheduled site_id input.
+---
+EOF
+" in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 56ms:
+
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+thinking
+**Adding required progress log update**
+
+I'm adding a log entry after updating the progress log using the Ralph logging system as required.
+exec
+/bin/zsh -lc 'ralph log "Updated progress log for VC-018 run"' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 90ms:
+Using local templates: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.agents/ralph
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+thinking
+**Checking log file update status**
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1 succeeded in 84ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260202-021544-60673-iter-1.log
+file update:
+diff --git a/hospo_os/storage/bq_client.py b/hospo_os/storage/bq_client.py
+index 417fa865fcafbcec1be187911ab963c171547835..d05a2c7835e72a6e2bd4a211cb30836eec2948f4
+--- a/hospo_os/storage/bq_client.py
++++ b/hospo_os/storage/bq_client.py
+@@ -29,11 +29,17 @@
+     def query(self, sql: str, parameters: Sequence[BqQueryParameter] | None = None) -> BqQueryJob:
+         raise NotImplementedError
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        raise NotImplementedError
++
+ 
+ class InMemoryBqClient(BqClient):
+     def __init__(self) -> None:
+         self._queries: list[BqQueryRecord] = []
+         self._counter = 0
++        self._result_queue: list[list[Mapping[str, object]]] = []
+ 
+     @property
+     def queries(self) -> Sequence[BqQueryRecord]:
+@@ -45,6 +51,17 @@
+         self._counter += 1
+         return BqQueryJob(query=record, job_id=f"mem_{self._counter}")
+ 
++    def query_rows(
++        self, sql: str, parameters: Sequence[BqQueryParameter] | None = None
++    ) -> Sequence[Mapping[str, object]]:
++        self.query(sql, parameters)
++        if self._result_queue:
++            return self._result_queue.pop(0)
++        return ()
++
++    def push_query_results(self, rows: Sequence[Mapping[str, object]]) -> None:
++        self._result_queue.append([dict(row) for row in rows])
++
+ 
+ class BigQueryAdapter:
+     def __init__(self, client: BqClient, project: str | None = None) -> None:
+@@ -74,6 +91,21 @@
+         normalized = self._normalize_parameters(parameters)
+         return self._client.query(sql, normalized)
+ 
++    def query_rows(
++        self,
++        sql: str,
++        parameters: Mapping[str, object] | Sequence[BqQueryParameter] | None = None,
++    ) -> list[Mapping[str, object]]:
++        normalized = self._normalize_parameters(parameters)
++        query_rows = getattr(self._client, "query_rows", None)
++        if callable(query_rows):
++            return list(query_rows(sql, normalized))
++        job = self._client.query(sql, normalized)
++        result = getattr(job, "result", None)
++        if callable(result):
++            return [dict(row) for row in result()]
++        return []
++
+     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
+         self._ensure_primary_keys(table, row)
+         params = [
+diff --git a/hospo_os/virtual_controller/invoice_coverage_monitor.py b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+index 86f10489c4e72f235b5ebb1c82298bf6b44e1d63..8fe7a107de599208552d58bd95f677f49af96510
+--- a/hospo_os/virtual_controller/invoice_coverage_monitor.py
++++ b/hospo_os/virtual_controller/invoice_coverage_monitor.py
+@@ -2,7 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+-from typing import Any, Mapping, Sequence
++from typing import Sequence
+ from uuid import uuid4
+ 
+ from hospo_os.event_log import EventLogEntry, EventLogStore
+@@ -377,7 +377,7 @@
+     NULL AS due_at,
+     TO_JSON(
+       STRUCT(
+-        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage')))) AS uri)]
++        [STRUCT('bq_query_hash' AS type, TO_HEX(SHA256(TO_BYTES('invoice_coverage'))) AS uri)]
+           AS evidence_links,
+         0.0 AS computed_impact_gbp,
+         0.68 AS confidence,
+
+
+
+thinking
+**Assessing missing run summary file**
+
+The referenced run summary file doesn't exist yet, but instructions forbid creating placeholder files. I'll assume the tool or environment will generate it later, so no need to create it now despite its reference in progress.
+thinking
+**Staging all changes for second commit**
+
+I'll stage all modifications, including progress, activity, and run logs, using a full add before the second commit while accepting the run summary file may still be missing.
+exec
 /bin/zsh -lc 'git add -A' in /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1
