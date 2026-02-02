@@ -22,8 +22,12 @@ class XeroBankBalanceSnapshot:
     balance_gbp: float
     currency: str
     source_record_id: str
+    account_name: str | None = None
+    balance_native: float | None = None
+    raw_gcs_uri: str | None = None
     evidence_link: str | None = None
     source_system: str | None = None
+    computed_at: datetime | None = None
     payload_json: Mapping[str, Any] | None = None
 
 
@@ -171,6 +175,7 @@ class XeroSnapshotIngestService:
         cleaned_tenant = _clean_tenant_id(tenant_id)
         snapshots = connector.list_bank_balance_snapshots(tenant_id=cleaned_tenant, as_of=as_of)
         dataset = self._bq.dataset_for_tenant(cleaned_tenant)
+        now = datetime.now(timezone.utc)
 
         outcomes: list[XeroBankBalanceIngestOutcome] = []
         table = VIRTUAL_CONTROLLER_TABLES["bank_balance_snapshots"]
@@ -181,12 +186,16 @@ class XeroSnapshotIngestService:
             row = {
                 "tenant_id": cleaned_tenant,
                 "account_id": account_id,
+                "account_name": snapshot.account_name,
+                "currency": snapshot.currency,
                 "as_of": snapshot.as_of,
                 "balance_gbp": snapshot.balance_gbp,
+                "balance_native": snapshot.balance_native,
                 "source_system": source_system,
                 "source_record_id": source_record_id,
+                "raw_gcs_uri": snapshot.raw_gcs_uri,
                 "evidence_link": snapshot.evidence_link,
-                "currency": snapshot.currency,
+                "computed_at": snapshot.computed_at or now,
             }
             self._bq.upsert(table, dataset, row)
             outcomes.append(

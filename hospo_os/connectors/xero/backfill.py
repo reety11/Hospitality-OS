@@ -12,6 +12,7 @@ from uuid import uuid4
 from hospo_os.connectors.xero.bq import (
     RAW_XERO_BILLS_INDEX_TABLE,
     RAW_XERO_CONTACTS_INDEX_TABLE,
+    RAW_XERO_LEDGER_SNAPSHOTS_INDEX_TABLE,
     RAW_XERO_RUNS_TABLE,
     XERO_BILL_LINES_TABLE,
     XERO_BILLS_TABLE,
@@ -20,10 +21,12 @@ from hospo_os.connectors.xero.oauth import XeroOAuthSettings, build_xero_account
 from hospo_os.connectors.xero.retry import call_with_retry
 from hospo_os.storage import BigQueryAdapter
 from hospo_os.storage.gcs import GcsClient, GcsObject
+from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
 
 DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
 DEFAULT_RAW_BUCKET = "hospo-raw"
 DEFAULT_XERO_SOURCE_SYSTEM = "xero"
+XERO_REPORT_BANK_SUMMARY = "bank_summary"
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,17 @@ class XeroBackfillPayload:
 
 
 @dataclass(frozen=True)
+class XeroReportPayload:
+    report: Mapping[str, Any] | None
+    raw_payload: Mapping[str, Any] | None = None
+
+    def raw_payload_or_default(self) -> Mapping[str, Any]:
+        if self.raw_payload is not None:
+            return self.raw_payload
+        return dict(self.report or {})
+
+
+@dataclass(frozen=True)
 class XeroBackfillRunResult:
     tenant_id: str
     run_id: str
@@ -62,6 +76,15 @@ class XeroBackfillRunResult:
     finished_at: datetime
 
 
+@dataclass(frozen=True)
+class XeroReportSnapshotMeta:
+    snapshot_id: str
+    snapshot_type: str
+    period_start: date
+    period_end: date
+    as_of: datetime
+
+
 class XeroBackfillClient:
     def fetch_contacts(self, *, tenant_id: str) -> XeroBackfillPayload:
         raise NotImplementedError
@@ -69,6 +92,11 @@ class XeroBackfillClient:
     def fetch_bills(
         self, *, tenant_id: str, start_date: date, end_date: date
     ) -> XeroBackfillPayload:
+        raise NotImplementedError
+
+    def fetch_bank_summary(
+        self, *, tenant_id: str, start_date: date, end_date: date
+    ) -> XeroReportPayload:
         raise NotImplementedError
 
 
@@ -105,6 +133,18 @@ class XeroApiBackfillClient(XeroBackfillClient):
         ]
         return XeroBackfillPayload(records=filtered, raw_payload=payload)
 
+    def fetch_bank_summary(
+        self, *, tenant_id: str, start_date: date, end_date: date
+    ) -> XeroReportPayload:
+        report = call_with_retry(
+            lambda: self._accounting_api.get_report_bank_summary(
+                self._xero_tenant_id, from_date=start_date, to_date=end_date
+            )
+        )
+        payload = _coerce_payload(report)
+        report_record = _extract_first_report(payload)
+        return XeroReportPayload(report=report_record, raw_payload=payload)
+
 
 class InMemoryXeroBackfillClient(XeroBackfillClient):
     def __init__(
@@ -112,9 +152,11 @@ class InMemoryXeroBackfillClient(XeroBackfillClient):
         *,
         contacts: XeroBackfillPayload | None = None,
         bills: XeroBackfillPayload | None = None,
+        bank_summary: XeroReportPayload | None = None,
     ) -> None:
         self._contacts = contacts or XeroBackfillPayload(records=())
         self._bills = bills or XeroBackfillPayload(records=())
+        self._bank_summary = bank_summary or XeroReportPayload(report=None, raw_payload={})
         self._calls: list[tuple[str, str, date | None, date | None]] = []
 
     def fetch_contacts(self, *, tenant_id: str) -> XeroBackfillPayload:
@@ -126,6 +168,12 @@ class InMemoryXeroBackfillClient(XeroBackfillClient):
     ) -> XeroBackfillPayload:
         self._calls.append(("bills", tenant_id, start_date, end_date))
         return self._bills
+
+    def fetch_bank_summary(
+        self, *, tenant_id: str, start_date: date, end_date: date
+    ) -> XeroReportPayload:
+        self._calls.append(("bank_summary", tenant_id, start_date, end_date))
+        return self._bank_summary
 
     def list_calls(self) -> list[tuple[str, str, date | None, date | None]]:
         return list(self._calls)
@@ -145,6 +193,12 @@ class XeroIndexStore:
         raise NotImplementedError
 
     def upsert_xero_bill_line(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
+        raise NotImplementedError
+
+    def upsert_ledger_snapshot_index(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
+        raise NotImplementedError
+
+    def upsert_bank_balance_snapshot(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
         raise NotImplementedError
 
 
@@ -172,6 +226,14 @@ class BigQueryXeroIndexStore(XeroIndexStore):
         dataset = self._bq.dataset_for_tenant(tenant_id)
         self._bq.upsert(XERO_BILL_LINES_TABLE, dataset, record)
 
+    def upsert_ledger_snapshot_index(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
+        dataset = self._bq.dataset_for_tenant(tenant_id)
+        self._bq.upsert(RAW_XERO_LEDGER_SNAPSHOTS_INDEX_TABLE, dataset, record)
+
+    def upsert_bank_balance_snapshot(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
+        dataset = self._bq.dataset_for_tenant(tenant_id)
+        self._bq.upsert(VIRTUAL_CONTROLLER_TABLES["bank_balance_snapshots"], dataset, record)
+
 
 class InMemoryXeroIndexStore(XeroIndexStore):
     def __init__(self) -> None:
@@ -179,8 +241,10 @@ class InMemoryXeroIndexStore(XeroIndexStore):
             RAW_XERO_RUNS_TABLE.name: {},
             RAW_XERO_CONTACTS_INDEX_TABLE.name: {},
             RAW_XERO_BILLS_INDEX_TABLE.name: {},
+            RAW_XERO_LEDGER_SNAPSHOTS_INDEX_TABLE.name: {},
             XERO_BILLS_TABLE.name: {},
             XERO_BILL_LINES_TABLE.name: {},
+            VIRTUAL_CONTROLLER_TABLES["bank_balance_snapshots"].name: {},
         }
 
     def upsert_run(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
@@ -197,6 +261,12 @@ class InMemoryXeroIndexStore(XeroIndexStore):
 
     def upsert_xero_bill_line(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
         self._upsert(XERO_BILL_LINES_TABLE, record)
+
+    def upsert_ledger_snapshot_index(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
+        self._upsert(RAW_XERO_LEDGER_SNAPSHOTS_INDEX_TABLE, record)
+
+    def upsert_bank_balance_snapshot(self, *, tenant_id: str, record: Mapping[str, Any]) -> None:
+        self._upsert(VIRTUAL_CONTROLLER_TABLES["bank_balance_snapshots"], record)
 
     def list_records(self, table_name: str) -> list[Mapping[str, Any]]:
         return list(self._tables.get(table_name, {}).values())
@@ -298,6 +368,59 @@ class XeroBackfillService:
                     self._index_store.upsert_xero_bill_line(
                         tenant_id=cleaned_tenant, record=line_row
                     )
+
+            bank_summary_payload = self._client.fetch_bank_summary(
+                tenant_id=cleaned_tenant,
+                start_date=window.start_date,
+                end_date=window.end_date,
+            )
+            bank_summary_obj = self._store_raw_report_payload(
+                tenant_id=cleaned_tenant,
+                entity="bank_summary",
+                window=window,
+                payload=bank_summary_payload,
+                captured_at=started_at,
+                run_id=run_id,
+            )
+            raw_gcs_uris["bank_summary"] = bank_summary_obj.gs_uri
+            report_payload = bank_summary_payload.raw_payload_or_default()
+            report = bank_summary_payload.report or _extract_first_report(report_payload)
+            if report:
+                snapshot_meta = _resolve_report_snapshot_meta(
+                    report=report,
+                    fallback_start=window.start_date,
+                    fallback_end=window.end_date,
+                    captured_at=started_at,
+                )
+                index_row = _build_ledger_snapshot_index_row(
+                    tenant_id=cleaned_tenant,
+                    snapshot_id=snapshot_meta.snapshot_id,
+                    snapshot_type=snapshot_meta.snapshot_type,
+                    period_start=snapshot_meta.period_start,
+                    period_end=snapshot_meta.period_end,
+                    as_of=snapshot_meta.as_of,
+                    raw_gcs_uri=bank_summary_obj.gs_uri,
+                )
+                self._index_store.upsert_ledger_snapshot_index(
+                    tenant_id=cleaned_tenant, record=index_row
+                )
+                bank_rows = _extract_bank_balance_rows(
+                    report=report,
+                    tenant_id=cleaned_tenant,
+                    snapshot_id=snapshot_meta.snapshot_id,
+                    as_of=snapshot_meta.as_of,
+                    raw_gcs_uri=bank_summary_obj.gs_uri,
+                    snapshot_type=snapshot_meta.snapshot_type,
+                    source_system=DEFAULT_XERO_SOURCE_SYSTEM,
+                )
+            else:
+                bank_rows = []
+            counts["bank_summary"] = len(bank_rows)
+            for row in bank_rows:
+                self._index_store.upsert_bank_balance_snapshot(
+                    tenant_id=cleaned_tenant,
+                    record=row,
+                )
         except Exception as exc:  # pragma: no cover - defensive logging
             status = "failed"
             error_summary = str(exc)
@@ -340,6 +463,42 @@ class XeroBackfillService:
         entity: str,
         window: XeroBackfillWindow,
         payload: XeroBackfillPayload,
+        captured_at: datetime,
+        run_id: str,
+    ) -> GcsObject:
+        raw_payload = {
+            "tenant_id": tenant_id,
+            "entity": entity,
+            "window_start": window.start_date.isoformat(),
+            "window_end": window.end_date.isoformat(),
+            "captured_at": captured_at.isoformat(),
+            "run_id": run_id,
+            "payload": payload.raw_payload_or_default(),
+        }
+        object_path = build_xero_raw_object_path(
+            tenant_id=tenant_id,
+            entity=entity,
+            captured_at=captured_at,
+            run_id=run_id,
+        )
+        payload_bytes = json.dumps(raw_payload, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
+        return self._gcs.upload_bytes(
+            bucket=self._raw_bucket,
+            object_path=object_path,
+            data=payload_bytes,
+            content_type="application/json",
+            acl="private",
+        )
+
+    def _store_raw_report_payload(
+        self,
+        *,
+        tenant_id: str,
+        entity: str,
+        window: XeroBackfillWindow,
+        payload: XeroReportPayload,
         captured_at: datetime,
         run_id: str,
     ) -> GcsObject:
@@ -719,6 +878,294 @@ def _extract_records(payload: Mapping[str, Any], *, keys: Sequence[str]) -> list
     return []
 
 
+def _extract_first_report(payload: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    reports = _extract_records(payload, keys=("Reports", "reports"))
+    if reports:
+        return reports[0]
+    report = payload.get("Report") or payload.get("report")
+    if isinstance(report, Mapping):
+        return dict(report)
+    return None
+
+
+def _resolve_report_snapshot_meta(
+    *,
+    report: Mapping[str, Any],
+    fallback_start: date,
+    fallback_end: date,
+    captured_at: datetime,
+) -> XeroReportSnapshotMeta:
+    report_date = _parse_xero_date(report.get("ReportDate") or report.get("report_date"))
+    period_end = report_date or fallback_end or captured_at.date()
+    period_start = report_date or fallback_start or period_end
+    as_of = _parse_xero_datetime(
+        report.get("UpdatedDateUTC")
+        or report.get("updated_at")
+        or report.get("ReportDateUTC")
+        or report.get("report_date_utc")
+    )
+    resolved_as_of = as_of or captured_at
+    snapshot_id = _extract_report_id(report, fallback=f"{XERO_REPORT_BANK_SUMMARY}:{period_end}")
+    return XeroReportSnapshotMeta(
+        snapshot_id=snapshot_id,
+        snapshot_type=XERO_REPORT_BANK_SUMMARY,
+        period_start=period_start,
+        period_end=period_end,
+        as_of=resolved_as_of,
+    )
+
+
+def _extract_report_id(report: Mapping[str, Any], *, fallback: str) -> str:
+    for key in ("ReportID", "report_id", "ReportId", "reportId"):
+        value = report.get(key)
+        if value:
+            return str(value)
+    name = report.get("ReportName") or report.get("report_name")
+    if name:
+        return str(name)
+    fingerprint = json.dumps(report, sort_keys=True, default=str).encode("utf-8")
+    digest = sha1(fingerprint).hexdigest()[:12]
+    return f"{fallback}:{digest}"
+
+
+def _build_ledger_snapshot_index_row(
+    *,
+    tenant_id: str,
+    snapshot_id: str,
+    snapshot_type: str,
+    period_start: date,
+    period_end: date,
+    as_of: datetime,
+    raw_gcs_uri: str,
+) -> dict[str, Any]:
+    record_id = f"{snapshot_type}:{period_end.isoformat()}"
+    idempotency_key = _build_idempotency_key(
+        tenant_id=tenant_id,
+        entity="ledger_snapshot",
+        record_id=record_id,
+        updated_at=as_of,
+    )
+    return {
+        "tenant_id": tenant_id,
+        "snapshot_id": snapshot_id,
+        "snapshot_type": snapshot_type,
+        "period_start": period_start,
+        "period_end": period_end,
+        "as_of": as_of,
+        "raw_gcs_uri": raw_gcs_uri,
+        "idempotency_key": idempotency_key,
+    }
+
+
+def _extract_bank_balance_rows(
+    *,
+    report: Mapping[str, Any],
+    tenant_id: str,
+    snapshot_id: str,
+    as_of: datetime,
+    raw_gcs_uri: str,
+    snapshot_type: str,
+    source_system: str,
+) -> list[dict[str, Any]]:
+    report_currency = _extract_report_currency(report)
+    rows: list[dict[str, Any]] = []
+    for index, row in enumerate(_iter_report_rows(_extract_report_rows(report))):
+        cells = _extract_row_cells(row)
+        if not cells:
+            continue
+        account_id = _extract_account_id(row, cells)
+        account_name = _extract_account_name(row, cells)
+        balance = _extract_balance_from_cells(cells)
+        if balance is None:
+            continue
+        if not account_id and not account_name:
+            continue
+        if not account_id:
+            account_id = _build_fallback_account_id(
+                snapshot_id=snapshot_id,
+                account_name=account_name,
+                row_index=index,
+            )
+        currency = _extract_currency(row, cells) or report_currency
+        balance_native = balance
+        balance_gbp = balance if not currency or str(currency).upper() == "GBP" else None
+        rows.append(
+            {
+                "tenant_id": tenant_id,
+                "account_id": account_id,
+                "account_name": account_name,
+                "currency": currency,
+                "as_of": as_of,
+                "balance_gbp": balance_gbp,
+                "balance_native": balance_native,
+                "source_system": source_system,
+                "source_record_id": f"{snapshot_type}:{snapshot_id}:{account_id}",
+                "raw_gcs_uri": raw_gcs_uri,
+                "evidence_link": raw_gcs_uri,
+                "computed_at": as_of,
+            }
+        )
+    return rows
+
+
+def _extract_report_rows(report: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    rows = report.get("Rows") or report.get("rows")
+    if isinstance(rows, list):
+        return [_coerce_record(item) for item in rows]
+    return []
+
+
+def _iter_report_rows(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    flattened: list[Mapping[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        row_type = str(row.get("RowType") or row.get("row_type") or "").lower()
+        if row_type in {"row", "summaryrow"}:
+            flattened.append(row)
+        nested = row.get("Rows") or row.get("rows")
+        if isinstance(nested, list):
+            flattened.extend(_iter_report_rows([_coerce_record(item) for item in nested]))
+    return flattened
+
+
+def _extract_row_cells(row: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    cells = row.get("Cells") or row.get("cells")
+    if isinstance(cells, list):
+        return [_coerce_record(cell) for cell in cells]
+    return []
+
+
+def _extract_account_id(row: Mapping[str, Any], cells: Sequence[Mapping[str, Any]]) -> str | None:
+    field_names = ("accountid", "account_id", "accountId", "AccountID", "bankaccountid")
+    account_id = _extract_attribute_value(row, field_names)
+    if account_id:
+        return account_id
+    for cell in cells:
+        account_id = _extract_attribute_value(cell, field_names)
+        if account_id:
+            return account_id
+    return None
+
+
+def _extract_account_name(row: Mapping[str, Any], cells: Sequence[Mapping[str, Any]]) -> str | None:
+    title = _coerce_str(row.get("Title") or row.get("title"))
+    if title:
+        return title
+    for cell in cells:
+        value = _extract_cell_value(cell)
+        if value:
+            return value
+    return None
+
+
+def _extract_currency(row: Mapping[str, Any], cells: Sequence[Mapping[str, Any]]) -> str | None:
+    field_names = ("currency", "currencycode", "CurrencyCode")
+    currency = _extract_attribute_value(row, field_names)
+    if currency:
+        return currency
+    for cell in cells:
+        currency = _extract_attribute_value(cell, field_names)
+        if currency:
+            return currency
+    return None
+
+
+def _extract_report_currency(report: Mapping[str, Any]) -> str | None:
+    field_names = ("currency", "currencycode", "CurrencyCode")
+    currency = _extract_attribute_value(report, field_names)
+    if currency:
+        return currency
+    titles = report.get("ReportTitles") or report.get("report_titles")
+    if isinstance(titles, list):
+        for title in titles:
+            if isinstance(title, str) and "GBP" in title.upper():
+                return "GBP"
+    return None
+
+
+def _extract_cell_value(cell: Mapping[str, Any]) -> str | None:
+    return _coerce_str(cell.get("Value") or cell.get("value"))
+
+
+def _extract_balance_from_cells(cells: Sequence[Mapping[str, Any]]) -> float | None:
+    for cell in reversed(cells):
+        amount = _parse_numeric(cell.get("Value") or cell.get("value"))
+        if amount is not None:
+            return amount
+    return None
+
+
+def _parse_numeric(value: Any) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned or cleaned in {"-", "—"}:
+            return None
+        negative = cleaned.startswith("(") and cleaned.endswith(")")
+        cleaned = cleaned.strip("()")
+        cleaned = cleaned.replace(",", "")
+        cleaned = re.sub(r"[^0-9\\.-]", "", cleaned)
+        if not cleaned or cleaned in {"-", "."}:
+            return None
+        try:
+            parsed = float(cleaned)
+        except ValueError:
+            return None
+        return -parsed if negative else parsed
+    return None
+
+
+def _extract_attribute_value(
+    container: Mapping[str, Any], field_names: Sequence[str]
+) -> str | None:
+    value = _extract_field_value(container, field_names)
+    if value:
+        return value
+    attrs = container.get("Attributes") or container.get("attributes")
+    if isinstance(attrs, list):
+        for attr in attrs:
+            if not isinstance(attr, Mapping):
+                continue
+            name = attr.get("Name") or attr.get("name")
+            if not name:
+                continue
+            if _normalize_key(str(name)) in _normalize_key_set(field_names):
+                attr_value = attr.get("Value") or attr.get("value")
+                if attr_value is not None:
+                    return _coerce_str(attr_value)
+    return None
+
+
+def _extract_field_value(container: Mapping[str, Any], field_names: Sequence[str]) -> str | None:
+    if not container:
+        return None
+    normalized = _normalize_key_set(field_names)
+    for key, value in container.items():
+        if _normalize_key(str(key)) in normalized and value is not None:
+            return _coerce_str(value)
+    return None
+
+
+def _normalize_key(key: str) -> str:
+    return key.replace("_", "").replace(" ", "").lower()
+
+
+def _normalize_key_set(keys: Sequence[str]) -> set[str]:
+    return {_normalize_key(key) for key in keys}
+
+
+def _build_fallback_account_id(
+    *, snapshot_id: str, account_name: str | None, row_index: int
+) -> str:
+    seed = account_name or f"{snapshot_id}:{row_index}"
+    digest = sha1(seed.encode("utf-8")).hexdigest()[:12]
+    return f"bank:{digest}"
+
+
 def _subtract_months(target: date, months: int) -> date:
     year = target.year
     month = target.month - months
@@ -773,6 +1220,7 @@ __all__ = [
     "XeroApiBackfillClient",
     "XeroBackfillClient",
     "XeroBackfillPayload",
+    "XeroReportPayload",
     "XeroBackfillRunResult",
     "XeroBackfillService",
     "XeroBackfillWindow",

@@ -8,6 +8,7 @@ from hospo_os.connectors.xero.backfill import (
     XeroBackfillPayload,
     XeroBackfillService,
     XeroBackfillWindow,
+    XeroReportPayload,
 )
 from hospo_os.storage.gcs import InMemoryGcsClient
 
@@ -57,6 +58,43 @@ def _sample_bill() -> dict[str, object]:
     }
 
 
+def _sample_bank_summary_report() -> dict[str, object]:
+    return {
+        "ReportID": "bank-summary-1",
+        "ReportName": "Bank Summary",
+        "ReportDate": "2026-01-31",
+        "UpdatedDateUTC": "2026-01-31T08:30:00Z",
+        "CurrencyCode": "GBP",
+        "Rows": [
+            {
+                "RowType": "Section",
+                "Rows": [
+                    {
+                        "RowType": "Row",
+                        "Cells": [
+                            {
+                                "Value": "Main Account",
+                                "Attributes": [{"Name": "AccountID", "Value": "acc-1"}],
+                            },
+                            {"Value": "1,200.50"},
+                        ],
+                    },
+                    {
+                        "RowType": "Row",
+                        "Cells": [
+                            {
+                                "Value": "Savings",
+                                "Attributes": [{"Name": "AccountID", "Value": "acc-2"}],
+                            },
+                            {"Value": "800.00"},
+                        ],
+                    },
+                ],
+            }
+        ],
+    }
+
+
 def test_xero_backfill_stores_raw_and_indexes() -> None:
     contacts_payload = XeroBackfillPayload(
         records=(_sample_contact(),),
@@ -66,7 +104,13 @@ def test_xero_backfill_stores_raw_and_indexes() -> None:
         records=(_sample_bill(),),
         raw_payload={"Invoices": [_sample_bill()]},
     )
-    client = InMemoryXeroBackfillClient(contacts=contacts_payload, bills=bills_payload)
+    report = _sample_bank_summary_report()
+    bank_summary_payload = XeroReportPayload(report=report, raw_payload={"Reports": [report]})
+    client = InMemoryXeroBackfillClient(
+        contacts=contacts_payload,
+        bills=bills_payload,
+        bank_summary=bank_summary_payload,
+    )
     store = InMemoryXeroIndexStore()
     gcs = InMemoryGcsClient()
     service = XeroBackfillService(
@@ -83,16 +127,23 @@ def test_xero_backfill_stores_raw_and_indexes() -> None:
     assert result.status == "success"
     assert "contacts" in result.raw_gcs_uris
     assert "bills" in result.raw_gcs_uris
+    assert "bank_summary" in result.raw_gcs_uris
 
     contacts_uri = result.raw_gcs_uris["contacts"]
     bills_uri = result.raw_gcs_uris["bills"]
+    bank_uri = result.raw_gcs_uris["bank_summary"]
     assert contacts_uri.startswith("gs://raw-bucket/tenants/tenant-1/raw/xero/contacts/2026-01-31/")
     assert bills_uri.startswith("gs://raw-bucket/tenants/tenant-1/raw/xero/bills/2026-01-31/")
+    assert bank_uri.startswith("gs://raw-bucket/tenants/tenant-1/raw/xero/bank_summary/2026-01-31/")
     assert gcs.get_bytes(contacts_uri)
     assert gcs.get_bytes(bills_uri)
+    assert gcs.get_bytes(bank_uri)
 
     assert len(store.list_records("raw_xero_contacts_index")) == 1
     assert len(store.list_records("raw_xero_bills_index")) == 1
+    assert len(store.list_records("raw_xero_ledger_snapshots_index")) == 1
+    bank_balances = store.list_records("bank_balance_snapshots")
+    assert len(bank_balances) == 2
     xero_bills = store.list_records("xero_bills")
     xero_bill_lines = store.list_records("xero_bill_lines")
     assert len(xero_bills) == 1
@@ -118,7 +169,13 @@ def test_xero_backfill_idempotent_merges() -> None:
         records=(_sample_bill(),),
         raw_payload={"Invoices": [_sample_bill()]},
     )
-    client = InMemoryXeroBackfillClient(contacts=contacts_payload, bills=bills_payload)
+    report = _sample_bank_summary_report()
+    bank_summary_payload = XeroReportPayload(report=report, raw_payload={"Reports": [report]})
+    client = InMemoryXeroBackfillClient(
+        contacts=contacts_payload,
+        bills=bills_payload,
+        bank_summary=bank_summary_payload,
+    )
     store = InMemoryXeroIndexStore()
     gcs = InMemoryGcsClient()
     service = XeroBackfillService(
@@ -136,5 +193,7 @@ def test_xero_backfill_idempotent_merges() -> None:
 
     assert len(store.list_records("raw_xero_contacts_index")) == 1
     assert len(store.list_records("raw_xero_bills_index")) == 1
+    assert len(store.list_records("raw_xero_ledger_snapshots_index")) == 1
     assert len(store.list_records("xero_bills")) == 1
     assert len(store.list_records("xero_bill_lines")) == 2
+    assert len(store.list_records("bank_balance_snapshots")) == 2
