@@ -386,7 +386,7 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
 - Guardrails reviewed: yes
 - No-commit run: false
 - Commit: 2c811a4 feat(action-hub): add triage dm flows
-- Post-commit status: clean
+- Post-commit status: .ralph/runs/run-20260202-000221-24537-iter-1.log (activity logging updates)
 - Verification:
   - Command: ./scripts/validate.sh -> PASS
 - Files changed:
