@@ -63,6 +63,12 @@ from hospo_os.virtual_controller.category_overrides import (
     CategoryOverrideService,
     build_default_category_override_service,
 )
+from hospo_os.virtual_controller.controller_pack_dashboard import render_controller_pack_page
+from hospo_os.virtual_controller.controller_packs import (
+    PACK_TYPES,
+    ControllerPackService,
+    build_default_controller_pack_service,
+)
 from hospo_os.virtual_controller.email_ingest import (
     InboundEmailAttachment,
     InboundEmailIngestService,
@@ -116,6 +122,7 @@ def create_app(
     email_ingest_service: InboundEmailIngestService | None = None,
     manual_upload_service: ManualUploadIngestService | None = None,
     category_override_service: CategoryOverrideService | None = None,
+    controller_pack_service: ControllerPackService | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Hospo-OS", version="0.1.0")
     handler = telegram_handler or build_default_telegram_handler()
@@ -182,6 +189,10 @@ def create_app(
         category_override_service or build_default_category_override_service()
     )
     app.state.category_override_service = resolved_category_override_service
+    resolved_controller_pack_service = (
+        controller_pack_service or build_default_controller_pack_service()
+    )
+    app.state.controller_pack_service = resolved_controller_pack_service
     onboarding_telegram = getattr(handler, "_onboarding_service", None)
     onboarding_mapping = getattr(onboarding_telegram, "_xero_mapping", None)
     clarification_store = getattr(onboarding_mapping, "_clarifications", None)
@@ -488,6 +499,81 @@ def create_app(
         except CategoryOverrideError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return result.as_dict()
+
+    @app.get("/virtual-controller/packs", response_class=HTMLResponse)
+    def controller_pack_dashboard(
+        tenant_id: str,
+        site_id: str | None = None,
+        pack_type: str | None = None,
+        pack_date: str | None = None,
+    ) -> HTMLResponse:
+        service = app.state.controller_pack_service
+        selected_pack = None
+        if pack_type:
+            if pack_type not in PACK_TYPES:
+                raise HTTPException(status_code=400, detail="Unsupported pack_type")
+            if pack_date:
+                try:
+                    parsed_date = date.fromisoformat(pack_date)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail="Invalid pack_date") from exc
+                selected_pack = service.get_pack(
+                    tenant_id=tenant_id,
+                    site_id=site_id,
+                    pack_type=pack_type,
+                    pack_date=parsed_date,
+                )
+        packs = service.list_latest_packs(tenant_id=tenant_id, site_id=site_id, limit=6)
+        html = render_controller_pack_page(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            packs=packs,
+            selected=selected_pack,
+        )
+        return HTMLResponse(html)
+
+    @app.get("/dashboard/virtual-controller/packs", response_class=HTMLResponse)
+    def controller_pack_dashboard_alias(
+        tenant_id: str,
+        site_id: str | None = None,
+        pack_type: str | None = None,
+        pack_date: str | None = None,
+    ) -> HTMLResponse:
+        return controller_pack_dashboard(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            pack_type=pack_type,
+            pack_date=pack_date,
+        )
+
+    @app.get("/virtual-controller/packs.json")
+    def controller_pack_payloads(
+        tenant_id: str,
+        site_id: str | None = None,
+        pack_type: str | None = None,
+        pack_date: str | None = None,
+    ) -> dict:
+        service = app.state.controller_pack_service
+        if pack_type:
+            if pack_type not in PACK_TYPES:
+                raise HTTPException(status_code=400, detail="Unsupported pack_type")
+            if not pack_date:
+                raise HTTPException(status_code=400, detail="pack_date is required")
+            try:
+                parsed_date = date.fromisoformat(pack_date)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid pack_date") from exc
+            pack = service.get_pack(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                pack_type=pack_type,
+                pack_date=parsed_date,
+            )
+            if pack is None:
+                raise HTTPException(status_code=404, detail="Pack not found")
+            return {"pack": pack.as_dict()}
+        packs = service.list_latest_packs(tenant_id=tenant_id, site_id=site_id, limit=6)
+        return {"packs": [pack.as_dict() for pack in packs]}
 
     @app.get("/action_hub/metrics")
     def action_hub_metrics(tenant_id: str, site_id: str | None = None) -> dict:
