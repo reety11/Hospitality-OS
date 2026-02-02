@@ -2922,3 +2922,33 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Evidence link arrays need typed ARRAY_CONCAT patterns to avoid BigQuery type inference issues.
   - Useful context: Buffer risk is limited to Xero balance snapshots with configured cash_buffer_rule inputs.
 ---
+## [2026-02-02 03:49:37 +0000] - VC-022: Controller packs: daily flash + weekly pack + month-end pack
+Thread: 
+Run: 20260202-032614-77716 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-032614-77716-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-032614-77716-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 6981941 feat(virtual-controller): add controller packs
+- Post-commit status: pending progress log commit
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_virtual_controller_controller_packs.py -> PASS
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260202-030946-74566-iter-1.log
+  - .ralph/runs/run-20260202-030946-74566-iter-1.md
+  - .ralph/runs/run-20260202-032614-77716-iter-1.log
+  - hospo_os/app.py
+  - hospo_os/tests/test_virtual_controller_controller_packs.py
+  - hospo_os/virtual_controller/controller_pack_dashboard.py
+  - hospo_os/virtual_controller/controller_packs.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented: Added controller pack generation for daily flash, weekly, and month-end packs with BQ summary queries, JSON storage, and agent_runs logging; added a controller pack dashboard page + JSON endpoint; added unit tests for pack summaries and idempotency.
+- **Learnings for future iterations:**
+  - Patterns discovered: Reuse the invoice coverage summary query/threshold constants to keep weekly pack coverage metrics aligned with the cadence monitor.
+  - Gotchas encountered: Normalize date/datetime values before persisting pack JSON to avoid serialization issues.
+  - Useful context: Dashboard links rely on HOSPO_DASHBOARD_URL with the /dashboard/virtual-controller/packs alias.
+---
