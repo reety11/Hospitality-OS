@@ -3500,3 +3500,34 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Useful context
     - Xero SDK raises RateLimitException for 429 and exposes headers via getheaders().
 ---
+## [2026-02-02 13:54:45 UTC] - XC-008: Bills + lines mapping per mapping doc (Path B)
+Thread: 
+Run: 20260202-133851-75981 (iteration 2)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-133851-75981-iter-2.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-133851-75981-iter-2.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: dc32423 feat(xero): map bills and lines tables
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .agents/tasks/prd.json
+  - .ralph/activity.log
+  - hospo_os/connectors/xero/backfill.py
+  - hospo_os/connectors/xero/incremental.py
+  - hospo_os/tests/test_xero_backfill.py
+  - hospo_os/tests/test_xero_incremental.py
+- What was implemented
+  - Added Xero bill and bill line mapping into xero_bills/xero_bill_lines during backfill and incremental sync, using deterministic line ids.
+  - Extended Xero index store implementations to upsert canonical bill tables and updated tests for mapping/idempotency.
+- **Learnings for future iterations:**
+  - Patterns discovered
+    - Deterministic line_id hashing keeps bill line merges idempotent across runs.
+  - Gotchas encountered
+    - xero_bills requires updated_at and raw_gcs_uri; ensure mapping uses Xero fields.
+  - Useful context
+    - Mapping spec is in docs/connectors/xero/xero_to_canonical_mapping_v0_1_0.md (Path B).
+---
