@@ -3010,3 +3010,57 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: `./scripts/validate.sh` enforces ruff formatting and fails on unformatted app changes.
   - Useful context: GM PDF access is driven by `allow_gm_view_financial_pdfs` in tenant config.
 ---
+## [2026-02-02 05:05:02] - VC-025: Audit logging & governance
+Thread: 
+Run: 20260202-044108-94595 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-044108-94595-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-044108-94595-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: cb0e99b feat(virtual-controller): add audit logging
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260202-041022-87758-iter-1.log
+  - .ralph/runs/run-20260202-041022-87758-iter-1.md
+  - .ralph/runs/run-20260202-044108-94595-iter-1.log
+  - hospo_os/app.py
+  - hospo_os/tests/test_virtual_controller_category_overrides.py
+  - hospo_os/tests/test_virtual_controller_dashboard_endpoints.py
+  - hospo_os/tests/test_virtual_controller_duplicate_invoice_detection.py
+  - hospo_os/tests/test_virtual_controller_email_ingest.py
+  - hospo_os/tests/test_virtual_controller_grn_discrepancy.py
+  - hospo_os/tests/test_virtual_controller_invoice_coverage_monitor.py
+  - hospo_os/tests/test_virtual_controller_invoice_extraction.py
+  - hospo_os/tests/test_virtual_controller_manual_upload.py
+  - hospo_os/tests/test_virtual_controller_notifications.py
+  - hospo_os/tests/test_virtual_controller_overhead_anomaly_detection.py
+  - hospo_os/tests/test_virtual_controller_recurring_charge_detection.py
+  - hospo_os/tests/test_virtual_controller_statement_reconciliation.py
+  - hospo_os/tests/test_virtual_controller_vat_reminders.py
+  - hospo_os/virtual_controller/audit_log.py
+  - hospo_os/virtual_controller/category_overrides.py
+  - hospo_os/virtual_controller/dashboard.py
+  - hospo_os/virtual_controller/duplicate_invoice_detection.py
+  - hospo_os/virtual_controller/email_ingest.py
+  - hospo_os/virtual_controller/grn_discrepancy.py
+  - hospo_os/virtual_controller/invoice_coverage_monitor.py
+  - hospo_os/virtual_controller/invoice_extraction.py
+  - hospo_os/virtual_controller/manual_upload.py
+  - hospo_os/virtual_controller/notifications.py
+  - hospo_os/virtual_controller/overhead_anomaly_detection.py
+  - hospo_os/virtual_controller/recurring_charge_detection.py
+  - hospo_os/virtual_controller/statement_reconciliation.py
+  - hospo_os/virtual_controller/vat_reminders.py
+  - ralph/prd_virtual_controller_v0.1_loop.json
+- What was implemented: Added a Virtual Controller audit log helper and wired audit entries for document ingest, extraction outcomes, task creation, approvals, overrides, and notifications; extended VC task SQL to emit audit_log entries with evidence links and system actor metadata; updated dashboard, ingest, and extraction flows plus tests to validate audit logging.
+- **Learnings for future iterations:**
+  - Patterns discovered: Use deterministic audit IDs for idempotent task-created entries and reuse evidence_links from evidence bundles.
+  - Gotchas encountered: Ruff catches undefined variables inside newly added audit logging calls.
+  - Useful context: Dashboard task actions now log audit entries with status_before/status_after metadata.
+---
