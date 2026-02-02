@@ -3440,3 +3440,31 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Useful context
     - validate.sh runs full pytest suite and will surface formatting issues early.
 ---
+## [2026-02-02 13:41:11] - XC-006: Incremental sync + cursors + If-Modified-Since
+Thread: 
+Run: 20260202-114323-61605 (iteration 4)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-114323-61605-iter-4.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260202-114323-61605-iter-4.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: b5cb6f6 feat(xero-incremental): add cursor-based sync
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .agents/ralph/PROMPT_build.md
+  - .agents/tasks/prd.json
+  - .ralph/activity.log
+  - hospo_os/connectors/cursors.py
+  - hospo_os/connectors/xero/incremental.py
+  - hospo_os/connectors/xero/__init__.py
+  - hospo_os/tests/test_xero_incremental.py
+- What was implemented
+  - Added connector cursor store and Xero incremental sync service using If-Modified-Since, raw GCS storage, and index upserts; added incremental sync tests for cursor usage and idempotency.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Gotchas encountered
+  - Useful context
+---
