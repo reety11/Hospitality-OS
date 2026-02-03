@@ -16,7 +16,6 @@ from hospo_os.telegram.client import InMemoryTelegramClient
 
 def _policy_provider(_tenant_id: str, _site_id: str | None) -> dict:
     return {
-        "capture": {"telegram": {"triage_list": {"page_size": 2, "max_pages": 5}}},
         "routing": {"triage_owner_role": "GM"},
     }
 
@@ -149,7 +148,7 @@ def _make_task(task_id: str, **overrides: str | None) -> Task:
     )
 
 
-def test_triage_command_sends_paginated_list() -> None:
+def test_triage_command_filters_inbox_review() -> None:
     handler, candidate_store, _task_store, telegram_client, identity, _audit_log = _build_handler()
     _seed_identity(
         identity,
