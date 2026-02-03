@@ -242,3 +242,28 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: create_app runs at import time, so tests need HOSPO_CONFIG_DIR set before module import.
   - Useful context: action_hub config_version must be a string per schema; cadence site overrides use v0.1 schema.
 ---
+## [2026-02-03 08:24:50] - US-013: Auto-create and verify Postgres tables at startup
+Thread: 
+Run: 20260203-075104-64819 (iteration 3)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-075104-64819-iter-3.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-075104-64819-iter-3.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 20c60b7 feat(startup): initialize postgres tables
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .agents/tasks/prd-action-hub-final.json
+  - .ralph/activity.log
+  - .ralph/progress.md
+  - hospo_os/action_hub/telegram_alerts.py
+  - hospo_os/app.py
+- What was implemented: Added a startup bootstrap to create required Postgres tables and fail fast with a clear error when the database is unreachable.
+- **Learnings for future iterations:**
+  - Patterns discovered: Table creation can be centralized by instantiating Postgres stores at startup.
+  - Gotchas encountered: Postgres connectivity errors only surface on first query, so explicit startup checks are needed.
+  - Useful context: Required Action Hub/Shift Report/Identity tables include task_undo_sessions.
+---
