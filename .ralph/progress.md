@@ -58,3 +58,29 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Command alias behavior should be asserted in inbox tests.
   - Plan for dirty worktrees when staging all changes.
 ---
+## [2026-02-03 00:42:34 +0000] - US-003: Remove standalone triage command surface from Telegram inbound flow
+Thread: 
+Run: 20260203-002129-1533 (iteration 2)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-002129-1533-iter-2.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-002129-1533-iter-2.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 0bf20bf fix(telegram): prioritize inbox commands
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .agents/tasks/prd-action-hub-final.json
+  - .ralph/activity.log
+  - hospo_os/action_hub/telegram_inbound.py
+  - hospo_os/tests/test_action_hub_telegram_triage.py
+  - .ralph/progress.md
+- What was implemented
+  - Routed inbox commands ahead of triage update responses so /triage always renders Inbox Review.
+  - Added a negative-case assertion to ensure /triage doesn't render Candidate Triage.
+- **Learnings for future iterations:**
+  - Command routing precedence can avoid stale session captures.
+  - Inbox review assertions should explicitly guard against legacy surface text.
+---
