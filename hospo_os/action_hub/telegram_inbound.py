@@ -963,6 +963,16 @@ class TelegramWebhookHandler:
                         group_ack=GroupAckSettings(enabled=False, template=""),
                     )
                     return {"create_task": confirmation}
+            if self._inbox:
+                inbox_command = self._inbox.handle_command(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    chat_id=chat_id or from_id,
+                    site_id=site_id,
+                    text=text,
+                )
+                if inbox_command:
+                    return {"command": inbox_command}
             if self._triage:
                 triage_update = self._triage.handle_update_response(
                     tenant_id=tenant_id,
@@ -987,16 +997,6 @@ class TelegramWebhookHandler:
                 )
                 if update_result:
                     return {"task_update": update_result}
-            if self._inbox:
-                inbox_command = self._inbox.handle_command(
-                    tenant_id=tenant_id,
-                    actor_id=from_id,
-                    chat_id=chat_id or from_id,
-                    site_id=site_id,
-                    text=text,
-                )
-                if inbox_command:
-                    return {"command": inbox_command}
             if self._task_delivery:
                 command_result = self._task_delivery.handle_command(
                     tenant_id=tenant_id,

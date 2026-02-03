@@ -181,6 +181,7 @@ def test_triage_command_sends_paginated_list() -> None:
     assert len(sent) == 1
     message = sent[0]
     assert "Inbox Review (Triage)" in message.text
+    assert "Candidate Triage" not in message.text
     assert "Triage • [P1] Fix freezer" in message.text
     assert "Triage • [P2] Clean storage" in message.text
     assert "Triage • [P3] Order filters" in message.text
