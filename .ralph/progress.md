@@ -116,3 +116,25 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - validate.sh will lint newly added service files; ensure import order matches ruff/isort.
   - Dev-browser server needs a persistent background process before running UI checks.
 ---
+## [2026-02-03 01:08:45] - US-005: Update tests for command aliases and inbox triage flow
+Thread: 
+Run: 20260203-002129-1533 (iteration 4)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-002129-1533-iter-4.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-002129-1533-iter-4.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 0f619dc test(inbox): cover triage detail actions
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .ralph/activity.log
+  - hospo_os/tests/test_action_hub_telegram_inbox.py
+- What was implemented: Added inbox /triage filtering coverage and triage detail accept/merge/dismiss test flows.
+- **Learnings for future iterations:**
+  - Patterns discovered: Inbox triage detail actions reuse triage callback data and inbox item callbacks.
+  - Gotchas encountered: ./scripts/validate.sh enforces ruff formatting on tests.
+  - Useful context: build_inbox_item_callback matches the inbox list button payloads.
+---
