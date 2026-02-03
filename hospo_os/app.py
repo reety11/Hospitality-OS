@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+import psycopg
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import UploadFile as StarletteUploadFile
@@ -179,6 +180,7 @@ from hospo_os.storage.postgres_stores import (
     PostgresTaskDraftStore,
     PostgresTaskMetaStore,
     PostgresTaskStore,
+    PostgresTaskUndoSessionStore,
     PostgresTaskUpdateSessionStore,
     PostgresTenantStore,
     PostgresWeeklyReviewSessionStore,
@@ -294,6 +296,32 @@ def _get_postgres_client() -> PostgresClient:
     if _PG_CLIENT is None:
         _PG_CLIENT = PostgresClient.from_env()
     return _PG_CLIENT
+
+
+def _initialize_postgres_tables(pg: PostgresClient) -> None:
+    try:
+        pg.execute("SELECT 1")
+        PostgresChatBindingStore(pg)
+        PostgresSourceMessageStore(pg)
+        PostgresIdentityStore(pg)
+        PostgresTaskStore(pg)
+        PostgresTaskMetaStore(pg)
+        PostgresTaskDraftStore(pg)
+        PostgresCandidateStore(pg)
+        PostgresAlertStore(pg)
+        PostgresDraftEditSessionStore(pg)
+        PostgresTaskUpdateSessionStore(pg)
+        PostgresTaskUndoSessionStore(pg)
+        PostgresShiftReportStore(pg)
+        PostgresShiftReportSectionStore(pg)
+        PostgresShiftReportSessionStore(pg)
+        PostgresAuditLogStore(pg)
+        PostgresEventLogStore(pg)
+        PostgresIdempotencyStore(pg)
+    except psycopg.Error as exc:
+        raise RuntimeError(
+            "Postgres is unreachable; cannot start with HOSPO_DB_DSN/HOSPO_DB_HOST set."
+        ) from exc
 
 
 def _use_real_gcs() -> bool:
@@ -677,6 +705,7 @@ def create_app(
     use_postgres = _use_postgres()
     pg = _get_postgres_client() if use_postgres else None
     if use_postgres and pg is not None:
+        _initialize_postgres_tables(pg)
         app.state.postgres = pg
 
         @app.on_event("shutdown")

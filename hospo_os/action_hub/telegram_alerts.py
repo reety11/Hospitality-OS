@@ -29,7 +29,7 @@ from hospo_os.action_hub.telegram_tasks import (
 )
 from hospo_os.audit_log import AuditLogEntry, AuditLogStore
 from hospo_os.auth.identity import IdentityStore, UnboundUserError, UserBinding
-from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+from hospo_os.telegram.client import TelegramApiError, TelegramClient, TelegramInlineButton
 from hospo_os.telegram.message_builder import shared_builder
 
 ALERTS_OPEN_ACTION = "alerts_open"
@@ -222,22 +222,41 @@ class TelegramHomePanelService:
         existing = self._state_store.get(tenant_id, actor_id)
         now = datetime.now(timezone.utc)
         if existing:
-            self._telegram.edit_message(
-                chat_id=existing.chat_id,
-                message_id=existing.message_id,
-                text=text,
-                reply_markup=buttons,
-            )
-            self._state_store.upsert(
-                HomePanelState(
-                    tenant_id=tenant_id,
-                    actor_id=actor_id,
+            try:
+                self._telegram.edit_message(
                     chat_id=existing.chat_id,
                     message_id=existing.message_id,
-                    updated_at=now,
+                    text=text,
+                    reply_markup=buttons,
                 )
-            )
-            self._pin_home_panel(existing.chat_id, existing.message_id)
+                self._state_store.upsert(
+                    HomePanelState(
+                        tenant_id=tenant_id,
+                        actor_id=actor_id,
+                        chat_id=existing.chat_id,
+                        message_id=existing.message_id,
+                        updated_at=now,
+                    )
+                )
+                self._pin_home_panel(existing.chat_id, existing.message_id)
+            except TelegramApiError:
+                # If the previous home panel message can't be edited (deleted/invalid),
+                # fall back to sending a new panel.
+                message = self._telegram.send_message(
+                    chat_id=chat_id,
+                    text=text,
+                    reply_markup=buttons,
+                )
+                self._state_store.upsert(
+                    HomePanelState(
+                        tenant_id=tenant_id,
+                        actor_id=actor_id,
+                        chat_id=chat_id,
+                        message_id=message.message_id,
+                        updated_at=now,
+                    )
+                )
+                self._pin_home_panel(chat_id, message.message_id)
         else:
             message = self._telegram.send_message(
                 chat_id=chat_id,
