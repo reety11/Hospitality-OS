@@ -186,3 +186,26 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: None; existing triage callbacks already handle accept/merge/dismiss.
   - Useful context: Preview screenshot captured at `.codex/skills/dev-browser/tmp/inbox-triage-detail.png`.
 ---
+## [2026-02-03 07:57:43] - US-005: Update tests for command aliases and inbox triage flow
+Thread: 
+Run: 20260203-075104-64819 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-075104-64819-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-075104-64819-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 31ed1ee test(action-hub): align triage inbox tests
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .agents/tasks/prd-action-hub-final.json
+  - .ralph/activity.log
+  - hospo_os/tests/test_action_hub_telegram_triage.py
+- What was implemented: Removed legacy triage list policy usage in triage tests and clarified the /triage inbox review coverage.
+- **Learnings for future iterations:**
+  - Patterns discovered: Inbox review remains the single surface for /triage while triage callbacks handle actions.
+  - Gotchas encountered: Ensure policy fixtures don't reference deprecated triage list settings.
+  - Useful context: Validation suite passes with updated test naming and policy fixture.
+---
