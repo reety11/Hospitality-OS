@@ -336,6 +336,7 @@ class ShiftReportFlowService:
         chat_id: str | None,
         callback_data: str,
         now: datetime | None = None,
+        auto_start: bool = False,
     ) -> dict[str, Any]:
         claim = parse_shift_report_claim_callback(callback_data)
         if not claim:
@@ -417,6 +418,13 @@ class ShiftReportFlowService:
                         self._send_dm(actor_id, "This section is already claimed.")
                         return {"status": "claimed_by_other", "shift_report_id": shift_report_id}
                 if existing_section.claimed_by_user_id == binding.hospo_user_id:
+                    if auto_start:
+                        return self._start_section(
+                            report=report,
+                            section=existing_section,
+                            actor_id=actor_id,
+                            now=now_utc,
+                        )
                     self._ensure_session(actor_id, tenant_id, shift_report_id, section_id, now_utc)
                     self._send_dm(actor_id, _claim_dm_text(report, claim.section_type))
                     return {"status": "already_claimed", "shift_report_id": shift_report_id}
@@ -444,8 +452,6 @@ class ShiftReportFlowService:
             else:
                 self._section_store.create(section)
 
-            self._ensure_session(actor_id, tenant_id, shift_report_id, section_id, now_utc)
-            self._send_dm(actor_id, _claim_dm_text(report, claim.section_type))
             self._log_audit(
                 tenant_id=tenant_id,
                 site_id=resolved_site,
@@ -459,6 +465,15 @@ class ShiftReportFlowService:
                     "chat_id": chat_id,
                 },
             )
+            if auto_start:
+                return self._start_section(
+                    report=report,
+                    section=section,
+                    actor_id=actor_id,
+                    now=now_utc,
+                )
+            self._ensure_session(actor_id, tenant_id, shift_report_id, section_id, now_utc)
+            self._send_dm(actor_id, _claim_dm_text(report, claim.section_type))
             return {"status": "claimed", "shift_report_id": shift_report_id}
         except Exception:
             self._send_dm(actor_id, "Something went wrong claiming the report. Please retry.")

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "project": "Action Hub + Shift Report Demo (Telegram)",
-  "overview": "Finalize Action Hub Telegram UX to match the two-surface model (To-Do + Inbox Review/Alerts) and deliver a demo-ready shift report flow with voice capture, confirm/re-record, async transcription, LLM structuring, and structured storage.",
+  "overview": "Finalize Action Hub Telegram UX to match the two-surface model (To-Do + Inbox Review/Alerts) and deliver a demo-ready shift report flow with voice capture, confirm/re-record, async transcription via app poller, LLM structuring, structured storage, plus required tenant/site config validation, Postgres table auto-verify, and Telegram webhook verification.",
   "goals": [
     "Ensure /todo, /drafts, /triage command aliases map into the two-surface UX",
     "Keep Inbox Review as the single decision queue (drafts + candidates + reassign requests)",
@@ -9,10 +9,13 @@
     "Keep DM free-text ignored unless in a prompted flow",
     "Enable a demo shift report flow that can be started in Telegram and completed with voice notes",
     "Add confirm/re-record before sending audio to STT",
-    "Transcribe answers asynchronously while next question is being answered",
+    "Transcribe answers asynchronously while the next question is being answered (via app poller)",
     "Rewrite transcripts with gpt-5-nano into structured, clean text",
-    "Persist shift report data in structured stores for client demo",
-    "Provide a final review/submit step that shows captured answers"
+    "Persist shift report data in Postgres stores for client demo",
+    "Provide a final review/submit step with manual edits",
+    "Require tenant/site config files for JD_demo/Town_demo and schema validation on startup",
+    "Auto-create/verify required Postgres tables on startup with fail-fast if DB is unavailable",
+    "Verify Telegram webhook is set and healthy before accepting updates"
   ],
   "nonGoals": [
     "No new Action Hub features beyond Telegram UX wiring",
@@ -25,9 +28,12 @@
     "Operator can use /todo, /drafts, /triage and see correct Inbox/To-Do views",
     "Inbox Review shows drafts + triage candidates + reassign requests in one queue",
     "Triage actions from Inbox work end-to-end",
+    "Startup fails fast if required config files are missing or invalid",
+    "Required Postgres tables are created/verified at startup (no in-memory fallback)",
+    "Telegram webhook verification passes and messages are delivered",
     "Shift report can be started, completed with voice notes, reviewed, and stored in Postgres",
-    "Voice answers support confirm/re-record and async transcription",
-    "LLM structured output is shown in review",
+    "Voice answers support confirm/re-record and async transcription with poller",
+    "LLM structured output is shown in review and can be edited",
     "./scripts/validate.sh passes"
   ],
   "openQuestions": [],
@@ -36,8 +42,8 @@
     "hosting": "Existing repo runtime",
     "database": "Postgres (existing stores)",
     "auth": "Telegram identity bindings",
-    "stt": "faster-whisper (CTranslate2) service",
-    "llm": "OpenAI gpt-5-nano"
+    "stt": "faster-whisper (CTranslate2) Cloud Run service (public demo)",
+    "llm": "OpenAI gpt-5-nano via OpenAI SDK"
   },
   "routes": [
     {
@@ -53,7 +59,7 @@
     "Use TelegramMessageBuilder for all messages",
     "Shift report flow supports voice note answers with confirm/re-record",
     "Transcription runs after confirmation while next question is asked",
-    "Final review step shows structured answers before submit"
+    "Final review step shows structured answers before submit and allows edits"
   ],
   "dataModel": [
     {
@@ -124,11 +130,15 @@
     "DM free-text is ignored unless in a prompted flow",
     "Inbox Review is the single decision queue; no separate triage surface",
     "Command aliases must map to the two-surface UX",
+    "Required config files must exist in HOSPO_CONFIG_DIR: tenant_config.json and site_config_<site_id>.json; startup fails if missing or invalid",
+    "App must auto-create/verify required Postgres tables for Action Hub + Shift Report at startup; if DB is unavailable, fail fast and do not use in-memory fallback",
     "Voice answers must confirm Next vs Re-record before STT",
     "Transcription runs asynchronously after confirm",
+    "STT completion is handled by an app poller (no STT webhook callback)",
     "Transcripts are rewritten via gpt-5-nano into structured text",
     "If transcription fails, user is prompted to type the answer",
-    "If LLM rewrite fails, fall back to raw transcript in review"
+    "If LLM rewrite fails, fall back to raw transcript in review",
+    "Telegram webhook must be set to PUBLIC_BASE_URL + /telegram/webhook and verified via getWebhookInfo before accepting updates"
   ],
   "qualityGates": [
     "./scripts/validate.sh"
@@ -145,10 +155,7 @@
         "Example: /todo returns a paginated list with inline actions",
         "Negative case: unbound user running /todo receives onboarding prompt",
         "All To-Do messages are built via TelegramMessageBuilder"
-      ],
-      "startedAt": "2026-02-02T23:35:30.544409+00:00",
-      "completedAt": "2026-02-02T23:55:31.526532+00:00",
-      "updatedAt": "2026-02-02T23:55:31.526432+00:00"
+      ]
     },
     {
       "id": "US-002",
@@ -162,10 +169,7 @@
         "Example: /drafts shows title 'Inbox Review (Drafts)' and only draft items",
         "Negative case: /triage for non-triage role shows no triage items but still uses Inbox Review",
         "Aliases do not create a separate triage surface"
-      ],
-      "updatedAt": "2026-02-03T00:32:45.245580+00:00",
-      "completedAt": "2026-02-03T00:32:45.245716+00:00",
-      "startedAt": "2026-02-03T00:32:45.245717+00:00"
+      ]
     },
     {
       "id": "US-003",
@@ -180,15 +184,12 @@
         "Example: /triage response renders Inbox Review (Triage), not 'Candidate Triage'",
         "Negative case: legacy triage list should not be reachable by /triage",
         "All inbox renders use TelegramMessageBuilder"
-      ],
-      "startedAt": "2026-02-03T00:32:47.334426+00:00",
-      "completedAt": "2026-02-03T00:45:26.340719+00:00",
-      "updatedAt": "2026-02-03T00:45:26.340619+00:00"
+      ]
     },
     {
       "id": "US-004",
       "title": "Enable triage actions from Inbox Review detail view",
-      "status": "in_progress",
+      "status": "open",
       "dependsOn": [
         "US-003"
       ],
@@ -199,10 +200,7 @@
         "Merge/Dismiss update candidate status and audit log",
         "Example: Accept from Inbox creates a Task and updates candidate status",
         "Negative case: non-triage users cannot action triage items"
-      ],
-      "startedAt": "2026-02-03T00:45:28.433845+00:00",
-      "completedAt": null,
-      "updatedAt": "2026-02-03T00:45:28.434028+00:00"
+      ]
     },
     {
       "id": "US-005",
@@ -226,7 +224,10 @@
       "id": "US-006",
       "title": "Enable shift report entrypoints in Telegram",
       "status": "open",
-      "dependsOn": [],
+      "dependsOn": [
+        "US-012",
+        "US-013"
+      ],
       "description": "As a manager, I want to start a shift report from Telegram so I can complete it without extra tooling.",
       "acceptanceCriteria": [
         "Typing /shiftreport starts the shift report flow in DM and shows the first question",
@@ -241,16 +242,17 @@
       "title": "Voice capture with confirm/re-record and async transcription",
       "status": "open",
       "dependsOn": [
-        "US-006"
+        "US-006",
+        "US-012"
       ],
       "description": "As a manager, I want to record a voice answer and confirm or re-record before transcription so I can correct mistakes.",
       "acceptanceCriteria": [
         "After a voice note, user is prompted with Confirm (Next) and Re-record options",
-        "Confirm triggers transcription and immediately sends the next question",
+        "Confirm submits a transcription job and immediately sends the next question",
         "Re-record discards the previous audio and re-prompts the same question",
         "Example: confirm a voice note, get next question while transcription runs",
         "Negative case: transcription failure prompts typed fallback",
-        "Include config/env wiring for STT service endpoint and model size"
+        "STT endpoint is configured via HOSPO_STT_ENDPOINT and provider is faster_whisper_cloudrun"
       ]
     },
     {
@@ -262,11 +264,11 @@
       ],
       "description": "As a stakeholder, I want raw transcripts rewritten into clean structured text for review.",
       "acceptanceCriteria": [
-        "Each transcript is sent to gpt-5-nano for structured rewrite",
+        "Each transcript is sent to gpt-5-nano via OpenAI SDK for structured rewrite",
         "Structured text is stored alongside the raw transcript",
         "Example: transcript with filler words becomes a concise, well-written answer",
         "Negative case: if LLM fails, fall back to raw transcript in review",
-        "Include config/env wiring for LLM API key and model name"
+        "LLM config uses OPENAI_API_KEY and HOSPO_OPENAI_MODEL=gpt-5-nano"
       ]
     },
     {
@@ -276,13 +278,15 @@
       "dependsOn": [
         "US-006",
         "US-007",
-        "US-008"
+        "US-008",
+        "US-013"
       ],
       "description": "As a stakeholder, I want shift report answers stored in structured tables so the demo proves data persistence.",
       "acceptanceCriteria": [
         "Shift report instances, sections, and answers persist via Postgres stores",
         "Example: completing a report creates ShiftReport + ShiftReportSection + ShiftReportAnswer records",
         "Negative case: if persistence fails, user receives an error and can retry",
+        "Required Postgres tables are created/verified (see DB startup story)",
         "No in-memory-only storage for submitted reports when Postgres is enabled"
       ]
     },
@@ -296,10 +300,11 @@
       ],
       "description": "As a manager, I want to review my shift report before submitting so I can confirm accuracy.",
       "acceptanceCriteria": [
-        "After last question, user sees a review summary with structured answers and submit action",
+        "After last question, user sees a review summary with structured answers and a submit action",
+        "User can select an answer to edit before final submit and return to review",
         "Submitting marks report as submitted and emits shift_report.submitted event",
         "Example: review shows structured text and submit completes the report",
-        "Negative case: user can edit a specific answer before final submit"
+        "Negative case: user cancels edit and keeps original answer"
       ]
     },
     {
@@ -320,6 +325,67 @@
         "Example: voice confirmation triggers next question while transcription completes",
         "Negative case: transcription or LLM failure triggers fallback",
         "All tests pass via ./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "US-012",
+      "title": "Create and validate tenant/site config files for JD_demo/Town_demo",
+      "status": "open",
+      "dependsOn": [],
+      "description": "As an operator, I want required tenant and site config files created and schema-validated so the demo runs reliably.",
+      "acceptanceCriteria": [
+        "HOSPO_CONFIG_DIR is required; startup fails fast if unset",
+        "Create tenant_config.json with tenant_id=JD_demo and required action_hub/cadence settings",
+        "Create site_config_Town_demo.json with site_id=Town_demo and required cadence/shift_report settings",
+        "Configs pass schema validation on startup",
+        "Example: app loads JD_demo + Town_demo configs and /shiftreport uses those values",
+        "Negative case: missing or invalid config file causes startup failure with a clear error",
+        "Shift report config includes voice provider faster_whisper_cloudrun, rewrite enabled, and final_review allow_edit enabled"
+      ]
+    },
+    {
+      "id": "US-013",
+      "title": "Auto-create and verify Postgres tables at startup",
+      "status": "open",
+      "dependsOn": [],
+      "description": "As a developer, I want required Postgres tables created/verified at startup so data persists across restarts.",
+      "acceptanceCriteria": [
+        "Startup initializes Postgres stores for Action Hub + Shift Report + Identity",
+        "PostgresJsonStore auto-creates tables if missing",
+        "Required tables include chat_bindings, source_messages, identity_invites, identity_bindings, tasks, task_meta, task_drafts, candidates, alerts, draft_edit_sessions, task_update_sessions, task_undo_sessions, shift_reports, shift_report_sections, shift_report_sessions, audit_log, event_log, idempotency_keys",
+        "Example: start with a missing table -> startup creates it and continues",
+        "Negative case: if Postgres is unreachable, app exits with a clear error and does not fall back to in-memory storage"
+      ]
+    },
+    {
+      "id": "US-014",
+      "title": "Add STT poller to complete transcription jobs",
+      "status": "open",
+      "dependsOn": [
+        "US-007",
+        "US-013"
+      ],
+      "description": "As a manager, I want voice note transcriptions to complete in the background so reports fill in while I continue answering.",
+      "acceptanceCriteria": [
+        "A background poller scans pending transcription jobs and calls the STT endpoint",
+        "Poller updates answers via handle_voice_transcription_result with transcript + status",
+        "Example: pending job becomes completed and the transcript appears in review",
+        "Negative case: STT failure updates status and triggers typed fallback prompt",
+        "Poller interval is configurable and logs cadence_stt_transcription metrics"
+      ]
+    },
+    {
+      "id": "US-015",
+      "title": "Verify Telegram webhook is configured and healthy",
+      "status": "open",
+      "dependsOn": [],
+      "description": "As a demo operator, I want Telegram webhook verification so messages reliably reach the bot.",
+      "acceptanceCriteria": [
+        "Startup checks getWebhookInfo and verifies URL matches PUBLIC_BASE_URL + /telegram/webhook",
+        "If webhook is missing or mismatched, app attempts to set it and re-checks",
+        "Example: correct webhook returns ok and app starts",
+        "Negative case: webhook cannot be set or verified -> startup fails with clear error",
+        "Webhook verification uses Telegram bot token from env"
       ]
     }
   ]

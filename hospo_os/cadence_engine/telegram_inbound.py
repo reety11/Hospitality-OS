@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Mapping
 
+from hospo_os.action_hub.config import get_effective_config
 from hospo_os.action_hub.messaging_bindings import ChatBindingStore, InMemoryChatBindingStore
 from hospo_os.action_hub.source_messages import (
     InMemorySourceMessageStore,
@@ -28,6 +29,13 @@ from hospo_os.cadence_engine.shift_report_flow import (
     InMemoryShiftReportStore,
     ShiftReportFlowService,
     VoiceAttachmentInfo,
+    build_shift_report_claim_callback,
+)
+from hospo_os.cadence_engine.shift_report_prompter import (
+    _resolve_timezone as _resolve_shift_report_timezone,
+)
+from hospo_os.cadence_engine.shift_report_prompter import (
+    _service_windows_from_config,
 )
 from hospo_os.cadence_engine.weekly_review_flow import (
     InMemoryWeeklyReviewSessionStore,
@@ -314,6 +322,70 @@ def _parse_weekly_review_command(text: str | None) -> bool:
     return command == "/weeklyreview"
 
 
+def _parse_shift_report_command(text: str | None) -> dict[str, str | None] | None:
+    if not text:
+        return None
+    trimmed = text.strip()
+    if not trimmed.startswith("/"):
+        return None
+    parts = trimmed.split()
+    command = parts[0].split("@", 1)[0].lower()
+    if command != "/shiftreport":
+        return None
+    section_type = None
+    if len(parts) > 1:
+        candidate = parts[1].strip().lower()
+        if candidate in {"single", "foh", "boh"}:
+            section_type = candidate
+    return {"section_type": section_type}
+
+
+def _resolve_shift_report_service(
+    *,
+    tenant_id: str,
+    site_id: str,
+    now_utc: datetime,
+) -> tuple[date, str]:
+    try:
+        effective = get_effective_config(tenant_id, site_id)
+    except Exception:
+        return now_utc.date(), "shift"
+    tz = _resolve_shift_report_timezone(effective)
+    windows = _service_windows_from_config(effective)
+    now_local = now_utc.astimezone(tz)
+    if not windows:
+        return now_local.date(), "shift"
+
+    active: list[tuple[datetime, date, str]] = []
+    past: list[tuple[datetime, date, str]] = []
+    for service_date in (now_local.date(), (now_local - timedelta(days=1)).date()):
+        for window in windows:
+            if not window.enabled:
+                continue
+            if window.days and service_date.weekday() not in window.days:
+                continue
+            start_local = datetime.combine(service_date, window.start, tzinfo=tz)
+            end_local = datetime.combine(service_date, window.end, tzinfo=tz)
+            if window.end <= window.start:
+                end_local += timedelta(days=1)
+            if start_local <= now_local <= end_local:
+                active.append((start_local, service_date, window.service_name))
+            elif end_local <= now_local:
+                past.append((end_local, service_date, window.service_name))
+
+    if active:
+        active.sort(key=lambda item: item[0], reverse=True)
+        _, service_date, service_name = active[0]
+        return service_date, service_name
+    if past:
+        past.sort(key=lambda item: item[0], reverse=True)
+        _, service_date, service_name = past[0]
+        return service_date, service_name
+
+    window = windows[0]
+    return now_local.date(), window.service_name
+
+
 def normalise_update(
     *,
     tenant_id: str,
@@ -500,11 +572,13 @@ class CadenceTelegramWebhookHandler:
 
         command_result: dict[str, Any] | None = None
         weekly_review_command_result: dict[str, Any] | None = None
+        shift_report_command_result: dict[str, Any] | None = None
         dm_result: dict[str, Any] | None = None
         weekly_review_dm: dict[str, Any] | None = None
         forecast_result: dict[str, Any] | None = None
         onboarding_result: dict[str, Any] | None = None
         block_actions = False
+        allow_unbound_shift_report = False
         resolved_site_id = site_id
         chat_type: str | None = None
         chat_id: str | None = None
@@ -525,6 +599,11 @@ class CadenceTelegramWebhookHandler:
                 tenant_id=tenant_id,
                 site_id=resolved_site_id,
                 telegram_user_id=from_id,
+            )
+            allow_unbound_shift_report = (
+                whitelist_blocked
+                and chat_type == "private"
+                and _parse_shift_report_command(text) is not None
             )
 
             if text and chat_type == "private" and from_id and self._onboarding_service is not None:
@@ -611,9 +690,23 @@ class CadenceTelegramWebhookHandler:
                 (text or voice_gcs_uris)
                 and chat_type == "private"
                 and from_id
-                and not block_actions
+                and (not block_actions or allow_unbound_shift_report)
             ):
-                if text and _parse_weekly_review_command(text):
+                shift_report_command = _parse_shift_report_command(text)
+                if shift_report_command:
+                    shift_report_command_result = self._handle_shift_report_command(
+                        tenant_id=tenant_id,
+                        site_id=resolved_site_id,
+                        chat_id=chat_id,
+                        chat_type=chat_type,
+                        from_id=from_id,
+                        section_type=shift_report_command.get("section_type"),
+                    )
+                if (
+                    text
+                    and _parse_weekly_review_command(text)
+                    and shift_report_command_result is None
+                ):
                     weekly_review_command_result = self._handle_weekly_review_command(
                         tenant_id=tenant_id,
                         site_id=resolved_site_id,
@@ -625,6 +718,7 @@ class CadenceTelegramWebhookHandler:
                     text
                     and self._forecast_service is not None
                     and weekly_review_command_result is None
+                    and shift_report_command_result is None
                 ):
                     approval_result = self._forecast_service.handle_rejection_comment(
                         tenant_id=tenant_id,
@@ -636,6 +730,7 @@ class CadenceTelegramWebhookHandler:
                 if (
                     not forecast_result
                     and weekly_review_command_result is None
+                    and shift_report_command_result is None
                     and self._weekly_review_flow is not None
                 ):
                     weekly_review_dm = self._weekly_review_flow.handle_dm_message(
@@ -649,6 +744,7 @@ class CadenceTelegramWebhookHandler:
                     not forecast_result
                     and weekly_review_command_result is None
                     and weekly_review_dm is None
+                    and shift_report_command_result is None
                     and self._shift_report_flow is not None
                 ):
                     dm_result = self._shift_report_flow.handle_dm_message(
@@ -693,6 +789,8 @@ class CadenceTelegramWebhookHandler:
             response["onboarding"] = onboarding_result
         if weekly_review_command_result:
             response["weekly_review_command"] = weekly_review_command_result
+        if shift_report_command_result:
+            response["shift_report_command"] = shift_report_command_result
         if dm_result:
             response["shift_report_dm"] = dm_result
         if weekly_review_dm:
@@ -826,6 +924,7 @@ class CadenceTelegramWebhookHandler:
                 actor_id=actor_id,
                 chat_id=chat_id,
                 callback_data=data,
+                auto_start=True,
             )
             if shift_report_result and shift_report_result.get("status") == "ignored":
                 rerecord_result = self._shift_report_flow.handle_rerecord_callback(
@@ -1224,6 +1323,65 @@ class CadenceTelegramWebhookHandler:
             actor_id=from_id,
         )
         return {"command": "weekly_review", **result}
+
+    def _handle_shift_report_command(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str | None,
+        chat_id: str | None,
+        chat_type: str | None,
+        from_id: str | None,
+        section_type: str | None = None,
+    ) -> dict[str, Any] | None:
+        if not from_id:
+            return {"command": "shift_report", "status": "denied", "reason": "missing_actor"}
+        if not chat_id or chat_type != "private":
+            return {"command": "shift_report", "status": "denied", "reason": "not_private"}
+        if self._shift_report_flow is None:
+            return {"command": "shift_report", "status": "disabled"}
+
+        try:
+            binding = self._identity_store.require_binding(tenant_id, from_id)
+        except UnboundUserError:
+            if self._telegram_client:
+                self._telegram_client.send_message(
+                    chat_id=str(from_id),
+                    text="Please complete onboarding before submitting shift reports.",
+                )
+            return {"command": "shift_report", "status": "denied", "reason": "unbound_user"}
+
+        resolved_site_id = site_id or (binding.site_ids[0] if binding.site_ids else None)
+        if not resolved_site_id:
+            if self._telegram_client:
+                self._telegram_client.send_message(
+                    chat_id=str(from_id),
+                    text="You're not assigned to this site.",
+                )
+            return {"command": "shift_report", "status": "denied", "reason": "missing_site"}
+
+        now_utc = datetime.now(timezone.utc)
+        service_date, service_name = _resolve_shift_report_service(
+            tenant_id=tenant_id,
+            site_id=resolved_site_id,
+            now_utc=now_utc,
+        )
+        claim_data = build_shift_report_claim_callback(
+            site_id=resolved_site_id,
+            service_date=service_date,
+            service_name=service_name,
+            section_type=section_type or "single",
+        )
+        result = self._shift_report_flow.handle_claim_callback(
+            tenant_id=tenant_id,
+            site_id=resolved_site_id,
+            actor_id=from_id,
+            chat_id=chat_id,
+            callback_data=claim_data,
+            auto_start=True,
+            now=now_utc,
+        )
+        return {"command": "shift_report", **result}
 
     def _log_audit(
         self,
