@@ -209,3 +209,36 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Ensure policy fixtures don't reference deprecated triage list settings.
   - Useful context: Validation suite passes with updated test naming and policy fixture.
 ---
+## [2026-02-03 08:15:28] - US-012: Create and validate tenant/site config files for JD_demo/Town_demo
+Thread: 
+Run: 20260203-075104-64819 (iteration 2)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-075104-64819-iter-2.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-075104-64819-iter-2.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 7e5f11e feat(config): require config dir on startup
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .agents/tasks/prd-action-hub-final.json
+  - .ralph/activity.log
+  - .ralph/progress.md
+  - AGENTS.md
+  - config/site_config_Town_demo.json
+  - config/tenant_config.json
+  - hospo_os/action_hub/config.py
+  - hospo_os/app.py
+  - hospo_os/cadence_engine/config.py
+  - hospo_os/config/loader.py
+  - hospo_os/onboarding/config.py
+  - hospo_os/org_memory/config.py
+  - hospo_os/tests/conftest.py
+- What was implemented: Enforced HOSPO_CONFIG_DIR + startup schema validation, updated JD_demo/Town_demo configs (action hub version + cadence site overrides), and set a default test config dir.
+- **Learnings for future iterations:**
+  - Patterns discovered: Centralized config validation in app startup keeps schema issues visible early.
+  - Gotchas encountered: create_app runs at import time, so tests need HOSPO_CONFIG_DIR set before module import.
+  - Useful context: action_hub config_version must be a string per schema; cadence site overrides use v0.1 schema.
+---
