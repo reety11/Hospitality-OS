@@ -163,3 +163,26 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Gotchas encountered: Ruff import ordering required auto-fix in cadence Telegram handler.
   - Useful context: Shift report claim auto-start returns the first module prompt immediately.
 ---
+## [2026-02-03 01:36:05 +0000] - US-004: Enable triage actions from Inbox Review detail view
+Thread: 
+Run: 20260203-002129-1533 (iteration 6)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-002129-1533-iter-6.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-002129-1533-iter-6.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 599857b chore(ralph): sync story status
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .agents/tasks/prd-action-hub-final.json
+  - .ralph/activity.log
+  - .ralph/progress.md
+- What was implemented: Verified existing Inbox Review triage detail actions (Accept/Merge/Dismiss) and recorded run artifacts; no code changes required for US-004.
+- **Learnings for future iterations:**
+  - Patterns discovered: Inbox triage detail view reuses `build_triage_action_buttons` and triage callbacks.
+  - Gotchas encountered: None; existing triage callbacks already handle accept/merge/dismiss.
+  - Useful context: Preview screenshot captured at `.codex/skills/dev-browser/tmp/inbox-triage-detail.png`.
+---
