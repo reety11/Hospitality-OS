@@ -1,6 +1,7 @@
 import os
 import time
 from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
@@ -75,6 +76,7 @@ from hospo_os.cadence_engine.weekly_review_flow import (
     InMemoryWeeklyReviewVersionStore,
     WeeklyReviewFlowService,
 )
+from hospo_os.config.loader import require_config_dir, validate_required_configs
 from hospo_os.connectors.xero.oauth import (
     XeroOAuthConfigError,
     XeroOAuthError,
@@ -244,6 +246,20 @@ def _require_mapping(payload: Mapping[str, Any], field: str) -> Mapping[str, Any
     if not isinstance(value, dict):
         raise HTTPException(status_code=400, detail=f"Missing {field}")
     return value
+
+
+def _schema_dir() -> Path:
+    return Path(__file__).resolve().parents[1] / "docs" / "schemas"
+
+
+def _validate_startup_configs() -> None:
+    config_dir = require_config_dir()
+    schema_dir = _schema_dir()
+    validate_required_configs(
+        config_dir=config_dir,
+        tenant_schema_pointer=schema_dir / "tenant_config.schema.latest.json",
+        site_schema_pointer=schema_dir / "site_config.schema.latest.json",
+    )
 
 
 _ROUTER_MESSAGE_KEYS = (
@@ -656,6 +672,7 @@ def create_app(
     xero_oauth_service: XeroOAuthService | None = None,
 ) -> FastAPI:
     _require_persistent_storage()
+    _validate_startup_configs()
     app = FastAPI(title="Hospo-OS", version="0.1.0")
     use_postgres = _use_postgres()
     pg = _get_postgres_client() if use_postgres else None
