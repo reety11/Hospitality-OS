@@ -1,0 +1,357 @@
+{
+  "agents": {
+    "action_hub": {
+      "acknowledgement": {
+        "ack_is_implicit_on_any_update": true,
+        "ack_window_hours": 48,
+        "due_soon_window_days": 7,
+        "enabled": true,
+        "send_ack_notifications": false
+      },
+      "attachments": {
+        "allowed_mime_types": [
+          "image/jpeg",
+          "image/png",
+          "application/pdf",
+          "text/plain"
+        ],
+        "enabled": true,
+        "max_attachments_per_task": 10,
+        "max_total_bytes_per_task": 50000000
+      },
+      "capture": {
+        "email": {
+          "default_confirm_role": "Owner",
+          "enabled": false,
+          "forwarding_address": null,
+          "mode": "first_line_comment",
+          "require_confirmation": true
+        },
+        "meeting_notes": {
+          "enabled": false,
+          "ingestion_mode": "off"
+        },
+        "shift_reports": {
+          "enabled": true,
+          "max_candidates_per_shift_report": 5,
+          "max_followups_chars_per_item": 400,
+          "mode": "candidates_only",
+          "overflow_bucket_id": "ops_overflow",
+          "overflow_candidate_enabled": true,
+          "safety_bypass_enabled": true
+        },
+        "telegram": {
+          "allow_pinning": false,
+          "dm_confirmation": {
+            "draft_expiry_days": 1,
+            "max_open_drafts_per_user": 10,
+            "required": true
+          },
+          "enabled": true,
+          "group_ack": {
+            "enabled": true,
+            "template": "\u2705 picked up \u2014 check DM to confirm."
+          },
+          "mode": "tag_and_command",
+          "task_list": {
+            "max_pages": 20,
+            "page_size": 5
+          }
+        },
+        "whatsapp": {
+          "ambient_capture": {
+            "enabled": true,
+            "max_candidates_per_day_per_site": 40,
+            "min_message_chars": 12,
+            "mode": "candidates_only",
+            "trigger_phrases": [
+              "please",
+              "can you",
+              "could you",
+              "need to",
+              "remember",
+              "don't forget",
+              "urgent",
+              "fix",
+              "broken",
+              "dirty",
+              "dusty",
+              "not working",
+              "sort this"
+            ]
+          },
+          "enabled": true,
+          "explicit_default_severity": "P2",
+          "explicit_prefixes": [
+            "task:",
+            "action:",
+            "todo:"
+          ]
+        }
+      },
+      "config_version": 0.2,
+      "continuous_improvement": {
+        "closure_prompt_enabled": true,
+        "enabled": true,
+        "followup_creation_mode": "candidate",
+        "followup_required_bucket_ids": [
+          "cleanliness",
+          "maintenance"
+        ],
+        "repeat_detection": {
+          "enabled": true,
+          "lookback_days": 90,
+          "min_shared_keywords": 1,
+          "repeat_threshold_count": 3
+        }
+      },
+      "deadlines": {
+        "default_due_hours_by_severity": {
+          "P0": 2,
+          "P1": 24,
+          "P2": 168,
+          "P3": 336
+        }
+      },
+      "enabled": true,
+      "escalation": {
+        "blocked_stale_days": 7,
+        "enabled": true,
+        "overdue_grace_hours_by_severity": {
+          "P0": 0,
+          "P1": 24,
+          "P2": 72,
+          "P3": 168
+        },
+        "role_escalation_chain": {
+          "GM": [
+            "Owner"
+          ],
+          "Head Chef": [
+            "Exec Chef",
+            "Owner"
+          ],
+          "Ops/Area Manager": [
+            "Owner"
+          ]
+        }
+      },
+      "llm": {
+        "digest_summarisation": {
+          "enabled": false,
+          "max_output_tokens": 500,
+          "max_tasks_in_context": 20
+        },
+        "task_breakdown": {
+          "enabled": false,
+          "max_output_tokens": 600
+        },
+        "task_extraction": {
+          "auto_promote": {
+            "enabled": false,
+            "min_model_confidence": 0.9
+          },
+          "enabled": true,
+          "max_calls_per_day_per_tenant": 200,
+          "max_output_tokens": 600,
+          "require_human_confirmation": true
+        }
+      },
+      "prioritisation": {
+        "max_prioritised_open_tasks_per_site": 20
+      },
+      "reminders": {
+        "candidate_triage": {
+          "day_of_week": "mon",
+          "enabled": true,
+          "notify_role": "GM",
+          "time_local": "08:45"
+        },
+        "due_soon_nudges": {
+          "enabled": true,
+          "min_gap_hours_between_nudges_per_task": 72,
+          "send_when_due_within_hours": 72
+        },
+        "weekly_digest": {
+          "day_of_week": "mon",
+          "enabled": true,
+          "include_due_within_days": 7,
+          "max_tasks_in_message": 20,
+          "time_local": "09:00"
+        }
+      },
+      "routing": {
+        "bucket_rules": [
+          {
+            "assigned_role": "GM",
+            "bucket_id": "cleanliness",
+            "default_due_days": 2,
+            "default_severity": "P2",
+            "display_name": "Cleanliness & Standards",
+            "keywords": [
+              "clean",
+              "dirty",
+              "dust",
+              "toilet",
+              "bathroom",
+              "floors",
+              "bins"
+            ]
+          },
+          {
+            "assigned_role": "GM",
+            "bucket_id": "maintenance",
+            "default_due_days": 7,
+            "default_severity": "P2",
+            "display_name": "Maintenance & Repairs",
+            "keywords": [
+              "broken",
+              "leak",
+              "light",
+              "lamp",
+              "fridge",
+              "freezer",
+              "repair",
+              "fix"
+            ]
+          },
+          {
+            "assigned_role": "GM",
+            "bucket_id": "people_training",
+            "default_due_days": 7,
+            "default_severity": "P2",
+            "display_name": "People & Training",
+            "keywords": [
+              "training",
+              "coach",
+              "rota",
+              "schedule",
+              "staffing"
+            ]
+          },
+          {
+            "assigned_role": "GM",
+            "bucket_id": "supplier_procurement",
+            "default_due_days": 7,
+            "default_severity": "P2",
+            "display_name": "Suppliers & Procurement",
+            "keywords": [
+              "supplier",
+              "invoice",
+              "price",
+              "order",
+              "delivery"
+            ]
+          }
+        ],
+        "default_assigned_role": "GM",
+        "triage_owner_role": "GM"
+      }
+    },
+    "cadence_engine": {
+      "config_version": "0.3",
+      "enabled": true,
+      "forecasting": {
+        "approvals": {
+          "approver_roles": [
+            "Owner"
+          ],
+          "require_approval": false
+        },
+        "booking_pace": {
+          "enabled": true,
+          "fallback_mode": "baseline_only",
+          "horizon_days": 14,
+          "min_history_weeks": 6,
+          "pace_lookback_weeks": 12,
+          "snapshot_time_local": "06:00"
+        },
+        "driver_mode": "covers_x_sph",
+        "enabled": true,
+        "granularity": "day_service",
+        "lookback_weeks": 8,
+        "suggestion_use_booking_pace": true,
+        "targets": {
+          "cogs_target_pct_of_sales": null,
+          "labour_target_pct_of_sales": null
+        }
+      },
+      "shift_reports": {
+        "claim_hold_mins": 60,
+        "deadline_time_local": "02:00",
+        "default_modules_selected": [
+          "service_overview",
+          "ops_issues",
+          "boh_quality",
+          "followups_actions"
+        ],
+        "enabled": true,
+        "final_review": {
+          "per_module_rerecord_enabled": true,
+          "per_module_text_edit_enabled": true
+        },
+        "max_modules": 7,
+        "modules_library": [
+          "service_overview",
+          "guest_feedback",
+          "vip_notes",
+          "incidents",
+          "ops_issues",
+          "boh_quality",
+          "stock_86",
+          "labour_notes",
+          "maintenance",
+          "cash_variances",
+          "followups_actions"
+        ],
+        "prompt_offset_mins": 45,
+        "prompt_pin_enabled": true,
+        "reminders": {
+          "deadline_minus_mins_dm_to_gm": 60,
+          "enable_dm_nudges": true,
+          "max_nudges_per_report": 3
+        },
+        "require_followups_module": true,
+        "rewrite": {
+          "enabled": true,
+          "max_output_tokens": 200
+        },
+        "template_mode": "single",
+        "voice": {
+          "allow_rerecord": true,
+          "daily_audio_seconds_cap": 1800,
+          "enabled": true,
+          "max_rerecords_per_module": 1,
+          "max_single_clip_seconds": 60,
+          "per_report_audio_seconds_cap": 600,
+          "stt_provider": "faster_whisper_cloudrun",
+          "stt_timeout_seconds": 60
+        }
+      },
+      "weekly_review": {
+        "approvals": {
+          "approver_roles": [
+            "Owner"
+          ],
+          "require_approval": false
+        },
+        "enabled": true,
+        "reviewer_roles": [
+          "Owner"
+        ],
+        "schedule": {
+          "day_of_week": "mon",
+          "time_local": "09:00"
+        },
+        "variance_thresholds": {
+          "covers_pct": 0.05,
+          "labour_pct_points": 5,
+          "sales_pct": 0.05,
+          "sph_pct": 0.05
+        }
+      }
+    }
+  },
+  "config_version": "0.9",
+  "tenant_id": "JD_demo"
+}

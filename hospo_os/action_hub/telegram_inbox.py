@@ -707,6 +707,22 @@ class TelegramInboxService:
             if not candidate or not _candidate_visible_to_actor(candidate, binding, actor_id):
                 self._telegram.send_message(chat_id=actor_id, text="Candidate not found.")
                 return {"status": "not_found", "candidate_id": item_id}
+            triage_role = self._resolve_triage_role(tenant_id, candidate.site_id)
+            if not triage_role or not _binding_has_role(binding, triage_role):
+                self._telegram.send_message(
+                    chat_id=actor_id,
+                    text="You are not permitted to triage candidates.",
+                )
+                self._log_audit(
+                    tenant_id=tenant_id,
+                    site_id=candidate.site_id,
+                    actor_id=actor_id,
+                    action="inbox_triage_open",
+                    status="denied",
+                    message="Actor not triage owner",
+                    payload={"candidate_id": candidate.candidate_id},
+                )
+                return {"status": "denied", "candidate_id": candidate.candidate_id}
             text = builder.prepare(build_candidate_detail(candidate))
             buttons = build_triage_action_buttons(candidate.candidate_id)
             buttons.append(back_button)
