@@ -84,3 +84,35 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Command routing precedence can avoid stale session captures.
   - Inbox review assertions should explicitly guard against legacy surface text.
 ---
+## [2026-02-03 00:58:10 +0000] - US-004: Enable triage actions from Inbox Review detail view
+Thread: 
+Run: 20260203-002129-1533 (iteration 3)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-002129-1533-iter-3.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-002129-1533-iter-3.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: e733bec feat(inbox): gate triage detail actions
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - .agents/tasks/prd-action-hub-final.json
+  - .ralph/activity.log
+  - config/site_config_Town_demo.json
+  - config/tenant_config.json
+  - hospo_os/action_hub/telegram_inbox.py
+  - services/stt_faster_whisper/Dockerfile
+  - services/stt_faster_whisper/main.py
+  - services/stt_faster_whisper/requirements.txt
+  - .ralph/progress.md
+- What was implemented
+  - Guarded Inbox Review triage detail access to require triage role and audit denial attempts.
+  - Kept triage detail actions available for triage owners with existing Accept/Merge/Dismiss flow.
+  - Sorted STT service imports to satisfy validation.
+- **Learnings for future iterations:**
+  - Inbox review detail opens should enforce triage role checks in addition to list gating.
+  - validate.sh will lint newly added service files; ensure import order matches ruff/isort.
+  - Dev-browser server needs a persistent background process before running UI checks.
+---
