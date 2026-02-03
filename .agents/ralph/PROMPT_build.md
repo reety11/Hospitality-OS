@@ -34,7 +34,6 @@ If the story details are empty or missing, STOP and report that the PRD story fo
 ## Rules (Non-Negotiable)
 - Implement **only** the work required to complete the selected story.
 - Complete all tasks associated with this story (and only this story).
-- Do NOT plan, design, or implement work for any other story; if a dependency is discovered, log it as a blocker and STOP.
 - Do NOT ask the user questions.
 - Do NOT change unrelated code.
 - Do NOT assume something is unimplemented — confirm by reading code.

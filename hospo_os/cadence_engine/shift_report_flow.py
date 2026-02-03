@@ -26,6 +26,7 @@ from hospo_os.cadence_engine.voice_transcription import (
     TranscriptionService,
 )
 from hospo_os.event_log import EventLogEntry, EventLogStore
+from hospo_os.llm.gemini import LlmClient, LlmClientError
 from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
 
 CLAIM_CALLBACK_PREFIX = "shift_report_claim"
@@ -46,6 +47,7 @@ SECTION_STATUS_SUBMITTED = "submitted"
 SECTION_STATUS_MISSING = "missing"
 
 DEFAULT_CLAIM_HOLD_MINS = 60
+DEFAULT_REWRITE_MAX_OUTPUT_TOKENS = 200
 SUMMARY_CHAT_PURPOSES = (
     "shift_report_summary",
     "shift_reports_summary",
@@ -310,6 +312,7 @@ class ShiftReportFlowService:
         metrics_provider: ShiftReportMetricsProvider | None = None,
         transcription_service: TranscriptionService | None = None,
         event_store: EventLogStore | None = None,
+        llm_client: LlmClient | None = None,
     ) -> None:
         self._report_store = report_store
         self._section_store = section_store
@@ -322,6 +325,7 @@ class ShiftReportFlowService:
         self._metrics_provider = metrics_provider
         self._transcription_service = transcription_service
         self._event_store = event_store
+        self._llm_client = llm_client
 
     def handle_claim_callback(
         self,
@@ -353,108 +357,121 @@ class ShiftReportFlowService:
             self._send_dm(actor_id, "You're not assigned to this site.")
             return {"status": "denied", "reason": "site_scope"}
 
-        now_utc = _ensure_utc(now)
-        shift_report_id = build_shift_report_id(
-            resolved_site,
-            claim.service_date,
-            claim.service_name,
-        )
-        template_mode = self._resolve_template_mode(tenant_id, resolved_site)
+        try:
+            now_utc = _ensure_utc(now)
+            shift_report_id = build_shift_report_id(
+                resolved_site,
+                claim.service_date,
+                claim.service_name,
+            )
+            template_mode = self._resolve_template_mode(tenant_id, resolved_site)
 
-        report = self._report_store.get(tenant_id, shift_report_id)
-        if report and report.submitted_at:
-            self._send_dm(actor_id, "This shift report has already been submitted.")
-            return {"status": "already_submitted", "shift_report_id": shift_report_id}
-        if not report:
-            report = ShiftReportInstance(
+            report = self._report_store.get(tenant_id, shift_report_id)
+            if report and report.submitted_at:
+                self._send_dm(actor_id, "This shift report has already been submitted.")
+                return {"status": "already_submitted", "shift_report_id": shift_report_id}
+            if not report:
+                report = ShiftReportInstance(
+                    tenant_id=tenant_id,
+                    shift_report_id=shift_report_id,
+                    site_id=resolved_site,
+                    service_date=claim.service_date,
+                    service_name=claim.service_name,
+                    template_mode=template_mode,
+                    status=REPORT_STATUS_CLAIMED,
+                    created_at=now_utc,
+                    created_by_user_id=binding.hospo_user_id,
+                    submitted_at=None,
+                )
+                self._report_store.create(report)
+            elif report.created_by_user_id is None:
+                report = ShiftReportInstance(
+                    tenant_id=report.tenant_id,
+                    shift_report_id=report.shift_report_id,
+                    site_id=report.site_id,
+                    service_date=report.service_date,
+                    service_name=report.service_name,
+                    template_mode=report.template_mode,
+                    status=report.status,
+                    created_at=report.created_at,
+                    created_by_user_id=binding.hospo_user_id,
+                    submitted_at=report.submitted_at,
+                    module_answers_json=report.module_answers_json,
+                    followups_text=report.followups_text,
+                    evidence_bundle_json=report.evidence_bundle_json,
+                )
+                self._report_store.update(report)
+
+            section_id = claim.section_type
+            existing_section = self._section_store.get(tenant_id, shift_report_id, section_id)
+            if existing_section:
+                if existing_section.status == SECTION_STATUS_SUBMITTED:
+                    self._send_dm(actor_id, "This section has already been submitted.")
+                    return {"status": "already_submitted", "shift_report_id": shift_report_id}
+                if existing_section.claimed_by_user_id and (
+                    existing_section.claimed_by_user_id != binding.hospo_user_id
+                ):
+                    if _is_claim_expired(existing_section, now_utc):
+                        existing_section = self._reopen_section_claim(existing_section, now_utc)
+                    else:
+                        self._send_dm(actor_id, "This section is already claimed.")
+                        return {"status": "claimed_by_other", "shift_report_id": shift_report_id}
+                if existing_section.claimed_by_user_id == binding.hospo_user_id:
+                    self._ensure_session(actor_id, tenant_id, shift_report_id, section_id, now_utc)
+                    self._send_dm(actor_id, _claim_dm_text(report, claim.section_type))
+                    return {"status": "already_claimed", "shift_report_id": shift_report_id}
+
+            claim_hold_mins = self._resolve_claim_hold_mins(tenant_id, resolved_site)
+            section = ShiftReportSection(
                 tenant_id=tenant_id,
                 shift_report_id=shift_report_id,
-                site_id=resolved_site,
-                service_date=claim.service_date,
-                service_name=claim.service_name,
-                template_mode=template_mode,
-                status=REPORT_STATUS_CLAIMED,
-                created_at=now_utc,
-                created_by_user_id=binding.hospo_user_id,
+                section_id=section_id,
+                section_type=claim.section_type,
+                status=SECTION_STATUS_CLAIMED,
+                claimed_by_user_id=binding.hospo_user_id,
+                claimed_at=now_utc,
+                started_at=None,
                 submitted_at=None,
+                module_answers_json=None,
+                followups_text=None,
+                audio_refs_json=None,
+                prompt_chat_id=chat_id,
+                claim_hold_mins=claim_hold_mins,
+                claim_hold_notified_at=None,
             )
-            self._report_store.create(report)
-        elif report.created_by_user_id is None:
-            report = ShiftReportInstance(
-                tenant_id=report.tenant_id,
-                shift_report_id=report.shift_report_id,
-                site_id=report.site_id,
-                service_date=report.service_date,
-                service_name=report.service_name,
-                template_mode=report.template_mode,
-                status=report.status,
-                created_at=report.created_at,
-                created_by_user_id=binding.hospo_user_id,
-                submitted_at=report.submitted_at,
-                module_answers_json=report.module_answers_json,
-                followups_text=report.followups_text,
-                evidence_bundle_json=report.evidence_bundle_json,
+            if existing_section:
+                self._section_store.update(section)
+            else:
+                self._section_store.create(section)
+
+            self._ensure_session(actor_id, tenant_id, shift_report_id, section_id, now_utc)
+            self._send_dm(actor_id, _claim_dm_text(report, claim.section_type))
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=resolved_site,
+                actor_id=binding.hospo_user_id,
+                action="shift_report_claimed",
+                status="success",
+                message=None,
+                payload={
+                    "shift_report_id": shift_report_id,
+                    "section_type": claim.section_type,
+                    "chat_id": chat_id,
+                },
             )
-            self._report_store.update(report)
-
-        section_id = claim.section_type
-        existing_section = self._section_store.get(tenant_id, shift_report_id, section_id)
-        if existing_section:
-            if existing_section.status == SECTION_STATUS_SUBMITTED:
-                self._send_dm(actor_id, "This section has already been submitted.")
-                return {"status": "already_submitted", "shift_report_id": shift_report_id}
-            if existing_section.claimed_by_user_id and (
-                existing_section.claimed_by_user_id != binding.hospo_user_id
-            ):
-                if _is_claim_expired(existing_section, now_utc):
-                    existing_section = self._reopen_section_claim(existing_section, now_utc)
-                else:
-                    self._send_dm(actor_id, "This section is already claimed.")
-                    return {"status": "claimed_by_other", "shift_report_id": shift_report_id}
-            if existing_section.claimed_by_user_id == binding.hospo_user_id:
-                self._ensure_session(actor_id, tenant_id, shift_report_id, section_id, now_utc)
-                self._send_dm(actor_id, _claim_dm_text(report, claim.section_type))
-                return {"status": "already_claimed", "shift_report_id": shift_report_id}
-
-        claim_hold_mins = self._resolve_claim_hold_mins(tenant_id, resolved_site)
-        section = ShiftReportSection(
-            tenant_id=tenant_id,
-            shift_report_id=shift_report_id,
-            section_id=section_id,
-            section_type=claim.section_type,
-            status=SECTION_STATUS_CLAIMED,
-            claimed_by_user_id=binding.hospo_user_id,
-            claimed_at=now_utc,
-            started_at=None,
-            submitted_at=None,
-            module_answers_json=None,
-            followups_text=None,
-            audio_refs_json=None,
-            prompt_chat_id=chat_id,
-            claim_hold_mins=claim_hold_mins,
-            claim_hold_notified_at=None,
-        )
-        if existing_section:
-            self._section_store.update(section)
-        else:
-            self._section_store.create(section)
-
-        self._ensure_session(actor_id, tenant_id, shift_report_id, section_id, now_utc)
-        self._send_dm(actor_id, _claim_dm_text(report, claim.section_type))
-        self._log_audit(
-            tenant_id=tenant_id,
-            site_id=resolved_site,
-            actor_id=binding.hospo_user_id,
-            action="shift_report_claimed",
-            status="success",
-            message=None,
-            payload={
-                "shift_report_id": shift_report_id,
-                "section_type": claim.section_type,
-                "chat_id": chat_id,
-            },
-        )
-        return {"status": "claimed", "shift_report_id": shift_report_id}
+            return {"status": "claimed", "shift_report_id": shift_report_id}
+        except Exception:
+            self._send_dm(actor_id, "Something went wrong claiming the report. Please retry.")
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=resolved_site,
+                actor_id=binding.hospo_user_id,
+                action="shift_report_claim_failed",
+                status="error",
+                message="exception",
+                payload={"section_type": claim.section_type},
+            )
+            return {"status": "error", "reason": "exception"}
 
     def handle_dm_message(
         self,
@@ -660,10 +677,22 @@ class ShiftReportFlowService:
         updated_answer["transcription_error"] = error
         updated_answer["transcription_completed_at"] = now_utc.isoformat()
         if status == TRANSCRIPTION_STATUS_COMPLETED and transcript:
-            updated_answer["response_text"] = transcript
+            response_type = str(updated_answer.get("response_type") or "text")
+            response_text_raw = transcript
+            rewrite_settings = self._resolve_rewrite_settings(tenant_id, report.site_id)
+            response_text, rewrite_meta = self._rewrite_response_text(
+                tenant_id=tenant_id,
+                site_id=report.site_id,
+                response_text=response_text_raw,
+                response_type=response_type,
+                settings=rewrite_settings,
+            )
+            updated_answer["response_text_raw"] = response_text_raw
+            updated_answer["response_text"] = response_text
+            updated_answer["rewrite"] = rewrite_meta
             updated_answer["transcription_text"] = transcript
-            if updated_answer.get("response_type") == "actions":
-                updated_answer["bullets"] = _parse_followup_bullets(transcript)
+            if response_type == "actions":
+                updated_answer["bullets"] = _parse_followup_bullets(response_text)
         audio_refs = _normalise_audio_refs(section.audio_refs_json)
         audio_ref = audio_refs.get(module_id)
         if isinstance(audio_ref, Mapping):
@@ -868,12 +897,28 @@ class ShiftReportFlowService:
             return {"status": "denied", "reason": "not_owner"}
 
         now_utc = _ensure_utc(now)
-        return self._submit_section(
-            report=report,
-            section=section,
-            actor_id=binding.hospo_user_id,
-            now=now_utc,
-        )
+        try:
+            return self._submit_section(
+                report=report,
+                section=section,
+                actor_id=binding.hospo_user_id,
+                now=now_utc,
+            )
+        except Exception:
+            self._send_dm(actor_id, "Something went wrong submitting the report. Please retry.")
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=report.site_id,
+                actor_id=binding.hospo_user_id,
+                action="shift_report_submit_failed",
+                status="error",
+                message="exception",
+                payload={
+                    "shift_report_id": report.shift_report_id,
+                    "section_id": section.section_id,
+                },
+            )
+            return {"status": "error", "reason": "exception"}
 
     def finalize_partial_submission(
         self,
@@ -1017,14 +1062,25 @@ class ShiftReportFlowService:
                 "module_id": template.module_id,
             }
 
+        response_text_raw = response_text
+        rewrite_settings = self._resolve_rewrite_settings(report.tenant_id, report.site_id)
+        response_text, rewrite_meta = self._rewrite_response_text(
+            tenant_id=report.tenant_id,
+            site_id=report.site_id,
+            response_text=response_text,
+            response_type=template.response_type,
+            settings=rewrite_settings,
+        )
         metrics_snapshot = self._resolve_metrics_snapshot(report, template)
         answer = _build_module_answer(
             template=template,
             response_text=response_text,
+            response_text_raw=response_text_raw,
             attachment_gcs_uris=attachment_gcs_uris,
             metrics_snapshot=metrics_snapshot,
             now=now,
             response_mode=TEXT_RESPONSE_MODE,
+            rewrite_meta=rewrite_meta,
         )
         existing_answers = _normalise_module_answers(section.module_answers_json)
         existing_answer = existing_answers.get(template.module_id)
@@ -1775,6 +1831,73 @@ class ShiftReportFlowService:
             "max_single_clip_seconds": max(max_single_clip, 1),
         }
 
+    def _resolve_rewrite_settings(self, tenant_id: str, site_id: str) -> dict[str, Any]:
+        defaults = {
+            "enabled": False,
+            "max_output_tokens": DEFAULT_REWRITE_MAX_OUTPUT_TOKENS,
+        }
+        try:
+            config = self._cadence_config_provider(tenant_id, site_id)
+        except Exception:
+            return defaults
+        shift_reports = config.get("shift_reports") if isinstance(config, Mapping) else None
+        rewrite = shift_reports.get("rewrite") if isinstance(shift_reports, Mapping) else None
+        if not isinstance(rewrite, Mapping):
+            return defaults
+        enabled = bool(rewrite.get("enabled", defaults["enabled"]))
+        max_output_tokens = _safe_int(
+            rewrite.get("max_output_tokens"),
+            defaults["max_output_tokens"],
+        )
+        return {
+            "enabled": enabled,
+            "max_output_tokens": max(max_output_tokens, 1),
+        }
+
+    def _rewrite_response_text(
+        self,
+        *,
+        tenant_id: str,
+        site_id: str,
+        response_text: str,
+        response_type: str,
+        settings: Mapping[str, Any],
+    ) -> tuple[str, dict[str, Any]]:
+        if not settings.get("enabled", False):
+            return response_text, {"status": "disabled"}
+        if not self._llm_client:
+            return response_text, {"status": "missing_client"}
+        prompt = _build_rewrite_prompt(response_text, response_type)
+        try:
+            llm_response = self._llm_client.generate(
+                prompt,
+                max_output_tokens=_safe_int(
+                    settings.get("max_output_tokens"),
+                    DEFAULT_REWRITE_MAX_OUTPUT_TOKENS,
+                ),
+            )
+        except LlmClientError as exc:
+            return response_text, {"status": "error", "error": str(exc)}
+        rewritten = llm_response.output_text.strip()
+        if not rewritten:
+            return response_text, {"status": "empty", "model": llm_response.model}
+        if response_type == "actions" and not _parse_followup_bullets(rewritten):
+            return response_text, {
+                "status": "fallback",
+                "model": llm_response.model,
+                "error": "no_actions_parsed",
+            }
+        usage = llm_response.usage
+        return rewritten, {
+            "status": "rewritten",
+            "model": llm_response.model,
+            "usage": {
+                "prompt_tokens": usage.prompt_tokens,
+                "completion_tokens": usage.completion_tokens,
+                "total_tokens": usage.total_tokens,
+            },
+        }
+
     def _reopen_section_claim(
         self,
         section: ShiftReportSection,
@@ -2468,12 +2591,14 @@ def _build_module_answer(
     *,
     template: ShiftReportModuleTemplate,
     response_text: str,
+    response_text_raw: str | None = None,
     attachment_gcs_uris: list[str],
     metrics_snapshot: ShiftReportMetricsSnapshot | None,
     now: datetime,
     response_mode: str = TEXT_RESPONSE_MODE,
     voice_gcs_uri: str | None = None,
     transcription: Mapping[str, Any] | None = None,
+    rewrite_meta: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     answer: dict[str, Any] = {
         "module_id": template.module_id,
@@ -2483,6 +2608,10 @@ def _build_module_answer(
         "entered_at": now.isoformat(),
         "response_mode": response_mode,
     }
+    if response_text_raw is not None:
+        answer["response_text_raw"] = response_text_raw
+    if rewrite_meta is not None:
+        answer["rewrite"] = dict(rewrite_meta)
     if response_mode == VOICE_RESPONSE_MODE and voice_gcs_uri:
         answer["audio_gcs_uri"] = voice_gcs_uri
         if transcription:
@@ -2503,6 +2632,21 @@ def _build_module_answer(
         )
         answer["metrics"] = snapshot.as_dict()
     return answer
+
+
+def _build_rewrite_prompt(response_text: str, response_type: str) -> str:
+    response_type = response_type.strip().lower() or "text"
+    instructions = [
+        "Rewrite the shift report response in clear, concise English.",
+        "Do not add or remove facts. Preserve numbers, dates, and names.",
+        "Keep the meaning the same. If it is already clear, keep it mostly unchanged.",
+    ]
+    if response_type == "actions":
+        instructions.append(
+            "Output one action per line. No extra commentary. Keep actions in the same order.",
+        )
+    prompt = "\n".join(instructions)
+    return f"{prompt}\n\nResponse type: {response_type}\nOriginal response:\n{response_text}"
 
 
 def _parse_followup_bullets(text: str) -> list[str]:

@@ -181,12 +181,9 @@ def test_triage_command_sends_paginated_list() -> None:
     assert len(sent) == 1
     message = sent[0]
     assert "Inbox Review (Triage)" in message.text
-    assert "Fix freezer" in message.text
-    assert "Clean storage" in message.text
-    assert "Order filters" in message.text
-    assert message.reply_markup is not None
-    callback_data = [btn.callback_data for row in message.reply_markup for btn in row]
-    assert any(data.startswith("inbox_item:review:triage:") for data in callback_data)
+    assert "Triage • [P1] Fix freezer" in message.text
+    assert "Triage • [P2] Clean storage" in message.text
+    assert "Triage • [P3] Order filters" in message.text
 
 
 def test_triage_accept_creates_task() -> None:

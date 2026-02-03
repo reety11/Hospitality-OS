@@ -231,8 +231,8 @@ def test_drafts_command_filters_review_items() -> None:
     message = sent[0]
     assert "Inbox Review (Drafts)" in message.text
     assert "Draft • Fix signage" in message.text
-    assert "Triage" not in message.text
-    assert "Reassign" not in message.text
+    assert "Triage •" not in message.text
+    assert "Reassign •" not in message.text
 
 
 def test_drafts_command_hides_expired_drafts() -> None:
@@ -293,5 +293,36 @@ def test_drafts_command_hides_expired_drafts() -> None:
     sent = telegram_client.list_sent()
     assert len(sent) == 1
     message = sent[0]
+    assert "Inbox Review (Drafts)" in message.text
     assert "Draft • Active draft" in message.text
-    assert "Draft • Expired draft" not in message.text
+    assert "Expired draft" not in message.text
+
+
+def test_triage_command_non_triage_role_shows_empty_review() -> None:
+    handler, _draft_store, candidate_store, _task_store, telegram_client, identity = (
+        _build_handler()
+    )
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-1",
+        roles=("Ops",),
+        site_ids=("site-1",),
+    )
+    candidate_store.create(_make_candidate("cand-1", title="Clean fridge", severity="P1"))
+
+    update = _telegram_update(730, 1, text="/triage", chat_id=42, from_id=42)
+    handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=update,
+        secret_token="secret",
+    )
+
+    sent = telegram_client.list_sent()
+    assert len(sent) == 1
+    message = sent[0]
+    assert "Inbox Review (Triage)" in message.text
+    assert "No items to review." in message.text
+    assert "Triage •" not in message.text

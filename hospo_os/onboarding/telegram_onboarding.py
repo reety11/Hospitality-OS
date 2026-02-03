@@ -382,6 +382,12 @@ class TelegramOnboardingService:
             },
         )
         invite_results = self._send_group_invites(binding=binding, chat_id=chat_id)
+        if not invite_results:
+            sites = ", ".join(binding.site_ids) if binding.site_ids else "your site"
+            self._telegram.send_message(
+                chat_id=chat_id or binding.telegram_user_id,
+                text=f"You're onboarded for {sites}.",
+            )
         return {
             "status": "onboarded",
             "telegram_user_id": binding.telegram_user_id,

@@ -37,6 +37,8 @@ ALERTS_PAGE_ACTION = "alerts_page"
 ALERT_OPEN_ACTION = "alert_open"
 ALERT_BACK_ACTION = "alert_back"
 ALERT_CREATE_TASK_ACTION = "alert_create_task"
+HOME_CREATE_TASK_ACTION = "home_create_task"
+HOME_HELP_ACTION = "home_help"
 ALERT_SNOOZE_ACTION = "alert_snooze"
 ALERT_DISMISS_ACTION = "alert_dismiss"
 ALERT_ASSIGN_ACTION = "alert_assign"
@@ -129,6 +131,29 @@ class HomePanelState:
     updated_at: datetime
 
 
+@dataclass(frozen=True)
+class CreateTaskSession:
+    tenant_id: str
+    actor_id: str
+    site_id: str | None
+    started_at: datetime
+
+
+class CreateTaskSessionStore:
+    def __init__(self) -> None:
+        self._sessions: dict[tuple[str, str], CreateTaskSession] = {}
+
+    def start(self, session: CreateTaskSession) -> CreateTaskSession:
+        self._sessions[(session.tenant_id, session.actor_id)] = session
+        return session
+
+    def peek(self, tenant_id: str, actor_id: str) -> CreateTaskSession | None:
+        return self._sessions.get((tenant_id, actor_id))
+
+    def consume(self, tenant_id: str, actor_id: str) -> CreateTaskSession | None:
+        return self._sessions.pop((tenant_id, actor_id), None)
+
+
 class HomePanelStore:
     def __init__(self) -> None:
         self._states: dict[tuple[str, str], HomePanelState] = {}
@@ -151,6 +176,7 @@ class TelegramHomePanelService:
         audit_log: AuditLogStore,
         policy_provider: AlertPolicyProvider | None,
         state_store: HomePanelStore,
+        create_task_sessions: CreateTaskSessionStore | None = None,
     ) -> None:
         self._alert_store = alert_store
         self._telegram = telegram_client
@@ -158,6 +184,7 @@ class TelegramHomePanelService:
         self._audit_log = audit_log
         self._policy_provider = policy_provider
         self._state_store = state_store
+        self._create_task_sessions = create_task_sessions
 
     def send_home_panel(
         self,
@@ -191,7 +218,7 @@ class TelegramHomePanelService:
         alerts = _list_alerts_for_binding(self._alert_store.list_all(), tenant_id, binding)
         badge = 0 if not settings.enabled else _badge_count(alerts, actor_id, settings)
         text = build_home_panel_text(badge)
-        buttons = build_home_panel_buttons(badge)
+        buttons = build_home_panel_buttons(badge, can_create_task=_can_create_task(binding))
         existing = self._state_store.get(tenant_id, actor_id)
         now = datetime.now(timezone.utc)
         if existing:
@@ -210,6 +237,7 @@ class TelegramHomePanelService:
                     updated_at=now,
                 )
             )
+            self._pin_home_panel(existing.chat_id, existing.message_id)
         else:
             message = self._telegram.send_message(
                 chat_id=chat_id,
@@ -225,6 +253,7 @@ class TelegramHomePanelService:
                     updated_at=now,
                 )
             )
+            self._pin_home_panel(chat_id, message.message_id)
         self._log_audit(
             tenant_id=tenant_id,
             site_id=resolved_site_id,
@@ -235,6 +264,88 @@ class TelegramHomePanelService:
             payload={"badge_count": badge},
         )
         return {"status": "sent", "badge_count": badge}
+
+    def handle_callback(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str | None,
+        chat_id: str | None,
+        message_id: str | None,
+        callback_data: str,
+        site_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        if not actor_id:
+            return None
+        action = callback_data.split(":", 1)[0]
+        if action not in {HOME_CREATE_TASK_ACTION, HOME_HELP_ACTION}:
+            return None
+        binding = self._resolve_binding(tenant_id, actor_id)
+        if not binding:
+            self._telegram.send_message(
+                chat_id=actor_id,
+                text="Please complete onboarding before using Action Hub.",
+            )
+            return {"status": "denied", "reason": "unbound_user"}
+        resolved_site_id = site_id or _default_site(binding)
+        if action == HOME_HELP_ACTION:
+            self._send_help(actor_id)
+            self._log_audit(
+                tenant_id=tenant_id,
+                site_id=resolved_site_id,
+                actor_id=actor_id,
+                action="home_panel_help",
+                status="success",
+                message=None,
+                payload={},
+            )
+            return {"status": "help_sent"}
+        if not _can_create_task(binding):
+            self._telegram.send_message(
+                chat_id=actor_id,
+                text="Only managers can create tasks.",
+            )
+            return {"status": "denied", "reason": "role"}
+        if self._create_task_sessions is None:
+            return {"status": "ignored", "reason": "no_session_store"}
+        self._create_task_sessions.start(
+            CreateTaskSession(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                site_id=resolved_site_id,
+                started_at=datetime.now(timezone.utc),
+            )
+        )
+        self._telegram.send_message(
+            chat_id=actor_id,
+            text="Send the task details in one message. I'll create a draft for confirmation.",
+        )
+        self._log_audit(
+            tenant_id=tenant_id,
+            site_id=resolved_site_id,
+            actor_id=actor_id,
+            action="home_panel_create_task",
+            status="prompted",
+            message=None,
+            payload={},
+        )
+        return {"status": "prompted"}
+
+    def _send_help(self, actor_id: str) -> None:
+        lines = [
+            "Action Hub Help",
+            "- Use the Home Panel buttons to open To-Do or Inbox.",
+            "- Inbox has Review and Alerts tabs.",
+            "- To create a task, tap Create Task and reply with the details.",
+            "- Use /inbox or /mytasks if you prefer commands.",
+        ]
+        self._telegram.send_message(chat_id=actor_id, text="\n".join(lines))
+
+    def _pin_home_panel(self, chat_id: str, message_id: str) -> None:
+        try:
+            self._telegram.pin_message(chat_id=chat_id, message_id=message_id)
+        except Exception:
+            return
 
     def _resolve_binding(self, tenant_id: str, actor_id: str) -> UserBinding | None:
         try:
@@ -1064,9 +1175,11 @@ def build_home_panel_text(alert_badge_count: int) -> str:
     )
 
 
-def build_home_panel_buttons(alert_badge_count: int) -> list[list[TelegramInlineButton]]:
+def build_home_panel_buttons(
+    alert_badge_count: int, *, can_create_task: bool
+) -> list[list[TelegramInlineButton]]:
     label = f"Inbox ({alert_badge_count})"
-    return [
+    rows: list[list[TelegramInlineButton]] = [
         [
             TelegramInlineButton(text="To-Do", callback_data=TASKS_OPEN_ACTION),
             TelegramInlineButton(
@@ -1075,6 +1188,22 @@ def build_home_panel_buttons(alert_badge_count: int) -> list[list[TelegramInline
             ),
         ],
     ]
+    extras: list[TelegramInlineButton] = []
+    if can_create_task:
+        extras.append(
+            TelegramInlineButton(text="Create Task", callback_data=HOME_CREATE_TASK_ACTION)
+        )
+    extras.append(TelegramInlineButton(text="Help", callback_data=HOME_HELP_ACTION))
+    if extras:
+        rows.append(extras)
+    return rows
+
+
+def _can_create_task(binding: UserBinding) -> bool:
+    roles = {role.strip().lower() for role in binding.roles or []}
+    if not roles:
+        return True
+    return bool(roles & {"owner", "gm", "ops_director", "finance", "manager"})
 
 
 def alert_list_settings_from_policy(policy: Mapping[str, Any]) -> AlertListSettings:

@@ -272,61 +272,69 @@ class WeeklyReviewFlowService:
         if session.module_index >= len(templates):
             return {"status": "ignored", "reason": "completed"}
 
-        template = templates[session.module_index]
-        response_text = text.strip()
-        now_utc = now or datetime.now(timezone.utc)
-        answer = {
-            "module_id": template.module_id,
-            "title": template.title,
-            "response_type": template.response_type,
-            "response_text": response_text,
-            "attachments": list(attachment_gcs_uris or []) if template.allow_attachments else [],
-            "entered_at": now_utc.isoformat(),
-        }
-        if template.response_type == "actions":
-            answer["bullets"] = _parse_followup_bullets(response_text)
+        try:
+            template = templates[session.module_index]
+            response_text = text.strip()
+            now_utc = now or datetime.now(timezone.utc)
+            answer = {
+                "module_id": template.module_id,
+                "title": template.title,
+                "response_type": template.response_type,
+                "response_text": response_text,
+                "attachments": list(attachment_gcs_uris or [])
+                if template.allow_attachments
+                else [],
+                "entered_at": now_utc.isoformat(),
+            }
+            if template.response_type == "actions":
+                answer["bullets"] = _parse_followup_bullets(response_text)
 
-        updated_answers = _normalise_module_answers(session.module_answers_json)
-        updated_answers[template.module_id] = answer
-        updated_session = replace(
-            session,
-            module_index=session.module_index + 1,
-            module_answers_json=updated_answers,
-        )
+            updated_answers = _normalise_module_answers(session.module_answers_json)
+            updated_answers[template.module_id] = answer
+            is_final_module = session.module_index + 1 >= len(templates)
 
-        if updated_session.module_index >= len(templates):
-            self._session_store.consume(tenant_id, actor_id)
-            version = self._submit_review(
-                tenant_id=tenant_id,
-                site_id=session.site_id,
-                reviewer_id=actor_id,
-                week_start_date=session.week_start_date,
-                snapshot_json=session.snapshot_json,
-                commentary_json=updated_answers,
-                now=now_utc,
-            )
-            if self._telegram:
-                self._telegram.send_message(
-                    chat_id=actor_id,
-                    text=(
+            if is_final_module:
+                version = self._submit_review(
+                    tenant_id=tenant_id,
+                    site_id=session.site_id,
+                    reviewer_id=actor_id,
+                    week_start_date=session.week_start_date,
+                    snapshot_json=session.snapshot_json,
+                    commentary_json=updated_answers,
+                    now=now_utc,
+                )
+                self._session_store.consume(tenant_id, actor_id)
+                self._send_dm(
+                    actor_id,
+                    (
                         "Weekly review submitted. Thank you! "
                         f"Version: {version.weekly_review_version_id}"
                     ),
                 )
-            return {
-                "status": "submitted",
-                "weekly_review_version_id": version.weekly_review_version_id,
-            }
+                return {
+                    "status": "submitted",
+                    "weekly_review_version_id": version.weekly_review_version_id,
+                }
 
-        self._session_store.update(updated_session)
-        next_template = templates[updated_session.module_index]
-        if self._telegram:
-            self._telegram.send_message(chat_id=actor_id, text=next_template.question)
-        return {
-            "status": "next_module",
-            "module_id": next_template.module_id,
-            "module_index": updated_session.module_index,
-        }
+            updated_session = replace(
+                session,
+                module_index=session.module_index + 1,
+                module_answers_json=updated_answers,
+            )
+            self._session_store.update(updated_session)
+            next_template = templates[updated_session.module_index]
+            self._send_dm(actor_id, next_template.question)
+            return {
+                "status": "next_module",
+                "module_id": next_template.module_id,
+                "module_index": updated_session.module_index,
+            }
+        except Exception:
+            self._send_dm(
+                actor_id,
+                "Weekly review failed to record. Please resend your last response.",
+            )
+            return {"status": "error"}
 
     def prompt_due_reviews(
         self,
@@ -402,66 +410,73 @@ class WeeklyReviewFlowService:
             )
             if existing_prompt:
                 return {"status": "already_prompted"}
-
-        snapshot = compute_weekly_review_snapshot(
-            tenant_id=tenant_id,
-            site_id=site_id,
-            week_start_date=week_start_date,
-            actuals_store=self._actuals_store,
-            forecast_version_store=self._forecast_version_store,
-            cadence_config=self._safe_cadence_config(tenant_id, site_id),
-            now=now,
-        )
-        snapshot_json = snapshot.as_dict()
-        session = WeeklyReviewSession(
-            tenant_id=tenant_id,
-            actor_id=reviewer.telegram_user_id,
-            site_id=site_id,
-            week_start_date=week_start_date,
-            state="in_progress",
-            started_at=now,
-            module_index=0,
-            module_answers_json={},
-            snapshot_json=snapshot_json,
-        )
-        self._session_store.start(session)
-        prompt_text = _build_prompt_text(snapshot, WEEKLY_REVIEW_MODULES[0])
-        prompt_record = None
-        if self._telegram:
-            outbound = self._telegram.send_message(
-                chat_id=reviewer.telegram_user_id,
-                text=prompt_text,
+        try:
+            snapshot = compute_weekly_review_snapshot(
+                tenant_id=tenant_id,
+                site_id=site_id,
+                week_start_date=week_start_date,
+                actuals_store=self._actuals_store,
+                forecast_version_store=self._forecast_version_store,
+                cadence_config=self._safe_cadence_config(tenant_id, site_id),
+                now=now,
             )
-            if prompt_log_store:
-                prompt_record = CadencePromptRecord(
-                    tenant_id=tenant_id,
-                    prompt_id=str(uuid4()),
-                    site_id=site_id,
-                    prompt_type=PROMPT_TYPE,
-                    channel=PROMPT_CHANNEL,
-                    sent_at=now,
-                    provider_message_id=outbound.message_id,
-                    related_record_id=_prompt_related_record_id(
+            snapshot_json = snapshot.as_dict()
+            session = WeeklyReviewSession(
+                tenant_id=tenant_id,
+                actor_id=reviewer.telegram_user_id,
+                site_id=site_id,
+                week_start_date=week_start_date,
+                state="in_progress",
+                started_at=now,
+                module_index=0,
+                module_answers_json={},
+                snapshot_json=snapshot_json,
+            )
+            self._session_store.start(session)
+            prompt_text = _build_prompt_text(snapshot, WEEKLY_REVIEW_MODULES[0])
+            prompt_record = None
+            if self._telegram:
+                try:
+                    outbound = self._telegram.send_message(
+                        chat_id=reviewer.telegram_user_id,
+                        text=prompt_text,
+                    )
+                except Exception:
+                    self._session_store.consume(tenant_id, reviewer.telegram_user_id)
+                    return {"status": "error", "reason": "send_failed"}
+                if prompt_log_store:
+                    prompt_record = CadencePromptRecord(
+                        tenant_id=tenant_id,
+                        prompt_id=str(uuid4()),
                         site_id=site_id,
-                        week_start_date=week_start_date,
-                        reviewer_id=reviewer.telegram_user_id,
-                    ),
-                    payload_json={
-                        "week_start_date": week_start_date.isoformat(),
-                        "reviewer_id": reviewer.telegram_user_id,
-                        "source": source,
-                        "timezone": _resolve_timezone(
-                            self._safe_effective_config(tenant_id, site_id)
-                        ).key,
-                    },
-                )
-                prompt_log_store.create(prompt_record)
-        return {
-            "status": "prompted",
-            "reviewer_id": reviewer.telegram_user_id,
-            "week_start_date": week_start_date.isoformat(),
-            "prompt_record": prompt_record,
-        }
+                        prompt_type=PROMPT_TYPE,
+                        channel=PROMPT_CHANNEL,
+                        sent_at=now,
+                        provider_message_id=outbound.message_id,
+                        related_record_id=_prompt_related_record_id(
+                            site_id=site_id,
+                            week_start_date=week_start_date,
+                            reviewer_id=reviewer.telegram_user_id,
+                        ),
+                        payload_json={
+                            "week_start_date": week_start_date.isoformat(),
+                            "reviewer_id": reviewer.telegram_user_id,
+                            "source": source,
+                            "timezone": _resolve_timezone(
+                                self._safe_effective_config(tenant_id, site_id)
+                            ).key,
+                        },
+                    )
+                    prompt_log_store.create(prompt_record)
+            return {
+                "status": "prompted",
+                "reviewer_id": reviewer.telegram_user_id,
+                "week_start_date": week_start_date.isoformat(),
+                "prompt_record": prompt_record,
+            }
+        except Exception:
+            self._session_store.consume(tenant_id, reviewer.telegram_user_id)
+            return {"status": "error"}
 
     def _submit_review(
         self,
@@ -569,6 +584,14 @@ class WeeklyReviewFlowService:
         if binding.site_ids:
             return binding.site_ids[0]
         return None
+
+    def _send_dm(self, actor_id: str, text: str) -> None:
+        if not self._telegram:
+            return
+        try:
+            self._telegram.send_message(chat_id=str(actor_id), text=text)
+        except Exception:
+            return
 
     def _safe_cadence_config(self, tenant_id: str, site_id: str) -> Mapping[str, Any]:
         try:

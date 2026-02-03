@@ -15,7 +15,12 @@ from xero_python.identity import IdentityApi
 
 from hospo_os.connectors.xero.retry import call_with_retry
 from hospo_os.onboarding.connectors import CONNECTOR_XERO, ConnectorStatus, ConnectorStatusStore
-from hospo_os.storage.secrets import InMemorySecretManager, SecretManager, SecretRecord
+from hospo_os.storage.secrets import (
+    GcpSecretManager,
+    InMemorySecretManager,
+    SecretManager,
+    SecretRecord,
+)
 
 XERO_AUTH_URL = "https://login.xero.com/identity/connect/authorize"
 DEFAULT_XERO_CLIENT_ID_ENV = "HOSPO_XERO_CLIENT_ID"
@@ -289,10 +294,24 @@ def build_default_xero_oauth_service(
     state_store: XeroOAuthStateStore | None = None,
     settings: XeroOAuthSettings | None = None,
 ) -> XeroOAuthService:
+    resolved_secret_manager = secret_manager
+    if resolved_secret_manager is None:
+        backend = os.environ.get("HOSPO_SECRET_MANAGER_BACKEND", "memory").strip().lower()
+        if backend == "gcp":
+            resolved_secret_manager = GcpSecretManager()
+        elif backend == "memory":
+            if os.environ.get("HOSPO_TELEGRAM_USE_REAL") or os.environ.get("HOSPO_GCS_USE_REAL"):
+                raise RuntimeError(
+                    "Secure secret manager required when using real Telegram/GCS. "
+                    "Set HOSPO_SECRET_MANAGER_BACKEND=gcp."
+                )
+            resolved_secret_manager = InMemorySecretManager()
+        else:
+            raise RuntimeError(f"Unsupported HOSPO_SECRET_MANAGER_BACKEND: {backend}")
     return XeroOAuthService(
         settings=settings or XeroOAuthSettings.from_env(),
         state_store=state_store or InMemoryXeroOAuthStateStore(),
-        secret_manager=secret_manager or InMemorySecretManager(),
+        secret_manager=resolved_secret_manager,
         status_store=connector_status_store,
     )
 

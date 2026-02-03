@@ -1,0 +1,317 @@
+{
+  "version": 1,
+  "project": "Action Hub + Shift Report Demo (Telegram)",
+  "overview": "Finalize Action Hub Telegram UX to match the two-surface model (To-Do + Inbox Review/Alerts) and deliver a demo-ready shift report flow with voice capture, confirm/re-record, async transcription, LLM structuring, and structured storage.",
+  "goals": [
+    "Ensure /todo, /drafts, /triage command aliases map into the two-surface UX",
+    "Keep Inbox Review as the single decision queue (drafts + candidates + reassign requests)",
+    "Ensure triage accept/merge/dismiss actions work inside Inbox detail view",
+    "Keep DM free-text ignored unless in a prompted flow",
+    "Enable a demo shift report flow that can be started in Telegram and completed with voice notes",
+    "Add confirm/re-record before sending audio to STT",
+    "Transcribe answers asynchronously while next question is being answered",
+    "Rewrite transcripts with gpt-5-nano into structured, clean text",
+    "Persist shift report data in structured stores for client demo",
+    "Provide a final review/submit step that shows captured answers"
+  ],
+  "nonGoals": [
+    "No new Action Hub features beyond Telegram UX wiring",
+    "No changes to alert generation logic",
+    "No full production-grade STT scaling or cost optimizations",
+    "No redesign of shift report module library or cadence scheduling",
+    "No new UI surfaces outside Telegram"
+  ],
+  "successMetrics": [
+    "Operator can use /todo, /drafts, /triage and see correct Inbox/To-Do views",
+    "Inbox Review shows drafts + triage candidates + reassign requests in one queue",
+    "Triage actions from Inbox work end-to-end",
+    "Shift report can be started, completed with voice notes, reviewed, and stored in Postgres",
+    "Voice answers support confirm/re-record and async transcription",
+    "LLM structured output is shown in review",
+    "./scripts/validate.sh passes"
+  ],
+  "openQuestions": [],
+  "stack": {
+    "framework": "FastAPI (Python)",
+    "hosting": "Existing repo runtime",
+    "database": "Postgres (existing stores)",
+    "auth": "Telegram identity bindings",
+    "stt": "faster-whisper (CTranslate2) service",
+    "llm": "OpenAI gpt-5-nano"
+  },
+  "routes": [
+    {
+      "path": "/telegram/webhook",
+      "name": "Action Hub Telegram webhook",
+      "purpose": "Process Telegram updates"
+    }
+  ],
+  "uiNotes": [
+    "Two primary surfaces only: To-Do and Inbox",
+    "Inbox has Review and Alerts tabs; Review is unified queue",
+    "Aliases /drafts and /triage open Inbox->Review with filter applied",
+    "Use TelegramMessageBuilder for all messages",
+    "Shift report flow supports voice note answers with confirm/re-record",
+    "Transcription runs after confirmation while next question is asked",
+    "Final review step shows structured answers before submit"
+  ],
+  "dataModel": [
+    {
+      "entity": "Task",
+      "fields": [
+        "task_id",
+        "assigned_role",
+        "assigned_to_provider_user_id",
+        "status"
+      ]
+    },
+    {
+      "entity": "TaskDraft",
+      "fields": [
+        "draft_id",
+        "status",
+        "created_by_provider_user_id"
+      ]
+    },
+    {
+      "entity": "Candidate",
+      "fields": [
+        "candidate_id",
+        "status",
+        "triage_owner_role"
+      ]
+    },
+    {
+      "entity": "ShiftReport",
+      "fields": [
+        "shift_report_id",
+        "tenant_id",
+        "site_id",
+        "service_date",
+        "shift_name",
+        "status",
+        "claimed_by_provider_user_id",
+        "submitted_at"
+      ]
+    },
+    {
+      "entity": "ShiftReportSection",
+      "fields": [
+        "section_id",
+        "shift_report_id",
+        "module_id",
+        "status"
+      ]
+    },
+    {
+      "entity": "ShiftReportAnswer",
+      "fields": [
+        "shift_report_id",
+        "section_id",
+        "question_id",
+        "answer_text",
+        "answer_audio_url",
+        "transcript_text",
+        "structured_text"
+      ]
+    }
+  ],
+  "importFormat": {
+    "description": "Not applicable",
+    "example": {}
+  },
+  "rules": [
+    "DM free-text is ignored unless in a prompted flow",
+    "Inbox Review is the single decision queue; no separate triage surface",
+    "Command aliases must map to the two-surface UX",
+    "Voice answers must confirm Next vs Re-record before STT",
+    "Transcription runs asynchronously after confirm",
+    "Transcripts are rewritten via gpt-5-nano into structured text",
+    "If transcription fails, user is prompted to type the answer",
+    "If LLM rewrite fails, fall back to raw transcript in review"
+  ],
+  "qualityGates": [
+    "./scripts/validate.sh"
+  ],
+  "stories": [
+    {
+      "id": "US-001",
+      "title": "Add /todo alias for To-Do list",
+      "status": "done",
+      "dependsOn": [],
+      "description": "As a manager, I want /todo to show my To-Do list so I can access it without remembering /mytasks.",
+      "acceptanceCriteria": [
+        "Typing /todo in DM produces the same To-Do list as /mytasks",
+        "Example: /todo returns a paginated list with inline actions",
+        "Negative case: unbound user running /todo receives onboarding prompt",
+        "All To-Do messages are built via TelegramMessageBuilder"
+      ],
+      "startedAt": "2026-02-02T23:35:30.544409+00:00",
+      "completedAt": "2026-02-02T23:55:31.526532+00:00",
+      "updatedAt": "2026-02-02T23:55:31.526432+00:00"
+    },
+    {
+      "id": "US-002",
+      "title": "Route /drafts and /triage to Inbox Review filters",
+      "status": "open",
+      "dependsOn": [],
+      "description": "As a manager, I want /drafts and /triage to open Inbox->Review with the correct filter so I can jump into the decision queue quickly.",
+      "acceptanceCriteria": [
+        "Typing /drafts opens Inbox Review filtered to drafts only",
+        "Typing /triage opens Inbox Review filtered to triage candidates only",
+        "Example: /drafts shows title 'Inbox Review (Drafts)' and only draft items",
+        "Negative case: /triage for non-triage role shows no triage items but still uses Inbox Review",
+        "Aliases do not create a separate triage surface"
+      ]
+    },
+    {
+      "id": "US-003",
+      "title": "Remove standalone triage command surface from Telegram inbound flow",
+      "status": "open",
+      "dependsOn": [
+        "US-002"
+      ],
+      "description": "As an operator, I want triage to live inside Inbox Review so the UX stays to two surfaces only.",
+      "acceptanceCriteria": [
+        "Telegram inbound routing does not call the standalone triage list surface for /triage",
+        "Example: /triage response renders Inbox Review (Triage), not 'Candidate Triage'",
+        "Negative case: legacy triage list should not be reachable by /triage",
+        "All inbox renders use TelegramMessageBuilder"
+      ]
+    },
+    {
+      "id": "US-004",
+      "title": "Enable triage actions from Inbox Review detail view",
+      "status": "open",
+      "dependsOn": [
+        "US-003"
+      ],
+      "description": "As a triage owner, I want to accept/merge/dismiss candidates from the Inbox Review detail view so I can clear the queue quickly.",
+      "acceptanceCriteria": [
+        "Inbox Review triage detail view shows Accept/Merge/Dismiss buttons",
+        "Accept creates a Task and marks candidate accepted",
+        "Merge/Dismiss update candidate status and audit log",
+        "Example: Accept from Inbox creates a Task and updates candidate status",
+        "Negative case: non-triage users cannot action triage items"
+      ]
+    },
+    {
+      "id": "US-005",
+      "title": "Update tests for command aliases and inbox triage flow",
+      "status": "open",
+      "dependsOn": [
+        "US-001",
+        "US-002",
+        "US-004"
+      ],
+      "description": "As a developer, I want tests that lock in the two-surface UX so regressions are caught.",
+      "acceptanceCriteria": [
+        "Tests cover /todo alias and /drafts + /triage inbox filtering",
+        "Tests cover Inbox triage detail actions (accept/merge/dismiss)",
+        "Example: /triage results in Inbox Review (Triage) header in tests",
+        "Negative case: /triage does not render standalone triage list",
+        "All tests pass via ./scripts/validate.sh"
+      ]
+    },
+    {
+      "id": "US-006",
+      "title": "Enable shift report entrypoints in Telegram",
+      "status": "open",
+      "dependsOn": [],
+      "description": "As a manager, I want to start a shift report from Telegram so I can complete it without extra tooling.",
+      "acceptanceCriteria": [
+        "Typing /shiftreport starts the shift report flow in DM and shows the first question",
+        "Claiming a shift report prompt in Action Hub starts the same DM flow",
+        "Example: /shiftreport shows a module question and answer options",
+        "Negative case: unbound user running /shiftreport receives onboarding prompt",
+        "All shift report messages are built via TelegramMessageBuilder"
+      ]
+    },
+    {
+      "id": "US-007",
+      "title": "Voice capture with confirm/re-record and async transcription",
+      "status": "open",
+      "dependsOn": [
+        "US-006"
+      ],
+      "description": "As a manager, I want to record a voice answer and confirm or re-record before transcription so I can correct mistakes.",
+      "acceptanceCriteria": [
+        "After a voice note, user is prompted with Confirm (Next) and Re-record options",
+        "Confirm triggers transcription and immediately sends the next question",
+        "Re-record discards the previous audio and re-prompts the same question",
+        "Example: confirm a voice note, get next question while transcription runs",
+        "Negative case: transcription failure prompts typed fallback",
+        "Include config/env wiring for STT service endpoint and model size"
+      ]
+    },
+    {
+      "id": "US-008",
+      "title": "LLM rewrite of transcripts using gpt-5-nano",
+      "status": "open",
+      "dependsOn": [
+        "US-007"
+      ],
+      "description": "As a stakeholder, I want raw transcripts rewritten into clean structured text for review.",
+      "acceptanceCriteria": [
+        "Each transcript is sent to gpt-5-nano for structured rewrite",
+        "Structured text is stored alongside the raw transcript",
+        "Example: transcript with filler words becomes a concise, well-written answer",
+        "Negative case: if LLM fails, fall back to raw transcript in review",
+        "Include config/env wiring for LLM API key and model name"
+      ]
+    },
+    {
+      "id": "US-009",
+      "title": "Persist shift report answers in Postgres stores",
+      "status": "open",
+      "dependsOn": [
+        "US-006",
+        "US-007",
+        "US-008"
+      ],
+      "description": "As a stakeholder, I want shift report answers stored in structured tables so the demo proves data persistence.",
+      "acceptanceCriteria": [
+        "Shift report instances, sections, and answers persist via Postgres stores",
+        "Example: completing a report creates ShiftReport + ShiftReportSection + ShiftReportAnswer records",
+        "Negative case: if persistence fails, user receives an error and can retry",
+        "No in-memory-only storage for submitted reports when Postgres is enabled"
+      ]
+    },
+    {
+      "id": "US-010",
+      "title": "Add shift report final review and submit confirmation",
+      "status": "open",
+      "dependsOn": [
+        "US-008",
+        "US-009"
+      ],
+      "description": "As a manager, I want to review my shift report before submitting so I can confirm accuracy.",
+      "acceptanceCriteria": [
+        "After last question, user sees a review summary with structured answers and submit action",
+        "Submitting marks report as submitted and emits shift_report.submitted event",
+        "Example: review shows structured text and submit completes the report",
+        "Negative case: user can edit a specific answer before final submit"
+      ]
+    },
+    {
+      "id": "US-011",
+      "title": "Add tests for shift report entrypoints and voice/LLM flow",
+      "status": "open",
+      "dependsOn": [
+        "US-006",
+        "US-007",
+        "US-008",
+        "US-010"
+      ],
+      "description": "As a developer, I want tests that lock in the shift report demo flow to prevent regressions.",
+      "acceptanceCriteria": [
+        "Tests cover /shiftreport entry and prompt-claim entry",
+        "Tests cover confirm/re-record and async transcription behavior",
+        "Tests cover LLM rewrite success and failure fallback",
+        "Example: voice confirmation triggers next question while transcription completes",
+        "Negative case: transcription or LLM failure triggers fallback",
+        "All tests pass via ./scripts/validate.sh"
+      ]
+    }
+  ]
+}

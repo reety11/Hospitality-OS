@@ -398,6 +398,30 @@ class CadenceTelegramWebhookHandler:
         self._weekly_review_flow = weekly_review_flow
         self._onboarding_service = onboarding_service
 
+    @property
+    def forecast_service(self) -> ForecastService | None:
+        return self._forecast_service
+
+    @property
+    def shift_report_flow(self) -> ShiftReportFlowService | None:
+        return self._shift_report_flow
+
+    @property
+    def weekly_review_flow(self) -> WeeklyReviewFlowService | None:
+        return self._weekly_review_flow
+
+    @property
+    def identity_store(self) -> IdentityStore:
+        return self._identity_store
+
+    @property
+    def telegram_client(self) -> TelegramClient | None:
+        return self._telegram_client
+
+    @property
+    def audit_log(self) -> AuditLogStore:
+        return self._audit_log
+
     def _is_user_whitelisted(self, tenant_id: str, telegram_user_id: str | None) -> bool:
         if not telegram_user_id:
             return False

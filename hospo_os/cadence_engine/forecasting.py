@@ -523,69 +523,73 @@ class ForecastService:
         callback_data: str,
         now: datetime | None = None,
     ) -> ForecastApprovalResult | None:
-        parsed = parse_forecast_approval_callback(callback_data)
-        if not parsed:
-            return None
-        action, forecast_version_id = parsed
-        binding = self._require_binding(tenant_id, actor_id)
-        version = self._version_store.get(tenant_id, forecast_version_id)
-        if not version:
-            return ForecastApprovalResult(
-                status="missing_version", forecast_version_id=forecast_version_id
-            )
-        cadence_config = self._safe_cadence_config(tenant_id, version.site_id)
-        require_approval, approver_roles = _approval_requirements(cadence_config)
-        if not require_approval:
-            return ForecastApprovalResult(
-                status="approval_not_required",
-                forecast_version_id=forecast_version_id,
-            )
-        if not _binding_has_role(binding, approver_roles):
-            return ForecastApprovalResult(
-                status="forbidden",
-                forecast_version_id=forecast_version_id,
-                message="User lacks approver role",
-            )
-        if version.status != FORECAST_STATUS_SUBMITTED:
-            return ForecastApprovalResult(
-                status="invalid_status",
-                forecast_version_id=forecast_version_id,
-                message=f"Version status is {version.status}",
-            )
-        now_utc = now or datetime.now(timezone.utc)
-        if action == "approve":
-            updated = replace(
-                version,
-                status=FORECAST_STATUS_APPROVED,
-                approved_at=now_utc,
-                approved_by_user_id=binding.hospo_user_id,
-            )
-            self._version_store.update(updated)
-            return ForecastApprovalResult(
-                status="approved", forecast_version_id=forecast_version_id
-            )
-        if action == "reject":
-            self._approval_sessions.start(
-                ForecastApprovalSession(
-                    tenant_id=tenant_id,
-                    actor_id=actor_id,
-                    forecast_version_id=forecast_version_id,
-                    created_at=now_utc,
+        try:
+            parsed = parse_forecast_approval_callback(callback_data)
+            if not parsed:
+                return None
+            action, forecast_version_id = parsed
+            binding = self._require_binding(tenant_id, actor_id)
+            version = self._version_store.get(tenant_id, forecast_version_id)
+            if not version:
+                return ForecastApprovalResult(
+                    status="missing_version", forecast_version_id=forecast_version_id
                 )
-            )
-            self._send_dm(
-                actor_id,
-                (
-                    "Please reply with a rejection reason for this forecast. "
-                    "Your next message will be recorded as the comment."
-                ),
-            )
+            cadence_config = self._safe_cadence_config(tenant_id, version.site_id)
+            require_approval, approver_roles = _approval_requirements(cadence_config)
+            if not require_approval:
+                return ForecastApprovalResult(
+                    status="approval_not_required",
+                    forecast_version_id=forecast_version_id,
+                )
+            if not _binding_has_role(binding, approver_roles):
+                return ForecastApprovalResult(
+                    status="forbidden",
+                    forecast_version_id=forecast_version_id,
+                    message="User lacks approver role",
+                )
+            if version.status != FORECAST_STATUS_SUBMITTED:
+                return ForecastApprovalResult(
+                    status="invalid_status",
+                    forecast_version_id=forecast_version_id,
+                    message=f"Version status is {version.status}",
+                )
+            now_utc = now or datetime.now(timezone.utc)
+            if action == "approve":
+                updated = replace(
+                    version,
+                    status=FORECAST_STATUS_APPROVED,
+                    approved_at=now_utc,
+                    approved_by_user_id=binding.hospo_user_id,
+                )
+                self._version_store.update(updated)
+                return ForecastApprovalResult(
+                    status="approved", forecast_version_id=forecast_version_id
+                )
+            if action == "reject":
+                self._approval_sessions.start(
+                    ForecastApprovalSession(
+                        tenant_id=tenant_id,
+                        actor_id=actor_id,
+                        forecast_version_id=forecast_version_id,
+                        created_at=now_utc,
+                    )
+                )
+                self._send_dm(
+                    actor_id,
+                    (
+                        "Please reply with a rejection reason for this forecast. "
+                        "Your next message will be recorded as the comment."
+                    ),
+                )
+                return ForecastApprovalResult(
+                    status="comment_required", forecast_version_id=forecast_version_id
+                )
             return ForecastApprovalResult(
-                status="comment_required", forecast_version_id=forecast_version_id
+                status="unknown_action", forecast_version_id=forecast_version_id
             )
-        return ForecastApprovalResult(
-            status="unknown_action", forecast_version_id=forecast_version_id
-        )
+        except Exception:
+            self._send_dm(actor_id, "Approval failed. Please retry.")
+            return ForecastApprovalResult(status="error", forecast_version_id=None)
 
     def handle_rejection_comment(
         self,
@@ -595,45 +599,50 @@ class ForecastService:
         comment: str | None,
         now: datetime | None = None,
     ) -> ForecastApprovalResult | None:
-        session = self._approval_sessions.peek(tenant_id, actor_id)
-        if not session:
-            return None
-        comment_text = (comment or "").strip()
-        if not comment_text:
-            return ForecastApprovalResult(
-                status="comment_required", forecast_version_id=session.forecast_version_id
+        try:
+            session = self._approval_sessions.peek(tenant_id, actor_id)
+            if not session:
+                return None
+            comment_text = (comment or "").strip()
+            if not comment_text:
+                return ForecastApprovalResult(
+                    status="comment_required", forecast_version_id=session.forecast_version_id
+                )
+            version = self._version_store.get(tenant_id, session.forecast_version_id)
+            if not version:
+                self._approval_sessions.consume(tenant_id, actor_id)
+                return ForecastApprovalResult(
+                    status="missing_version", forecast_version_id=session.forecast_version_id
+                )
+            if version.status != FORECAST_STATUS_SUBMITTED:
+                self._approval_sessions.consume(tenant_id, actor_id)
+                return ForecastApprovalResult(
+                    status="invalid_status", forecast_version_id=session.forecast_version_id
+                )
+            now_utc = now or datetime.now(timezone.utc)
+            payload = dict(version.payload_json)
+            payload["rejection_comment"] = comment_text
+            payload["rejected_at"] = now_utc.isoformat()
+            updated = replace(
+                version,
+                status=FORECAST_STATUS_REJECTED,
+                approved_at=None,
+                approved_by_user_id=None,
+                payload_json=payload,
             )
-        version = self._version_store.get(tenant_id, session.forecast_version_id)
-        if not version:
+            self._version_store.update(updated)
             self._approval_sessions.consume(tenant_id, actor_id)
-            return ForecastApprovalResult(
-                status="missing_version", forecast_version_id=session.forecast_version_id
+            self._send_dm(
+                actor_id,
+                f"Forecast {version.forecast_version_id} rejected and recorded.",
             )
-        if version.status != FORECAST_STATUS_SUBMITTED:
+            return ForecastApprovalResult(
+                status="rejected", forecast_version_id=session.forecast_version_id
+            )
+        except Exception:
             self._approval_sessions.consume(tenant_id, actor_id)
-            return ForecastApprovalResult(
-                status="invalid_status", forecast_version_id=session.forecast_version_id
-            )
-        now_utc = now or datetime.now(timezone.utc)
-        payload = dict(version.payload_json)
-        payload["rejection_comment"] = comment_text
-        payload["rejected_at"] = now_utc.isoformat()
-        updated = replace(
-            version,
-            status=FORECAST_STATUS_REJECTED,
-            approved_at=None,
-            approved_by_user_id=None,
-            payload_json=payload,
-        )
-        self._version_store.update(updated)
-        self._approval_sessions.consume(tenant_id, actor_id)
-        self._send_dm(
-            actor_id,
-            f"Forecast {version.forecast_version_id} rejected and recorded.",
-        )
-        return ForecastApprovalResult(
-            status="rejected", forecast_version_id=session.forecast_version_id
-        )
+            self._send_dm(actor_id, "Rejection failed. Please retry.")
+            return ForecastApprovalResult(status="error", forecast_version_id=None)
 
     def _booking_projection(
         self,
