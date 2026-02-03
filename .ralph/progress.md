@@ -32,3 +32,29 @@ Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.
   - Partial staging is required when repos are already dirty.
   - Unbound command handling can be blocked by whitelist gating in inbound routing.
 ---
+## [2026-02-03 00:28:09 +0000] - US-002: Route /drafts and /triage to Inbox Review filters
+Thread: 
+Run: 20260203-002129-1533 (iteration 1)
+Run log: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-002129-1533-iter-1.log
+Run summary: /Users/amreetkang/Documents/Hospo-OS/hospo_os_telegram_first_v0_1/.ralph/runs/run-20260203-002129-1533-iter-1.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: f39b08f feat(inbox): route drafts and triage filters
+- Post-commit status: clean
+- Verification:
+  - Command: python3 -m pytest hospo_os/tests/test_cadence_engine_shift_report_flow.py -> PASS
+  - Command: ./scripts/validate.sh -> PASS
+  - Command: ./scripts/validate_infra.sh -> PASS
+- Files changed:
+  - hospo_os/action_hub/telegram_inbox.py
+  - hospo_os/tests/test_action_hub_telegram_inbox.py
+  - hospo_os/tests/test_action_hub_telegram_triage.py
+  - .ralph/progress.md
+- What was implemented
+  - Routed /drafts and /triage to Inbox Review filters with correct headers.
+  - Updated inbox/triage tests to assert filtered lists and non-triage empty review behavior.
+- **Learnings for future iterations:**
+  - Inbox Review filtering uses role gating to hide triage items for non-triage users.
+  - Command alias behavior should be asserted in inbox tests.
+  - Plan for dirty worktrees when staging all changes.
+---
