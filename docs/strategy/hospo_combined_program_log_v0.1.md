@@ -30,3 +30,7 @@
   - `docs/strategy/openclaw_codex_master_prompt_v0.1.md`
   - `docs/strategy/openclaw_codex_master_prompt_v0.1.txt`
   - `docs/strategy/openclaw_launch_commands_v0.1.md`
+- Started US-003 (core) — implement Action Hub read/write API endpoints. (2026-03-02 19:00 GMT)
+- Completed US-003 (core) — implemented Action Hub read/write API endpoints (todo list, inbox, task actions).
+  - Files: `hospo_os/app.py`
+  - Tests: all gates passed
