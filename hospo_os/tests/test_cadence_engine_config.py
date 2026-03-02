@@ -20,7 +20,7 @@ def _write_json(path: Path, payload: dict) -> None:
 
 def _cadence_engine_config(prompt_pin_enabled: bool = False) -> dict:
     return {
-        "config_version": "0.2",
+        "config_version": "0.3",
         "enabled": True,
         "shift_reports": {
             "enabled": True,

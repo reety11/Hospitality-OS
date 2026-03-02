@@ -399,8 +399,56 @@ def test_shift_report_claim_callback_starts_dm_flow() -> None:
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["shift_report"]["status"] == "claimed"
+    assert payload["shift_report"]["status"] == "started"
 
     dm_messages = [msg for msg in telegram.list_sent() if msg.chat_id == "42"]
     assert len(dm_messages) == 1
-    assert "Reply START" in dm_messages[0].text
+    assert "Service overview" in dm_messages[0].text
+
+
+def test_shiftreport_command_starts_dm_flow() -> None:
+    client, _gcs, _store, identity, _bindings, _audit_log, telegram = _build_client()
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-42",
+        roles=("gm",),
+        site_ids=("site-1",),
+    )
+    update = _telegram_update(903, 1, text="/shiftreport", chat_type="private")
+    update["message"]["chat"]["id"] = 42
+
+    response = client.post(
+        "/integrations/telegram/cadence/webhook",
+        params={"tenant_id": "tenant-1"},
+        headers={"x-telegram-bot-api-secret-token": "secret"},
+        json=update,
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["shift_report_command"]["status"] == "started"
+
+    dm_messages = [msg for msg in telegram.list_sent() if msg.chat_id == "42"]
+    assert len(dm_messages) == 1
+    assert "Service overview" in dm_messages[0].text
+
+
+def test_shiftreport_command_unbound_prompts_onboarding() -> None:
+    client, _gcs, _store, _identity, _bindings, _audit_log, telegram = _build_client()
+    update = _telegram_update(904, 1, text="/shiftreport", chat_type="private")
+    update["message"]["chat"]["id"] = 42
+
+    response = client.post(
+        "/integrations/telegram/cadence/webhook",
+        params={"tenant_id": "tenant-1"},
+        headers={"x-telegram-bot-api-secret-token": "secret"},
+        json=update,
+    )
+
+    assert response.status_code == 200
+
+    dm_messages = [msg for msg in telegram.list_sent() if msg.chat_id == "42"]
+    assert len(dm_messages) == 1
+    assert dm_messages[0].text == "Please complete onboarding before submitting shift reports."

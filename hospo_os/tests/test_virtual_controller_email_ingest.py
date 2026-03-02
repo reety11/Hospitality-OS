@@ -31,13 +31,15 @@ def _load_fixture() -> dict:
     return json.loads(fixture_path.read_text())
 
 
-def _build_service() -> tuple[
-    InboundEmailIngestService,
-    InMemoryGcsClient,
-    InMemoryBqClient,
-    InMemoryEventLogStore,
-    InMemoryVirtualControllerDocumentStore,
-]:
+def _build_service() -> (
+    tuple[
+        InboundEmailIngestService,
+        InMemoryGcsClient,
+        InMemoryBqClient,
+        InMemoryEventLogStore,
+        InMemoryVirtualControllerDocumentStore,
+    ]
+):
     gcs = InMemoryGcsClient()
     bq_client = InMemoryBqClient()
     bq = BigQueryAdapter(bq_client)

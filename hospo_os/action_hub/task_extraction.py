@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 from uuid import uuid4
 
 from hospo_os.action_hub.attachments import AttachmentStore
@@ -107,6 +107,7 @@ class TaskDraftService:
         agent_runs: AgentRunStore,
         audit_log: AuditLogStore,
         settings: TaskExtractionSettings,
+        settings_provider: Callable[[str, str | None], TaskExtractionSettings] | None = None,
         schema: dict[str, Any] | None = None,
         attachment_store: AttachmentStore | None = None,
     ) -> None:
@@ -115,6 +116,7 @@ class TaskDraftService:
         self._agent_runs = agent_runs
         self._audit_log = audit_log
         self._settings = settings
+        self._settings_provider = settings_provider
         self._schema = schema or load_task_extract_schema()
         self._attachment_store = attachment_store
 
@@ -125,6 +127,7 @@ class TaskDraftService:
         if existing:
             return existing
 
+        settings = self._resolve_settings(capture)
         started_at = datetime.now(timezone.utc)
         llm_payload: dict[str, Any] | None = None
         telemetry = LlmTelemetry(
@@ -139,9 +142,9 @@ class TaskDraftService:
         error_summary: str | None = None
         llm_status = "disabled"
 
-        if self._settings.enabled and capture.raw_text.strip():
+        if settings.enabled and capture.raw_text.strip():
             try:
-                llm_payload, telemetry = self._call_llm_with_repair(capture)
+                llm_payload, telemetry = self._call_llm_with_repair(capture, settings)
                 llm_status = "validated"
             except (LlmValidationError, LlmClientError, json.JSONDecodeError) as exc:
                 error_summary = str(exc)
@@ -165,7 +168,7 @@ class TaskDraftService:
         )
         draft_id = new_draft_id()
         created_at = started_at
-        expires_at = build_expires_at(created_at, self._settings.draft_expiry_days)
+        expires_at = build_expires_at(created_at, settings.draft_expiry_days)
         draft = TaskDraft(
             tenant_id=capture.tenant_id,
             draft_id=draft_id,
@@ -263,7 +266,9 @@ class TaskDraftService:
         return self.create_draft(capture)
 
     def _call_llm_with_repair(
-        self, capture: TaskExtractionInput
+        self,
+        capture: TaskExtractionInput,
+        settings: TaskExtractionSettings,
     ) -> tuple[dict[str, Any], LlmTelemetry]:
         responses: list[LlmResponse] = []
         latency_ms = 0
@@ -273,7 +278,7 @@ class TaskDraftService:
             start = time.monotonic()
             response = self._llm_client.generate(
                 prompt,
-                max_output_tokens=self._settings.max_output_tokens,
+                max_output_tokens=settings.max_output_tokens,
             )
             latency_ms += int((time.monotonic() - start) * 1000)
             responses.append(response)
@@ -289,11 +294,19 @@ class TaskDraftService:
         result = validate_with_repair(
             initial_output,
             self._schema,
-            self._settings.max_json_repair_attempts,
+            settings.max_json_repair_attempts,
             repair_fn=repair_fn,
         )
         telemetry = _summarize_responses(responses, latency_ms, result.attempts)
         return result.payload, telemetry
+
+    def _resolve_settings(self, capture: TaskExtractionInput) -> TaskExtractionSettings:
+        if not self._settings_provider:
+            return self._settings
+        try:
+            return self._settings_provider(capture.tenant_id, capture.site_id)
+        except Exception:
+            return self._settings
 
     def _log_agent_run(
         self,

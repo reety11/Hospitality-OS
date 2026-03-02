@@ -1,28 +1,52 @@
+import os
+import time
 from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
+import psycopg
 from fastapi import FastAPI, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
+from hospo_os.action_hub.alerts import InMemoryAlertStore
+from hospo_os.action_hub.attachments import AttachmentStore
+from hospo_os.action_hub.candidates import InMemoryCandidateStore
 from hospo_os.action_hub.config import get_effective_config
+from hospo_os.action_hub.messaging_bindings import InMemoryChatBindingStore
 from hospo_os.action_hub.metrics import ActionHubMetricsSources, build_action_hub_metrics_service
 from hospo_os.action_hub.monitoring import log_webhook_ingest_failure
+from hospo_os.action_hub.source_messages import InMemorySourceMessageStore
+from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore
+from hospo_os.action_hub.task_extraction import (
+    TaskDraftService,
+    TaskExtractionSettings,
+    task_extraction_settings_from_policy,
+)
+from hospo_os.action_hub.tasks import InMemoryTaskMetaStore, InMemoryTaskStore
+from hospo_os.action_hub.telegram_confirmation import DraftEditSessionStore
 from hospo_os.action_hub.telegram_inbound import (
+    DEFAULT_TELEGRAM_BOT_TOKEN_ENV,
     TELEGRAM_SECRET_HEADER,
     TelegramWebhookAuthError,
     TelegramWebhookHandler,
     TelegramWebhookPayloadError,
+    TelegramWebhookSettings,
     build_default_telegram_handler,
 )
-from hospo_os.auth.identity import IdentityStore
+from hospo_os.action_hub.telegram_tasks import TaskUpdateSessionStore
+from hospo_os.agent_runs import InMemoryAgentRunStore
+from hospo_os.audit_log import InMemoryAuditLogStore
+from hospo_os.auth.identity import IdentityStore, InviteError
 from hospo_os.auth.rbac import RBACError, UserContext, assert_role_allowed, normalize_role
 from hospo_os.cadence_engine.booking_pace import InMemoryBookingSnapshotStore
 from hospo_os.cadence_engine.config import get_effective_cadence_config
 from hospo_os.cadence_engine.forecast_ui import render_forecast_page
 from hospo_os.cadence_engine.forecasting import (
+    FORECAST_APPROVAL_ACTION,
     ForecastService,
     InMemoryForecastActualsStore,
+    InMemoryForecastApprovalSessionStore,
     InMemoryForecastVersionStore,
 )
 from hospo_os.cadence_engine.metrics import (
@@ -30,15 +54,70 @@ from hospo_os.cadence_engine.metrics import (
     InMemoryCadenceMetricsStore,
     build_cadence_metrics_service,
 )
+from hospo_os.cadence_engine.shift_report_flow import (
+    CLAIM_CALLBACK_PREFIX,
+    EDIT_CALLBACK_PREFIX,
+    RERECORD_CALLBACK_PREFIX,
+    SUBMIT_CALLBACK_PREFIX,
+    InMemoryShiftReportSectionStore,
+    InMemoryShiftReportSessionStore,
+    InMemoryShiftReportStore,
+    ShiftReportFlowService,
+)
 from hospo_os.cadence_engine.shift_report_prompter import CadencePromptLogStore
 from hospo_os.cadence_engine.telegram_inbound import (
     CadenceTelegramWebhookAuthError,
     CadenceTelegramWebhookHandler,
     CadenceTelegramWebhookPayloadError,
+    CadenceTelegramWebhookSettings,
     build_default_cadence_telegram_handler,
 )
+from hospo_os.cadence_engine.weekly_review_flow import (
+    InMemoryWeeklyReviewSessionStore,
+    InMemoryWeeklyReviewVersionStore,
+    WeeklyReviewFlowService,
+)
+from hospo_os.config.loader import require_config_dir, validate_required_configs
+from hospo_os.connectors.xero.oauth import (
+    XeroOAuthConfigError,
+    XeroOAuthError,
+    XeroOAuthService,
+    XeroOAuthSettings,
+    XeroOAuthStateError,
+    XeroOAuthTenantError,
+    XeroOAuthTokenError,
+    build_default_xero_oauth_service,
+    fetch_xero_connections,
+)
+from hospo_os.connectors.toast.auth import ToastAuthService, ToastAuthSettings
+from hospo_os.connectors.toast.backfill import ToastSiteConfigLoader
+from hospo_os.connectors.toast.runner import (
+    apply_toast_connector_ddls,
+    run_toast_backfill,
+    run_toast_incremental,
+)
+from hospo_os.connectors.xero.runner import (
+    apply_xero_connector_ddls,
+    build_bigquery_adapter,
+    run_xero_backfill,
+    run_xero_incremental,
+)
+from hospo_os.event_log import InMemoryEventLogStore
+from hospo_os.idempotency.store import IdempotencyStore
+from hospo_os.llm.gemini import (
+    DEFAULT_GEMINI_API_ENV,
+    GeminiClient,
+    GeminiSettings,
+    InMemoryLlmClient,
+)
+from hospo_os.llm.openai_client import (
+    DEFAULT_OPENAI_API_ENV,
+    OpenAIClient,
+    OpenAISettings,
+)
 from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
-from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+from hospo_os.onboarding.config import get_effective_onboarding_config
+from hospo_os.onboarding.connectors import ConnectorStatus, InMemoryConnectorStatusStore
 from hospo_os.onboarding.metrics import (
     OnboardingMetricsSources,
     build_onboarding_metrics_service,
@@ -57,6 +136,74 @@ from hospo_os.onboarding.status_dashboard import (
     render_onboarding_status_page,
     render_tenant_detail_page,
 )
+from hospo_os.onboarding.telegram_onboarding import (
+    InMemoryGroupInviteStore,
+    TelegramOnboardingService,
+)
+from hospo_os.onboarding.xero_mapping import (
+    InMemoryClarificationStore,
+    InMemoryMappingDecisionStore,
+    XeroMappingService,
+)
+from hospo_os.org_memory.chunking import InMemoryOrgMemoryChunkStore
+from hospo_os.org_memory.config import get_effective_org_memory_config
+from hospo_os.org_memory.documents import InMemoryOrgMemoryDocumentStore
+from hospo_os.org_memory.embeddings import (
+    InMemoryEmbeddingClient,
+    InMemoryOrgMemoryEmbeddingStore,
+)
+from hospo_os.org_memory.retrieval import (
+    InMemoryOrgMemoryRetrievalLogStore,
+    OrgMemoryRetrievalService,
+)
+from hospo_os.org_memory.telegram import OrgMemoryTelegramService
+from hospo_os.storage.gcs import GoogleCloudGcsClient, InMemoryGcsClient
+from hospo_os.storage.postgres import PostgresClient
+from hospo_os.storage.secrets import GcpSecretManager
+from hospo_os.storage.postgres_stores import (
+    PostgresAgentRunStore,
+    PostgresAlertStore,
+    PostgresAuditLogStore,
+    PostgresBookingSnapshotStore,
+    PostgresCadenceMetricsStore,
+    PostgresCadencePromptLogStore,
+    PostgresCandidateStore,
+    PostgresChatBindingStore,
+    PostgresClarificationStore,
+    PostgresConfigPinStore,
+    PostgresConnectorStatusStore,
+    PostgresDraftEditSessionStore,
+    PostgresEventLogStore,
+    PostgresForecastActualsStore,
+    PostgresForecastApprovalSessionStore,
+    PostgresForecastVersionStore,
+    PostgresGroupInviteStore,
+    PostgresIdempotencyStore,
+    PostgresIdentityStore,
+    PostgresMappingDecisionStore,
+    PostgresOnboardingConfigDraftStore,
+    PostgresOnboardingGateRunStore,
+    PostgresOnboardingRunStore,
+    PostgresOrgMemoryChunkStore,
+    PostgresOrgMemoryDocumentStore,
+    PostgresOrgMemoryEmbeddingStore,
+    PostgresOrgMemoryRetrievalLogStore,
+    PostgresShiftReportSectionStore,
+    PostgresShiftReportSessionStore,
+    PostgresShiftReportStore,
+    PostgresSiteStore,
+    PostgresSourceMessageStore,
+    PostgresTaskDraftStore,
+    PostgresTaskMetaStore,
+    PostgresTaskStore,
+    PostgresTaskUndoSessionStore,
+    PostgresTaskUpdateSessionStore,
+    PostgresTenantStore,
+    PostgresWeeklyReviewSessionStore,
+    PostgresWeeklyReviewVersionStore,
+)
+from hospo_os.telegram.client import InMemoryTelegramClient, TelegramApiClient
+from hospo_os.telegram.files import TelegramApiFileClient, TelegramFileClient
 from hospo_os.virtual_controller.category_override_ui import render_category_override_page
 from hospo_os.virtual_controller.category_overrides import (
     CategoryOverrideError,
@@ -119,6 +266,440 @@ def _require_mapping(payload: Mapping[str, Any], field: str) -> Mapping[str, Any
     return value
 
 
+def _schema_dir() -> Path:
+    return Path(__file__).resolve().parents[1] / "docs" / "schemas"
+
+
+def _validate_startup_configs() -> None:
+    config_dir = require_config_dir()
+    schema_dir = _schema_dir()
+    validate_required_configs(
+        config_dir=config_dir,
+        tenant_schema_pointer=schema_dir / "tenant_config.schema.latest.json",
+        site_schema_pointer=schema_dir / "site_config.schema.latest.json",
+    )
+
+
+_ROUTER_MESSAGE_KEYS = (
+    "message",
+    "edited_message",
+    "channel_post",
+    "edited_channel_post",
+)
+_CADENCE_CALLBACK_PREFIXES = (
+    f"{CLAIM_CALLBACK_PREFIX}|",
+    f"{RERECORD_CALLBACK_PREFIX}|",
+    f"{EDIT_CALLBACK_PREFIX}|",
+    f"{SUBMIT_CALLBACK_PREFIX}|",
+    f"{FORECAST_APPROVAL_ACTION}:",
+)
+
+_PG_CLIENT: PostgresClient | None = None
+
+
+def _env_truthy(value: str | None) -> bool:
+    if not value:
+        return False
+    return value.strip().lower() in {"1", "true", "yes", "y", "on"}
+
+
+def _use_postgres() -> bool:
+    return bool(os.environ.get("HOSPO_DB_DSN") or os.environ.get("HOSPO_DB_HOST"))
+
+
+def _get_postgres_client() -> PostgresClient:
+    global _PG_CLIENT
+    if _PG_CLIENT is None:
+        _PG_CLIENT = PostgresClient.from_env()
+    return _PG_CLIENT
+
+
+def _initialize_postgres_tables(pg: PostgresClient) -> None:
+    try:
+        pg.execute("SELECT 1")
+        PostgresChatBindingStore(pg)
+        PostgresSourceMessageStore(pg)
+        PostgresIdentityStore(pg)
+        PostgresTaskStore(pg)
+        PostgresTaskMetaStore(pg)
+        PostgresTaskDraftStore(pg)
+        PostgresCandidateStore(pg)
+        PostgresAlertStore(pg)
+        PostgresDraftEditSessionStore(pg)
+        PostgresTaskUpdateSessionStore(pg)
+        PostgresTaskUndoSessionStore(pg)
+        PostgresShiftReportStore(pg)
+        PostgresShiftReportSectionStore(pg)
+        PostgresShiftReportSessionStore(pg)
+        PostgresAuditLogStore(pg)
+        PostgresEventLogStore(pg)
+        PostgresIdempotencyStore(pg)
+    except psycopg.Error as exc:
+        raise RuntimeError(
+            "Postgres is unreachable; cannot start with HOSPO_DB_DSN/HOSPO_DB_HOST set."
+        ) from exc
+
+
+def _use_real_gcs() -> bool:
+    return _env_truthy(os.environ.get("HOSPO_GCS_USE_REAL"))
+
+
+def _use_real_telegram() -> bool:
+    return _env_truthy(os.environ.get("HOSPO_TELEGRAM_USE_REAL"))
+
+
+def _require_persistent_storage() -> None:
+    if _use_real_telegram() or _use_real_gcs():
+        if not _use_postgres():
+            raise RuntimeError(
+                "Postgres is required when using real Telegram/GCS. "
+                "Set HOSPO_DB_DSN or HOSPO_DB_HOST."
+            )
+    if _use_real_gcs() and not os.environ.get("HOSPO_GCP_PROJECT"):
+        raise RuntimeError("Missing HOSPO_GCP_PROJECT for GCS-backed storage.")
+
+
+def _build_openai_client() -> OpenAIClient | None:
+    api_key = os.environ.get(DEFAULT_OPENAI_API_ENV, "").strip()
+    if not api_key:
+        return None
+    return OpenAIClient(OpenAISettings.from_env())
+
+
+def _build_gemini_client() -> GeminiClient | None:
+    api_key = os.environ.get(DEFAULT_GEMINI_API_ENV, "").strip()
+    if not api_key:
+        return None
+    return GeminiClient(GeminiSettings.from_env())
+
+
+def _build_task_extraction_client():
+    openai_client = _build_openai_client()
+    if openai_client:
+        return openai_client
+    gemini_client = _build_gemini_client()
+    if gemini_client:
+        return gemini_client
+    if _use_real_telegram():
+        raise RuntimeError(
+            f"Missing {DEFAULT_OPENAI_API_ENV} or {DEFAULT_GEMINI_API_ENV} for task extraction."
+        )
+    return InMemoryLlmClient([])
+
+
+def _bootstrap_token() -> str | None:
+    return os.environ.get("HOSPO_BOOTSTRAP_TOKEN")
+
+
+def _resolve_bot_username() -> str | None:
+    return os.environ.get("HOSPO_TELEGRAM_BOT_USERNAME") or os.environ.get("TELEGRAM_BOT_USERNAME")
+
+
+def _extract_update_message(update: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    for key in _ROUTER_MESSAGE_KEYS:
+        payload = update.get(key)
+        if isinstance(payload, Mapping):
+            return payload
+    return None
+
+
+def _extract_message_text(message: Mapping[str, Any]) -> str | None:
+    text = message.get("text")
+    if isinstance(text, str):
+        return text
+    caption = message.get("caption")
+    if isinstance(caption, str):
+        return caption
+    return None
+
+
+def _extract_actor_id(message: Mapping[str, Any]) -> str | None:
+    actor = message.get("from") or message.get("sender_chat")
+    if not isinstance(actor, Mapping):
+        return None
+    actor_id = actor.get("id")
+    if isinstance(actor_id, (str, int)):
+        return str(actor_id)
+    return None
+
+
+def _extract_command(text: str | None) -> str | None:
+    if not text:
+        return None
+    trimmed = text.strip()
+    if not trimmed.startswith("/"):
+        return None
+    command = trimmed.split(maxsplit=1)[0]
+    return command.split("@", 1)[0].lower()
+
+
+def _cadence_has_active_session(
+    cadence_handler: CadenceTelegramWebhookHandler,
+    tenant_id: str,
+    actor_id: str | None,
+) -> bool:
+    if not actor_id:
+        return False
+    shift_flow = cadence_handler.shift_report_flow
+    if shift_flow is not None:
+        session_store = getattr(shift_flow, "_session_store", None)
+        if session_store and session_store.peek(tenant_id, actor_id):
+            return True
+        section_store = getattr(shift_flow, "_section_store", None)
+        if section_store and section_store.find_active_by_user(tenant_id, actor_id):
+            return True
+    weekly_flow = cadence_handler.weekly_review_flow
+    if weekly_flow is not None:
+        session_store = getattr(weekly_flow, "_session_store", None)
+        if session_store and session_store.peek(tenant_id, actor_id):
+            return True
+    forecast_service = cadence_handler.forecast_service
+    if forecast_service is not None:
+        approval_store = getattr(forecast_service, "_approval_sessions", None)
+        if approval_store and approval_store.peek(tenant_id, actor_id):
+            return True
+    return False
+
+
+def _should_route_to_cadence(
+    update: Mapping[str, Any],
+    cadence_handler: CadenceTelegramWebhookHandler,
+    tenant_id: str,
+) -> bool:
+    callback_query = update.get("callback_query")
+    if isinstance(callback_query, Mapping):
+        data = callback_query.get("data")
+        if isinstance(data, str) and data.startswith(_CADENCE_CALLBACK_PREFIXES):
+            return True
+        return False
+
+    message = _extract_update_message(update)
+    if not message:
+        return False
+    command = _extract_command(_extract_message_text(message))
+    if command in {"/weeklyreview", "/shiftreport"}:
+        return True
+    actor_id = _extract_actor_id(message)
+    return _cadence_has_active_session(cadence_handler, tenant_id, actor_id)
+
+
+def _build_shared_telegram_handlers() -> (
+    tuple[TelegramWebhookHandler, CadenceTelegramWebhookHandler]
+):
+    settings = TelegramWebhookSettings.from_env()
+    cadence_settings = CadenceTelegramWebhookSettings.from_env()
+    bot_token = os.environ.get(DEFAULT_TELEGRAM_BOT_TOKEN_ENV)
+    telegram_files: TelegramFileClient | None = None
+    if bot_token:
+        telegram_files = TelegramApiFileClient(bot_token)
+
+    use_postgres = _use_postgres()
+    pg = _get_postgres_client() if use_postgres else None
+
+    gcs = GoogleCloudGcsClient() if _use_real_gcs() else InMemoryGcsClient()
+    if _use_real_telegram() and bot_token:
+        telegram_client = TelegramApiClient(bot_token)
+    else:
+        telegram_client = InMemoryTelegramClient()
+
+    identity_store = PostgresIdentityStore(pg) if use_postgres else IdentityStore()
+    chat_bindings = PostgresChatBindingStore(pg) if use_postgres else InMemoryChatBindingStore()
+    audit_log = PostgresAuditLogStore(pg) if use_postgres else InMemoryAuditLogStore()
+    event_store = PostgresEventLogStore(pg) if use_postgres else InMemoryEventLogStore()
+    group_invite_store = (
+        PostgresGroupInviteStore(pg) if use_postgres else InMemoryGroupInviteStore()
+    )
+    clarification_store = (
+        PostgresClarificationStore(pg) if use_postgres else InMemoryClarificationStore()
+    )
+    mapping_store = (
+        PostgresMappingDecisionStore(pg) if use_postgres else InMemoryMappingDecisionStore()
+    )
+    xero_mapping_service = XeroMappingService(
+        identity_store=identity_store,
+        telegram_client=telegram_client,
+        clarification_store=clarification_store,
+        mapping_store=mapping_store,
+        audit_log=audit_log,
+        event_store=event_store,
+        config_provider=get_effective_onboarding_config,
+        llm_client=None,
+    )
+    onboarding_service = TelegramOnboardingService(
+        identity_store=identity_store,
+        audit_log=audit_log,
+        event_store=event_store,
+        telegram_client=telegram_client,
+        config_provider=get_effective_onboarding_config,
+        group_invite_store=group_invite_store,
+        bot_username=_resolve_bot_username(),
+        xero_mapping_service=xero_mapping_service,
+    )
+
+    attachment_store = AttachmentStore(
+        gcs=gcs,
+        bucket=settings.attachments_bucket,
+        acl=settings.attachments_acl,
+    )
+    draft_settings = TaskExtractionSettings(
+        enabled=False,
+        max_output_tokens=200,
+        require_human_confirmation=True,
+        max_json_repair_attempts=0,
+        draft_expiry_days=1,
+    )
+
+    def _task_extraction_settings_provider(
+        tenant_id: str, site_id: str | None
+    ) -> TaskExtractionSettings:
+        if not site_id:
+            return draft_settings
+        try:
+            config = get_effective_config(tenant_id, site_id)
+        except Exception:
+            return draft_settings
+        policy = config.get("agents", {}).get("action_hub") or {}
+        llm_runtime = config.get("llm_runtime") or {}
+        return task_extraction_settings_from_policy(policy, llm_runtime)
+
+    draft_store = PostgresTaskDraftStore(pg) if use_postgres else InMemoryTaskDraftStore()
+    candidate_store = PostgresCandidateStore(pg) if use_postgres else InMemoryCandidateStore()
+    task_store = PostgresTaskStore(pg) if use_postgres else InMemoryTaskStore()
+    task_meta_store = PostgresTaskMetaStore(pg) if use_postgres else InMemoryTaskMetaStore()
+    alert_store = PostgresAlertStore(pg) if use_postgres else InMemoryAlertStore()
+    edit_sessions = PostgresDraftEditSessionStore(pg) if use_postgres else DraftEditSessionStore()
+    task_update_sessions = (
+        PostgresTaskUpdateSessionStore(pg) if use_postgres else TaskUpdateSessionStore()
+    )
+    draft_service = TaskDraftService(
+        llm_client=_build_task_extraction_client(),
+        draft_store=draft_store,
+        agent_runs=PostgresAgentRunStore(pg) if use_postgres else InMemoryAgentRunStore(),
+        audit_log=audit_log,
+        settings=draft_settings,
+        settings_provider=_task_extraction_settings_provider,
+        attachment_store=attachment_store,
+    )
+    org_memory_chunk_store = (
+        PostgresOrgMemoryChunkStore(pg) if use_postgres else InMemoryOrgMemoryChunkStore()
+    )
+    org_memory_embedding_store = (
+        PostgresOrgMemoryEmbeddingStore(pg) if use_postgres else InMemoryOrgMemoryEmbeddingStore()
+    )
+    org_memory_retrieval_log = (
+        PostgresOrgMemoryRetrievalLogStore(pg)
+        if use_postgres
+        else InMemoryOrgMemoryRetrievalLogStore()
+    )
+    org_memory_retrieval = OrgMemoryRetrievalService(
+        embedding_client=InMemoryEmbeddingClient(),
+        embedding_store=org_memory_embedding_store,
+        chunk_store=org_memory_chunk_store,
+        retrieval_log_store=org_memory_retrieval_log,
+    )
+    org_memory_docs = (
+        PostgresOrgMemoryDocumentStore(pg) if use_postgres else InMemoryOrgMemoryDocumentStore()
+    )
+    org_memory_service = OrgMemoryTelegramService(
+        telegram_client=telegram_client,
+        identity_store=identity_store,
+        retrieval_service=org_memory_retrieval,
+        document_store=org_memory_docs,
+        gcs=gcs,
+        config_provider=get_effective_org_memory_config,
+        llm_client=None,
+        candidate_store=candidate_store,
+        task_draft_store=draft_store,
+    )
+
+    action_hub_handler = TelegramWebhookHandler(
+        settings=settings,
+        gcs=gcs,
+        idempotency=PostgresIdempotencyStore(pg) if use_postgres else IdempotencyStore(),
+        source_messages=PostgresSourceMessageStore(pg)
+        if use_postgres
+        else InMemorySourceMessageStore(),
+        identity_store=identity_store,
+        chat_bindings=chat_bindings,
+        audit_log=audit_log,
+        draft_service=draft_service,
+        draft_store=draft_store,
+        candidate_store=candidate_store,
+        task_store=task_store,
+        task_meta_store=task_meta_store,
+        alert_store=alert_store,
+        telegram_client=telegram_client,
+        telegram_file_client=telegram_files,
+        edit_sessions=edit_sessions,
+        task_update_sessions=task_update_sessions,
+        onboarding_service=onboarding_service,
+        org_memory_service=org_memory_service,
+    )
+
+    forecast_versions = (
+        PostgresForecastVersionStore(pg) if use_postgres else InMemoryForecastVersionStore()
+    )
+    forecast_actuals = (
+        PostgresForecastActualsStore(pg) if use_postgres else InMemoryForecastActualsStore()
+    )
+    forecast_service = ForecastService(
+        version_store=forecast_versions,
+        actuals_store=forecast_actuals,
+        booking_snapshot_store=PostgresBookingSnapshotStore(pg)
+        if use_postgres
+        else InMemoryBookingSnapshotStore(),
+        approval_session_store=PostgresForecastApprovalSessionStore(pg)
+        if use_postgres
+        else InMemoryForecastApprovalSessionStore(),
+        identity_store=identity_store,
+        telegram_client=telegram_client,
+    )
+    shift_report_flow = ShiftReportFlowService(
+        report_store=PostgresShiftReportStore(pg) if use_postgres else InMemoryShiftReportStore(),
+        section_store=PostgresShiftReportSectionStore(pg)
+        if use_postgres
+        else InMemoryShiftReportSectionStore(),
+        session_store=PostgresShiftReportSessionStore(pg)
+        if use_postgres
+        else InMemoryShiftReportSessionStore(),
+        telegram_client=telegram_client,
+        identity_store=identity_store,
+        audit_log=audit_log,
+        llm_client=_build_openai_client(),
+    )
+    weekly_review_flow = WeeklyReviewFlowService(
+        version_store=PostgresWeeklyReviewVersionStore(pg)
+        if use_postgres
+        else InMemoryWeeklyReviewVersionStore(),
+        session_store=PostgresWeeklyReviewSessionStore(pg)
+        if use_postgres
+        else InMemoryWeeklyReviewSessionStore(),
+        actuals_store=forecast_actuals,
+        forecast_version_store=forecast_versions,
+        identity_store=identity_store,
+        telegram_client=telegram_client,
+    )
+    cadence_handler = CadenceTelegramWebhookHandler(
+        settings=cadence_settings,
+        gcs=gcs,
+        idempotency=PostgresIdempotencyStore(pg) if use_postgres else IdempotencyStore(),
+        source_messages=PostgresSourceMessageStore(pg)
+        if use_postgres
+        else InMemorySourceMessageStore(),
+        identity_store=identity_store,
+        chat_bindings=chat_bindings,
+        audit_log=audit_log,
+        telegram_file_client=telegram_files,
+        telegram_client=telegram_client,
+        shift_report_flow=shift_report_flow,
+        forecast_service=forecast_service,
+        weekly_review_flow=weekly_review_flow,
+        onboarding_service=onboarding_service,
+    )
+
+    return action_hub_handler, cadence_handler
+
+
 def create_app(
     *,
     telegram_handler: TelegramWebhookHandler | None = None,
@@ -132,64 +713,119 @@ def create_app(
     category_override_service: CategoryOverrideService | None = None,
     controller_pack_service: ControllerPackService | None = None,
     dashboard_service: VirtualControllerDashboardService | None = None,
+    xero_oauth_service: XeroOAuthService | None = None,
 ) -> FastAPI:
+    _require_persistent_storage()
+    _validate_startup_configs()
     app = FastAPI(title="Hospo-OS", version="0.1.0")
-    handler = telegram_handler or build_default_telegram_handler()
-    cadence_handler = cadence_telegram_handler or build_default_cadence_telegram_handler()
+    use_postgres = _use_postgres()
+    pg = _get_postgres_client() if use_postgres else None
+    if use_postgres and pg is not None:
+        _initialize_postgres_tables(pg)
+        app.state.postgres = pg
+
+        @app.on_event("shutdown")
+        def _close_postgres_pool() -> None:
+            pg.close()
+
+    if telegram_handler is None and cadence_telegram_handler is None:
+        handler, cadence_handler = _build_shared_telegram_handlers()
+    else:
+        handler = telegram_handler or build_default_telegram_handler()
+        cadence_handler = cadence_telegram_handler or build_default_cadence_telegram_handler()
     app.state.telegram_handler = handler
     app.state.cadence_telegram_handler = cadence_handler
     app.state.metrics_service = build_action_hub_metrics_service(
         sources=ActionHubMetricsSources(
-            task_store=getattr(handler, "_task_store", None),
-            candidate_store=getattr(handler, "_candidate_store", None),
-            draft_store=getattr(handler, "_draft_store", None),
-            audit_log=getattr(handler, "_audit_log", None),
+            task_store=getattr(handler, "task_store", None),
+            candidate_store=getattr(handler, "candidate_store", None),
+            draft_store=getattr(handler, "draft_store", None),
+            audit_log=getattr(handler, "audit_log", None),
         )
     )
-    resolved_forecast_service = forecast_service or getattr(
-        cadence_handler, "_forecast_service", None
-    )
+    resolved_forecast_service = forecast_service or cadence_handler.forecast_service
     if resolved_forecast_service is None:
-        resolved_forecast_service = ForecastService(
-            version_store=InMemoryForecastVersionStore(),
-            actuals_store=InMemoryForecastActualsStore(),
-            booking_snapshot_store=InMemoryBookingSnapshotStore(),
-            identity_store=getattr(cadence_handler, "_identity_store", IdentityStore()),
-            telegram_client=getattr(cadence_handler, "_telegram_client", None),
-            cadence_config_provider=get_effective_cadence_config,
-            effective_config_provider=get_effective_config,
-        )
+        if use_postgres and pg is not None:
+            resolved_forecast_service = ForecastService(
+                version_store=PostgresForecastVersionStore(pg),
+                actuals_store=PostgresForecastActualsStore(pg),
+                booking_snapshot_store=PostgresBookingSnapshotStore(pg),
+                approval_session_store=PostgresForecastApprovalSessionStore(pg),
+                identity_store=getattr(cadence_handler, "identity_store", IdentityStore()),
+                telegram_client=getattr(cadence_handler, "telegram_client", None),
+                cadence_config_provider=get_effective_cadence_config,
+                effective_config_provider=get_effective_config,
+            )
+        else:
+            resolved_forecast_service = ForecastService(
+                version_store=InMemoryForecastVersionStore(),
+                actuals_store=InMemoryForecastActualsStore(),
+                booking_snapshot_store=InMemoryBookingSnapshotStore(),
+                identity_store=getattr(cadence_handler, "identity_store", IdentityStore()),
+                telegram_client=getattr(cadence_handler, "telegram_client", None),
+                cadence_config_provider=get_effective_cadence_config,
+                effective_config_provider=get_effective_config,
+            )
     app.state.forecast_service = resolved_forecast_service
-    shift_flow = getattr(cadence_handler, "_shift_report_flow", None)
-    weekly_review_flow = getattr(cadence_handler, "_weekly_review_flow", None)
+    shift_flow = cadence_handler.shift_report_flow
+    weekly_review_flow = cadence_handler.weekly_review_flow
+    resolved_prompt_log_store = cadence_prompt_log_store
+    if resolved_prompt_log_store is None and use_postgres and pg is not None:
+        resolved_prompt_log_store = PostgresCadencePromptLogStore(pg)
     app.state.cadence_metrics_service = build_cadence_metrics_service(
         sources=CadenceMetricsSources(
             report_store=getattr(shift_flow, "_report_store", None),
             section_store=getattr(shift_flow, "_section_store", None),
-            prompt_log_store=cadence_prompt_log_store,
+            prompt_log_store=resolved_prompt_log_store,
             weekly_review_store=getattr(weekly_review_flow, "_version_store", None),
             forecast_version_store=getattr(resolved_forecast_service, "_version_store", None),
             forecast_actuals_store=getattr(resolved_forecast_service, "_actuals_store", None),
-            metrics_store=InMemoryCadenceMetricsStore(),
-            audit_log=getattr(cadence_handler, "_audit_log", None),
+            metrics_store=PostgresCadenceMetricsStore(pg)
+            if use_postgres and pg is not None
+            else InMemoryCadenceMetricsStore(),
+            audit_log=getattr(cadence_handler, "audit_log", None),
         )
     )
     resolved_onboarding_service = onboarding_service
     resolved_gate_runner = gate_runner
     connector_status_store = None
     if resolved_onboarding_service is None:
-        connector_status_store = InMemoryConnectorStatusStore()
-        resolved_gate_runner = gate_runner or CleanroomGateRunner(
-            connector_status_store=connector_status_store,
-            telegram_client=getattr(handler, "_telegram_client", None),
-        )
-        resolved_onboarding_service = build_default_onboarding_service(
-            gate_runner=resolved_gate_runner
-        )
+        if use_postgres and pg is not None:
+            connector_status_store = PostgresConnectorStatusStore(pg)
+            resolved_gate_runner = gate_runner or CleanroomGateRunner(
+                connector_status_store=connector_status_store,
+                telegram_client=getattr(handler, "telegram_client", None),
+            )
+            resolved_onboarding_service = OnboardingService(
+                run_store=PostgresOnboardingRunStore(pg),
+                gate_store=PostgresOnboardingGateRunStore(pg),
+                tenant_store=PostgresTenantStore(pg),
+                site_store=PostgresSiteStore(pg),
+                config_store=PostgresOnboardingConfigDraftStore(pg),
+                config_pin_store=PostgresConfigPinStore(pg),
+                audit_log=getattr(handler, "audit_log", PostgresAuditLogStore(pg)),
+                event_store=getattr(handler, "event_store", PostgresEventLogStore(pg)),
+                gate_runner=resolved_gate_runner,
+            )
+        else:
+            connector_status_store = InMemoryConnectorStatusStore()
+            resolved_gate_runner = gate_runner or CleanroomGateRunner(
+                connector_status_store=connector_status_store,
+                telegram_client=getattr(handler, "telegram_client", None),
+            )
+            resolved_onboarding_service = build_default_onboarding_service(
+                gate_runner=resolved_gate_runner
+            )
     if connector_status_store is None and resolved_gate_runner is not None:
         connector_status_store = getattr(resolved_gate_runner, "_connector_status_store", None)
+    if connector_status_store is None:
+        connector_status_store = InMemoryConnectorStatusStore()
     app.state.onboarding_service = resolved_onboarding_service
     app.state.onboarding_connector_status_store = connector_status_store
+    resolved_xero_oauth_service = xero_oauth_service or build_default_xero_oauth_service(
+        connector_status_store=connector_status_store
+    )
+    app.state.xero_oauth_service = resolved_xero_oauth_service
     resolved_email_ingest_service = email_ingest_service or build_default_email_ingest_service()
     app.state.email_ingest_service = resolved_email_ingest_service
     resolved_manual_upload_service = manual_upload_service or build_default_manual_upload_service()
@@ -204,7 +840,7 @@ def create_app(
     app.state.controller_pack_service = resolved_controller_pack_service
     resolved_dashboard_service = dashboard_service or build_default_dashboard_service()
     app.state.vc_dashboard_service = resolved_dashboard_service
-    onboarding_telegram = getattr(handler, "_onboarding_service", None)
+    onboarding_telegram = getattr(handler, "onboarding_service", None)
     onboarding_mapping = getattr(onboarding_telegram, "_xero_mapping", None)
     clarification_store = getattr(onboarding_mapping, "_clarifications", None)
     app.state.onboarding_metrics_service = build_onboarding_metrics_service(
@@ -222,6 +858,219 @@ def create_app(
     def healthz() -> dict:
         return {"ok": True}
 
+    @app.get("/health_check")
+    def health_check() -> dict:
+        return {"ok": True}
+
+    @app.get("/connectors/xero/oauth/start")
+    def xero_oauth_start(tenant_id: str, site_id: str | None = None) -> RedirectResponse:
+        service = app.state.xero_oauth_service
+        try:
+            redirect_url = service.start_auth(tenant_id=tenant_id, site_id=site_id)
+        except XeroOAuthConfigError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        except XeroOAuthError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return RedirectResponse(url=redirect_url, status_code=302)
+
+    @app.get("/connectors/xero/oauth/callback", response_class=HTMLResponse)
+    def xero_oauth_callback(
+        code: str | None = None,
+        state: str | None = None,
+        error: str | None = None,
+        error_description: str | None = None,
+    ) -> HTMLResponse:
+        if error:
+            detail = error_description or error
+            raise HTTPException(status_code=400, detail=detail)
+        if not code or not state:
+            raise HTTPException(status_code=400, detail="Missing code or state")
+        service = app.state.xero_oauth_service
+        try:
+            result = service.handle_callback(code=code, state=state)
+        except XeroOAuthStateError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except XeroOAuthTokenError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except XeroOAuthTenantError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except XeroOAuthConfigError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        body = (
+            "<html><body>"
+            "<h2>Xero connected</h2>"
+            f"<p>Tenant: {result.tenant_id}</p>"
+            f"<p>Connector account: {result.external_account_id}</p>"
+            "</body></html>"
+        )
+        return HTMLResponse(body)
+
+    @app.get("/callback", response_class=HTMLResponse)
+    def xero_oauth_callback_alias(
+        code: str | None = None,
+        state: str | None = None,
+        error: str | None = None,
+        error_description: str | None = None,
+    ) -> HTMLResponse:
+        return xero_oauth_callback(
+            code=code,
+            state=state,
+            error=error,
+            error_description=error_description,
+        )
+
+    def _resolve_latest_xero_status(tenant_id: str) -> ConnectorStatus:
+        status_store = app.state.onboarding_connector_status_store
+        statuses = status_store.list_for_tenant(tenant_id)
+        candidates = [entry for entry in statuses if entry.connector_name == "xero"]
+        if not candidates:
+            raise HTTPException(status_code=404, detail="No Xero connector status found")
+        candidates.sort(key=lambda entry: entry.last_checked_at, reverse=True)
+        return candidates[0]
+
+    @app.post("/connectors/xero/bq/apply")
+    def xero_apply_bq(tenant_id: str) -> dict:
+        bq = build_bigquery_adapter()
+        ddls = apply_xero_connector_ddls(tenant_id=tenant_id, bq=bq)
+        return {"status": "applied", "tables": sorted(ddls.keys())}
+
+    @app.post("/connectors/xero/backfill")
+    def xero_backfill(
+        tenant_id: str,
+        months: int | None = None,
+    ) -> dict:
+        status_store = app.state.onboarding_connector_status_store
+        result = run_xero_backfill(
+            tenant_id=tenant_id,
+            status_store=status_store,
+            months=months,
+        )
+        return {
+            "tenant_id": result.tenant_id,
+            "run_id": result.run_id,
+            "status": result.status,
+            "window": result.window.as_dict(),
+            "counts": dict(result.counts),
+            "raw_gcs_uris": dict(result.raw_gcs_uris),
+            "started_at": result.started_at.isoformat(),
+            "finished_at": result.finished_at.isoformat(),
+        }
+
+    @app.post("/connectors/xero/incremental")
+    def xero_incremental(
+        tenant_id: str,
+        site_id: str | None = None,
+    ) -> dict:
+        status_store = app.state.onboarding_connector_status_store
+        result = run_xero_incremental(
+            tenant_id=tenant_id,
+            status_store=status_store,
+            site_id=site_id,
+        )
+        return {
+            "tenant_id": result.tenant_id,
+            "run_id": result.run_id,
+            "status": result.status,
+            "counts": dict(result.counts),
+            "raw_gcs_uris": dict(result.raw_gcs_uris),
+            "cursor_updates": dict(result.cursor_updates),
+            "started_at": result.started_at.isoformat(),
+            "finished_at": result.finished_at.isoformat(),
+        }
+
+    @app.get("/connectors/xero/connections")
+    def xero_connections(tenant_id: str) -> dict:
+        status = _resolve_latest_xero_status(tenant_id)
+        secret_manager = GcpSecretManager()
+        secret = secret_manager.fetch(status.secret_ref)
+        settings = XeroOAuthSettings.from_env()
+        connections = fetch_xero_connections(settings=settings, token_payload=secret.payload)
+        serialized = []
+        for entry in connections:
+            to_dict = getattr(entry, "to_dict", None)
+            if callable(to_dict):
+                serialized.append(dict(to_dict()))
+            else:
+                serialized.append(dict(getattr(entry, "__dict__", {"value": str(entry)})))
+        return {"tenant_id": tenant_id, "connections": serialized}
+
+    @app.post("/connectors/toast/connect")
+    def toast_connect(
+        tenant_id: str,
+        site_id: str,
+        restaurant_guid: str | None = None,
+        restaurant_external_id: str | None = None,
+    ) -> dict:
+        if not restaurant_guid or not restaurant_external_id:
+            loader = ToastSiteConfigLoader()
+            site_cfg = loader.load(tenant_id, site_id)
+            restaurant_guid = restaurant_guid or site_cfg.restaurant_guid
+            restaurant_external_id = restaurant_external_id or site_cfg.restaurant_external_id
+        settings = ToastAuthSettings.from_env()
+        service = ToastAuthService(
+            settings=settings,
+            status_store=app.state.onboarding_connector_status_store,
+        )
+        status = service.connect(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            restaurant_guid=restaurant_guid,
+            restaurant_external_id=restaurant_external_id,
+        )
+        return status.as_dict()
+
+    @app.post("/connectors/toast/bq/apply")
+    def toast_apply_bq(tenant_id: str) -> dict:
+        bq = build_bigquery_adapter()
+        ddls = apply_toast_connector_ddls(tenant_id=tenant_id, bq=bq)
+        return {"status": "applied", "tables": sorted(ddls.keys())}
+
+    @app.post("/connectors/toast/backfill")
+    def toast_backfill(
+        tenant_id: str,
+        site_id: str,
+        days: int | None = None,
+    ) -> dict:
+        status_store = app.state.onboarding_connector_status_store
+        result = run_toast_backfill(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            status_store=status_store,
+            days=days,
+        )
+        return {
+            "tenant_id": result.tenant_id,
+            "run_id": result.run_id,
+            "status": result.status,
+            "window": result.window.as_dict(),
+            "counts": dict(result.counts),
+            "raw_gcs_uris": dict(result.raw_gcs_uris),
+            "started_at": result.started_at.isoformat(),
+            "finished_at": result.finished_at.isoformat(),
+        }
+
+    @app.post("/connectors/toast/incremental")
+    def toast_incremental(
+        tenant_id: str,
+        site_id: str,
+    ) -> dict:
+        status_store = app.state.onboarding_connector_status_store
+        result = run_toast_incremental(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            status_store=status_store,
+        )
+        return {
+            "tenant_id": result.tenant_id,
+            "run_id": result.run_id,
+            "status": result.status,
+            "window": result.window.as_dict(),
+            "counts": dict(result.counts),
+            "cursor_updates": dict(result.cursor_updates),
+            "started_at": result.started_at.isoformat(),
+            "finished_at": result.finished_at.isoformat(),
+        }
+
     @app.post("/integrations/telegram/webhook")
     async def telegram_webhook(
         request: Request,
@@ -230,6 +1079,49 @@ def create_app(
     ) -> dict:
         secret = request.headers.get(TELEGRAM_SECRET_HEADER)
         payload = await request.json()
+        use_cadence = _should_route_to_cadence(payload, cadence_handler, tenant_id)
+        if use_cadence:
+            try:
+                return cadence_handler.handle_update(
+                    tenant_id=tenant_id,
+                    site_id=site_id,
+                    update=payload,
+                    secret_token=secret,
+                )
+            except CadenceTelegramWebhookAuthError as exc:
+                if getattr(cadence_handler, "audit_log", None):
+                    log_webhook_ingest_failure(
+                        audit_log=cadence_handler._audit_log,
+                        tenant_id=tenant_id,
+                        site_id=site_id,
+                        error_type="auth_error",
+                        message=str(exc),
+                        payload={"reason": "invalid_secret"},
+                    )
+                raise HTTPException(status_code=401, detail=str(exc)) from exc
+            except CadenceTelegramWebhookPayloadError as exc:
+                if getattr(cadence_handler, "audit_log", None):
+                    log_webhook_ingest_failure(
+                        audit_log=cadence_handler._audit_log,
+                        tenant_id=tenant_id,
+                        site_id=site_id,
+                        error_type="payload_error",
+                        message=str(exc),
+                        payload={"reason": "invalid_payload"},
+                    )
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception as exc:
+                if getattr(cadence_handler, "audit_log", None):
+                    log_webhook_ingest_failure(
+                        audit_log=cadence_handler._audit_log,
+                        tenant_id=tenant_id,
+                        site_id=site_id,
+                        error_type="handler_error",
+                        message=str(exc),
+                        payload={"reason": "unhandled_exception"},
+                    )
+                raise
+
         try:
             return handler.handle_update(
                 tenant_id=tenant_id,
@@ -238,7 +1130,7 @@ def create_app(
                 secret_token=secret,
             )
         except TelegramWebhookAuthError as exc:
-            if getattr(handler, "_audit_log", None):
+            if getattr(handler, "audit_log", None):
                 log_webhook_ingest_failure(
                     audit_log=handler._audit_log,
                     tenant_id=tenant_id,
@@ -249,7 +1141,7 @@ def create_app(
                 )
             raise HTTPException(status_code=401, detail=str(exc)) from exc
         except TelegramWebhookPayloadError as exc:
-            if getattr(handler, "_audit_log", None):
+            if getattr(handler, "audit_log", None):
                 log_webhook_ingest_failure(
                     audit_log=handler._audit_log,
                     tenant_id=tenant_id,
@@ -260,7 +1152,7 @@ def create_app(
                 )
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
-            if getattr(handler, "_audit_log", None):
+            if getattr(handler, "audit_log", None):
                 log_webhook_ingest_failure(
                     audit_log=handler._audit_log,
                     tenant_id=tenant_id,
@@ -287,7 +1179,7 @@ def create_app(
                 secret_token=secret,
             )
         except CadenceTelegramWebhookAuthError as exc:
-            if getattr(cadence_handler, "_audit_log", None):
+            if getattr(cadence_handler, "audit_log", None):
                 log_webhook_ingest_failure(
                     audit_log=cadence_handler._audit_log,
                     tenant_id=tenant_id,
@@ -298,7 +1190,7 @@ def create_app(
                 )
             raise HTTPException(status_code=401, detail=str(exc)) from exc
         except CadenceTelegramWebhookPayloadError as exc:
-            if getattr(cadence_handler, "_audit_log", None):
+            if getattr(cadence_handler, "audit_log", None):
                 log_webhook_ingest_failure(
                     audit_log=cadence_handler._audit_log,
                     tenant_id=tenant_id,
@@ -309,7 +1201,7 @@ def create_app(
                 )
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
-            if getattr(cadence_handler, "_audit_log", None):
+            if getattr(cadence_handler, "audit_log", None):
                 log_webhook_ingest_failure(
                     audit_log=cadence_handler._audit_log,
                     tenant_id=tenant_id,
@@ -439,6 +1331,16 @@ def create_app(
             assert_role_allowed(action, user)
         except RBACError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    def _require_bootstrap_auth(request: Request) -> None:
+        expected = _bootstrap_token()
+        if not expected:
+            raise HTTPException(status_code=503, detail="Bootstrap token not configured")
+        provided = request.headers.get("x-bootstrap-token") or request.query_params.get(
+            "bootstrap_token"
+        )
+        if not provided or provided != expected:
+            raise HTTPException(status_code=401, detail="Unauthorized")
 
     def _resolve_site_filter(
         user: UserContext,
@@ -1237,6 +2139,53 @@ def create_app(
         if not gate_run:
             raise HTTPException(status_code=404, detail="Gate run not found")
         return gate_run.as_dict()
+
+    @app.post("/admin/bootstrap/invite")
+    async def admin_bootstrap_invite(request: Request) -> dict:
+        _require_bootstrap_auth(request)
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Payload must be a JSON object")
+        tenant_id = _require_str(payload, "tenant_id")
+        site_id = _require_str(payload, "site_id")
+        roles_raw = payload.get("roles") or ["owner"]
+        if isinstance(roles_raw, str):
+            roles = [roles_raw]
+        elif isinstance(roles_raw, list) and all(isinstance(item, str) for item in roles_raw):
+            roles = roles_raw
+        else:
+            raise HTTPException(status_code=400, detail="roles must be a list of strings")
+        created_by = _optional_str(payload.get("created_by")) or "bootstrap"
+        token = _optional_str(payload.get("token"))
+
+        identity_store = getattr(app.state.telegram_handler, "_identity_store", None)
+        if identity_store is None:
+            raise HTTPException(status_code=503, detail="Identity store unavailable")
+
+        if token is None:
+            token = f"bootstrap-{tenant_id}-{site_id}-{int(time.time())}"
+        try:
+            invite = identity_store.issue_invite(
+                token=token,
+                tenant_id=tenant_id,
+                roles=roles,
+                site_ids=[site_id],
+                created_by=created_by,
+                single_use=True,
+            )
+        except InviteError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        bot_username = _resolve_bot_username() or "hospo_os_demo_bot"
+        invite_link = f"https://t.me/{bot_username}?start={invite.token}"
+        return {
+            "invite_token": invite.token,
+            "invite_link": invite_link,
+            "roles": list(invite.roles),
+            "site_ids": list(invite.site_ids),
+            "expires_at": invite.expires_at.isoformat() if invite.expires_at else None,
+            "single_use": invite.single_use,
+        }
 
     def _require_provider_access(actor_id: str | None, tenant_id: str) -> None:
         if not actor_id:

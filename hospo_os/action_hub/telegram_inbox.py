@@ -112,7 +112,13 @@ class TelegramInboxService:
         if not actor_id or not chat_id:
             return None
         command = _parse_command(text)
-        if command not in {"/inbox", "/triage", "/drafts"}:
+        if command == "/inbox":
+            filter_key = INBOX_FILTER_ALL
+        elif command == "/drafts":
+            filter_key = INBOX_FILTER_DRAFTS
+        elif command == "/triage":
+            filter_key = INBOX_FILTER_TRIAGE
+        else:
             return None
         binding = self._resolve_binding(tenant_id, actor_id)
         if not binding:
@@ -133,11 +139,6 @@ class TelegramInboxService:
 
         resolved_site_id = site_id or _default_site(binding)
         tab = INBOX_TAB_REVIEW
-        filter_key = INBOX_FILTER_ALL
-        if command == "/triage":
-            filter_key = INBOX_FILTER_TRIAGE
-        elif command == "/drafts":
-            filter_key = INBOX_FILTER_DRAFTS
         page = 1
         text_out, buttons, page_info = self._render_list(
             tenant_id=tenant_id,
@@ -706,6 +707,22 @@ class TelegramInboxService:
             if not candidate or not _candidate_visible_to_actor(candidate, binding, actor_id):
                 self._telegram.send_message(chat_id=actor_id, text="Candidate not found.")
                 return {"status": "not_found", "candidate_id": item_id}
+            triage_role = self._resolve_triage_role(tenant_id, candidate.site_id)
+            if not triage_role or not _binding_has_role(binding, triage_role):
+                self._telegram.send_message(
+                    chat_id=actor_id,
+                    text="You are not permitted to triage candidates.",
+                )
+                self._log_audit(
+                    tenant_id=tenant_id,
+                    site_id=candidate.site_id,
+                    actor_id=actor_id,
+                    action="inbox_triage_open",
+                    status="denied",
+                    message="Actor not triage owner",
+                    payload={"candidate_id": candidate.candidate_id},
+                )
+                return {"status": "denied", "candidate_id": candidate.candidate_id}
             text = builder.prepare(build_candidate_detail(candidate))
             buttons = build_triage_action_buttons(candidate.candidate_id)
             buttons.append(back_button)

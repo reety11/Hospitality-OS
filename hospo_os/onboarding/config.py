@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +10,7 @@ from hospo_os.config.loader import (
     load_config_files,
     load_json,
     load_schema_pointer,
+    require_config_dir,
     validate_config,
 )
 from hospo_os.util.deep_merge import deep_merge
@@ -29,10 +29,7 @@ def _schema_dir() -> Path:
 
 
 def _config_root() -> Path:
-    env_path = os.environ.get(CONFIG_DIR_ENV)
-    if env_path:
-        return Path(env_path)
-    return Path.cwd()
+    return require_config_dir(CONFIG_DIR_ENV)
 
 
 def _config_paths(site_id: str) -> tuple[Path, Path]:

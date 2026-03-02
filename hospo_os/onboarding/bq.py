@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from hospo_os.connectors.bq import ONBOARDING_CONNECTOR_STATUS_TABLE
 from hospo_os.storage.bq import BqField, BqTable, create_table_ddl, merge_statement
 
 ONBOARDING_TABLES: dict[str, BqTable] = {
@@ -35,20 +36,7 @@ ONBOARDING_TABLES: dict[str, BqTable] = {
         ),
         primary_key=("tenant_id", "invite_token"),
     ),
-    "onboarding_connector_status": BqTable(
-        name="onboarding_connector_status",
-        fields=(
-            BqField("tenant_id", "STRING"),
-            BqField("connector_name", "STRING"),
-            BqField("external_account_id", "STRING"),
-            BqField("status", "STRING"),
-            BqField("last_success_at", "TIMESTAMP"),
-            BqField("last_checked_at", "TIMESTAMP"),
-            BqField("failure_reason", "STRING"),
-            BqField("secret_ref", "STRING"),
-        ),
-        primary_key=("tenant_id", "connector_name", "external_account_id"),
-    ),
+    "onboarding_connector_status": ONBOARDING_CONNECTOR_STATUS_TABLE,
     "onboarding_gate_runs": BqTable(
         name="onboarding_gate_runs",
         fields=(

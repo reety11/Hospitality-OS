@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
+from datetime import date, datetime, time
+from decimal import Decimal
+from enum import Enum
 from typing import Mapping, Sequence
 
 from hospo_os.storage.bq import BqTable, dataset_name, merge_statement, qualify_table
@@ -107,9 +110,15 @@ class BigQueryAdapter:
         return []
 
     def upsert(self, table: BqTable, dataset: str, row: Mapping[str, object]) -> BqQueryJob:
-        self._ensure_primary_keys(table, row)
+        cleaned = _to_bq_values(row)
+        self._ensure_primary_keys(table, cleaned)
         params = [
-            BqQueryParameter(name=field.name, value=row.get(field.name)) for field in table.fields
+            BqQueryParameter(
+                name=field.name,
+                value=_coerce_for_field(field.type, cleaned.get(field.name)),
+                type_hint=field.type,
+            )
+            for field in table.fields
         ]
         sql = merge_statement(table, dataset)
         return self._client.query(sql, params)
@@ -140,6 +149,53 @@ class BigQueryAdapter:
         if self._project:
             return f"{self._project}.{dataset}"
         return dataset
+
+
+def _to_bq_values(value: object) -> object:
+    if value is None:
+        return None
+    if is_dataclass(value):
+        return {field.name: _to_bq_values(getattr(value, field.name)) for field in fields(value)}
+    if isinstance(value, (datetime, date, time)):
+        return value
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, tuple):
+        return [_to_bq_values(item) for item in value]
+    if isinstance(value, list):
+        return [_to_bq_values(item) for item in value]
+    if isinstance(value, Mapping):
+        return {key: _to_bq_values(val) for key, val in value.items()}
+    return value
+
+
+def _coerce_for_field(field_type: str, value: object) -> object:
+    if value is None:
+        return None
+    if field_type == "TIMESTAMP":
+        if isinstance(value, datetime):
+            return value
+        if isinstance(value, str):
+            try:
+                return datetime.fromisoformat(value)
+            except ValueError:
+                return value
+    if field_type == "DATE":
+        if isinstance(value, date) and not isinstance(value, datetime):
+            return value
+        if isinstance(value, str):
+            try:
+                return date.fromisoformat(value)
+            except ValueError:
+                return value
+    if field_type == "NUMERIC" and isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return value
+    return value
 
 
 __all__ = [

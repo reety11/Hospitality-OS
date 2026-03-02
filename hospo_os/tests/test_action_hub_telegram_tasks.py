@@ -21,13 +21,15 @@ def _policy_provider(_tenant_id: str, _site_id: str | None) -> dict:
     }
 
 
-def _build_handler() -> tuple[
-    TelegramWebhookHandler,
-    InMemoryTaskStore,
-    InMemoryTelegramClient,
-    IdentityStore,
-    InMemoryAuditLogStore,
-]:
+def _build_handler() -> (
+    tuple[
+        TelegramWebhookHandler,
+        InMemoryTaskStore,
+        InMemoryTelegramClient,
+        IdentityStore,
+        InMemoryAuditLogStore,
+    ]
+):
     gcs = InMemoryGcsClient()
     idempotency = IdempotencyStore()
     store = InMemorySourceMessageStore()
@@ -175,6 +177,82 @@ def test_mytasks_command_sends_paginated_list() -> None:
     assert message.reply_markup is not None
     callback_data = [btn.callback_data for row in message.reply_markup for btn in row]
     assert "list_page:mytasks:2" in callback_data
+
+
+def test_todo_command_sends_paginated_list() -> None:
+    handler, task_store, telegram_client, identity, _audit_log = _build_handler()
+    _seed_identity(
+        identity,
+        tenant_id="tenant-1",
+        telegram_user_id="42",
+        hospo_user_id="hospo-1",
+        roles=("GM",),
+        site_ids=("site-1",),
+    )
+    task_store.create(
+        _make_task(
+            "task-1",
+            title="Fix freezer",
+            severity="P1",
+            due_date="2026-01-31",
+            assigned_to_provider_user_id="42",
+            site_id="site-1",
+        )
+    )
+    task_store.create(
+        _make_task(
+            "task-2",
+            title="Clean storage",
+            severity="P2",
+            due_date="2026-02-01",
+            assigned_role="GM",
+            site_id="site-1",
+        )
+    )
+    task_store.create(
+        _make_task(
+            "task-3",
+            title="Order filters",
+            severity="P3",
+            due_date="2026-02-02",
+            assigned_role="GM",
+            site_id="site-1",
+        )
+    )
+
+    update = _telegram_update(205, 1, text="/todo", chat_id=42, from_id=42)
+    handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=update,
+        secret_token="secret",
+    )
+
+    sent = telegram_client.list_sent()
+    assert len(sent) == 1
+    message = sent[0]
+    assert "My Tasks" in message.text
+    assert "Fix freezer" in message.text
+    assert "Clean storage" in message.text
+    assert message.reply_markup is not None
+    callback_data = [btn.callback_data for row in message.reply_markup for btn in row]
+    assert "list_page:mytasks:2" in callback_data
+
+
+def test_todo_command_unbound_prompts_onboarding() -> None:
+    handler, _task_store, telegram_client, _identity, _audit_log = _build_handler()
+
+    update = _telegram_update(206, 1, text="/todo", chat_id=42, from_id=42)
+    handler.handle_update(
+        tenant_id="tenant-1",
+        site_id=None,
+        update=update,
+        secret_token="secret",
+    )
+
+    sent = telegram_client.list_sent()
+    assert len(sent) == 1
+    assert sent[0].text == "Please complete onboarding before using /todo."
 
 
 def test_mytasks_pagination_callback_updates_message() -> None:

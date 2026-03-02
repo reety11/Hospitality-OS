@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
-from hospo_os.config.loader import ConfigValidationError, load_config_files
+from hospo_os.config.loader import ConfigValidationError, load_config_files, require_config_dir
 
 CONFIG_DIR_ENV = "HOSPO_CONFIG_DIR"
 TENANT_CONFIG_FILENAME = "tenant_config.json"
@@ -20,10 +19,7 @@ def _schema_dir() -> Path:
 
 
 def _config_root() -> Path:
-    env_path = os.environ.get(CONFIG_DIR_ENV)
-    if env_path:
-        return Path(env_path)
-    return Path.cwd()
+    return require_config_dir(CONFIG_DIR_ENV)
 
 
 def _config_paths(site_id: str) -> tuple[Path, Path]:

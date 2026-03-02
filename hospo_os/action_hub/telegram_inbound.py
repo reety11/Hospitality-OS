@@ -23,7 +23,11 @@ from hospo_os.action_hub.source_messages import (
     SourceMessageStore,
 )
 from hospo_os.action_hub.task_drafts import InMemoryTaskDraftStore, TaskDraftStore
-from hospo_os.action_hub.task_extraction import TaskDraftService, TaskExtractionSettings
+from hospo_os.action_hub.task_extraction import (
+    TaskDraftService,
+    TaskExtractionInput,
+    TaskExtractionSettings,
+)
 from hospo_os.action_hub.tasks import (
     InMemoryTaskMetaStore,
     InMemoryTaskStore,
@@ -32,9 +36,13 @@ from hospo_os.action_hub.tasks import (
 )
 from hospo_os.action_hub.telegram_alerts import (
     AlertAssignSessionStore,
+    CreateTaskSessionStore,
+    HOME_CREATE_TASK_ACTION,
+    HOME_HELP_ACTION,
     HomePanelStore,
     TelegramAlertsService,
     TelegramHomePanelService,
+    build_home_panel_keyboard,
 )
 from hospo_os.action_hub.telegram_confirmation import (
     DraftConfirmationService,
@@ -293,6 +301,39 @@ def _parse_bind_command(text: str | None) -> tuple[str, str] | None:
     return site_id, chat_purpose
 
 
+def _normalise_home_panel_text(text: str | None) -> str | None:
+    if not text:
+        return None
+    cleaned = text.strip().lower()
+    if not cleaned:
+        return None
+    aliases = {
+        "to-do": "todo",
+        "to do": "todo",
+        "todo": "todo",
+        "my tasks": "todo",
+        "mytasks": "todo",
+        "inbox": "inbox",
+        "create task": "create_task",
+        "create": "create_task",
+        "help": "help",
+        "menu": "home",
+        "home": "home",
+        "action hub": "home",
+    }
+    return aliases.get(cleaned)
+
+
+def _is_task_list_command(text: str | None) -> bool:
+    if not text:
+        return False
+    parts = text.strip().split()
+    if not parts:
+        return False
+    command = parts[0].split("@", 1)[0].lower()
+    return command in {"/mytasks", "/todo"}
+
+
 def normalise_update(
     *,
     tenant_id: str,
@@ -369,6 +410,7 @@ class TelegramWebhookHandler:
         triage_merge_sessions: TriageMergeSessionStore | None = None,
         alert_assign_sessions: AlertAssignSessionStore | None = None,
         home_panel_store: HomePanelStore | None = None,
+        create_task_sessions: CreateTaskSessionStore | None = None,
         policy_provider: PolicyProvider | None = None,
         onboarding_service: TelegramOnboardingService | None = None,
         org_memory_service: OrgMemoryTelegramService | None = None,
@@ -401,6 +443,9 @@ class TelegramWebhookHandler:
         if home_panel_store is None and telegram_client:
             home_panel_store = HomePanelStore()
         self._home_panel_store = home_panel_store
+        if create_task_sessions is None and telegram_client:
+            create_task_sessions = CreateTaskSessionStore()
+        self._create_task_sessions = create_task_sessions
         self._policy_provider = policy_provider
         self._onboarding_service = onboarding_service
         self._org_memory = org_memory_service
@@ -470,6 +515,7 @@ class TelegramWebhookHandler:
                 audit_log=self._audit_log,
                 policy_provider=self._policy_provider,
                 state_store=self._home_panel_store,
+                create_task_sessions=self._create_task_sessions,
             )
         if self._telegram_client:
             self._inbox = TelegramInboxService(
@@ -482,6 +528,34 @@ class TelegramWebhookHandler:
                 identity_store=self._identity_store,
                 policy_provider=self._policy_provider,
             )
+
+    @property
+    def task_store(self) -> TaskStore | None:
+        return self._task_store
+
+    @property
+    def candidate_store(self) -> CandidateStore | None:
+        return self._candidate_store
+
+    @property
+    def draft_store(self) -> TaskDraftStore | None:
+        return self._draft_store
+
+    @property
+    def audit_log(self) -> AuditLogStore:
+        return self._audit_log
+
+    @property
+    def identity_store(self) -> IdentityStore:
+        return self._identity_store
+
+    @property
+    def telegram_client(self) -> TelegramClient | None:
+        return self._telegram_client
+
+    @property
+    def onboarding_service(self) -> TelegramOnboardingService | None:
+        return self._onboarding_service
 
     def _is_user_whitelisted(self, tenant_id: str, telegram_user_id: str | None) -> bool:
         if not telegram_user_id:
@@ -561,6 +635,7 @@ class TelegramWebhookHandler:
         command_result: dict[str, Any] | None = None
         onboarding_result: dict[str, Any] | None = None
         block_actions = False
+        allow_unbound_task_list = False
         resolved_site_id = site_id
         chat_type: str | None = None
         chat_id: str | None = None
@@ -580,6 +655,9 @@ class TelegramWebhookHandler:
                 tenant_id=tenant_id,
                 site_id=resolved_site_id,
                 telegram_user_id=from_id,
+            )
+            allow_unbound_task_list = (
+                whitelist_blocked and chat_type == "private" and _is_task_list_command(text)
             )
 
             if text and chat_type == "private" and from_id and self._onboarding_service is not None:
@@ -674,8 +752,23 @@ class TelegramWebhookHandler:
             response["command"] = command_result
         if onboarding_result:
             response["onboarding"] = onboarding_result
+            if (
+                onboarding_result.get("status") == "onboarded"
+                and self._home_panel
+                and from_id
+                and (chat_id or from_id)
+            ):
+                home_panel = self._home_panel.send_home_panel(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    chat_id=chat_id or from_id,
+                    site_id=resolved_site_id,
+                    include_keyboard=True,
+                )
+                if home_panel:
+                    response["home_panel"] = home_panel
         action_result = None
-        if messages and not block_actions:
+        if messages and (not block_actions or allow_unbound_task_list):
             action_result = self._handle_action_hub_message(
                 tenant_id=tenant_id,
                 site_id=resolved_site_id,
@@ -817,6 +910,18 @@ class TelegramWebhookHandler:
                 message_id=message_id,
                 callback_data=data,
             )
+        if (
+            isinstance(data, str)
+            and (result is None or result.get("status") == "ignored")
+            and self._home_panel
+        ):
+            result = self._home_panel.handle_callback(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                chat_id=chat_id,
+                message_id=message_id,
+                callback_data=data,
+            )
         if result is None:
             result = {"status": "ignored"}
         return {
@@ -841,6 +946,49 @@ class TelegramWebhookHandler:
             return None
 
         if chat_type == "private" and text:
+            home_action = _normalise_home_panel_text(text)
+            if home_action == "todo" and self._task_delivery:
+                return {
+                    "command": self._task_delivery.handle_command(
+                        tenant_id=tenant_id,
+                        actor_id=from_id,
+                        chat_id=chat_id or from_id,
+                        site_id=site_id,
+                        text="/todo",
+                    )
+                }
+            if home_action == "inbox" and self._inbox:
+                return {
+                    "command": self._inbox.handle_command(
+                        tenant_id=tenant_id,
+                        actor_id=from_id,
+                        chat_id=chat_id or from_id,
+                        site_id=site_id,
+                        text="/inbox",
+                    )
+                }
+            if home_action in {"create_task", "help"} and self._home_panel:
+                callback = HOME_CREATE_TASK_ACTION if home_action == "create_task" else HOME_HELP_ACTION
+                result = self._home_panel.handle_callback(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    chat_id=chat_id or from_id,
+                    message_id=None,
+                    callback_data=callback,
+                    site_id=site_id,
+                )
+                if result:
+                    return {"home_panel_action": result}
+            if home_action == "home" and self._home_panel:
+                home_panel = self._home_panel.send_home_panel(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    chat_id=chat_id or from_id,
+                    site_id=site_id,
+                    include_keyboard=True,
+                )
+                if home_panel:
+                    return {"home_panel": home_panel}
             if self._org_memory:
                 org_memory_result = self._org_memory.handle_command(
                     tenant_id=tenant_id,
@@ -860,6 +1008,55 @@ class TelegramWebhookHandler:
                     )
                     if edit_result:
                         return {"edit": edit_result}
+            if (
+                self._create_task_sessions
+                and self._draft_service
+                and self._draft_store
+                and self._confirmation
+            ):
+                session = self._create_task_sessions.peek(tenant_id, from_id)
+                if session:
+                    cleaned = text.strip()
+                    if cleaned.lower() in {"/cancel", "cancel"}:
+                        self._create_task_sessions.consume(tenant_id, from_id)
+                        self._telegram_client.send_message(
+                            chat_id=from_id, text="Create task cancelled."
+                        )
+                        return {"create_task": "cancelled"}
+                    if not cleaned:
+                        self._telegram_client.send_message(
+                            chat_id=from_id, text="Task details cannot be empty."
+                        )
+                        return {"create_task": "invalid"}
+                    self._create_task_sessions.consume(tenant_id, from_id)
+                    resolved_site_id = session.site_id or site_id
+                    capture = TaskExtractionInput(
+                        tenant_id=tenant_id,
+                        site_id=resolved_site_id,
+                        source_type="telegram_dm_create",
+                        source_record_id=str(message.provider_message_id),
+                        raw_text=cleaned,
+                        created_by_provider="telegram",
+                        created_by_provider_user_id=from_id,
+                    )
+                    draft = self._draft_service.create_draft(capture)
+                    confirmation = self._confirmation.send_confirmation(
+                        draft=draft,
+                        tagger_chat_id=from_id,
+                        group_chat_id=None,
+                        group_ack=GroupAckSettings(enabled=False, template=""),
+                    )
+                    return {"create_task": confirmation}
+            if self._inbox:
+                inbox_command = self._inbox.handle_command(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    chat_id=chat_id or from_id,
+                    site_id=site_id,
+                    text=text,
+                )
+                if inbox_command:
+                    return {"command": inbox_command}
             if self._triage:
                 triage_update = self._triage.handle_update_response(
                     tenant_id=tenant_id,
@@ -884,26 +1081,6 @@ class TelegramWebhookHandler:
                 )
                 if update_result:
                     return {"task_update": update_result}
-            if self._inbox:
-                inbox_command = self._inbox.handle_command(
-                    tenant_id=tenant_id,
-                    actor_id=from_id,
-                    chat_id=chat_id or from_id,
-                    site_id=site_id,
-                    text=text,
-                )
-                if inbox_command:
-                    return {"command": inbox_command}
-            if self._triage:
-                triage_command = self._triage.handle_command(
-                    tenant_id=tenant_id,
-                    actor_id=from_id,
-                    chat_id=chat_id or from_id,
-                    site_id=site_id,
-                    text=text,
-                )
-                if triage_command:
-                    return {"command": triage_command}
             if self._task_delivery:
                 command_result = self._task_delivery.handle_command(
                     tenant_id=tenant_id,

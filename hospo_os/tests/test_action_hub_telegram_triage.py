@@ -16,19 +16,20 @@ from hospo_os.telegram.client import InMemoryTelegramClient
 
 def _policy_provider(_tenant_id: str, _site_id: str | None) -> dict:
     return {
-        "capture": {"telegram": {"triage_list": {"page_size": 2, "max_pages": 5}}},
         "routing": {"triage_owner_role": "GM"},
     }
 
 
-def _build_handler() -> tuple[
-    TelegramWebhookHandler,
-    InMemoryCandidateStore,
-    InMemoryTaskStore,
-    InMemoryTelegramClient,
-    IdentityStore,
-    InMemoryAuditLogStore,
-]:
+def _build_handler() -> (
+    tuple[
+        TelegramWebhookHandler,
+        InMemoryCandidateStore,
+        InMemoryTaskStore,
+        InMemoryTelegramClient,
+        IdentityStore,
+        InMemoryAuditLogStore,
+    ]
+):
     gcs = InMemoryGcsClient()
     idempotency = IdempotencyStore()
     store = InMemorySourceMessageStore()
@@ -147,7 +148,7 @@ def _make_task(task_id: str, **overrides: str | None) -> Task:
     )
 
 
-def test_triage_command_sends_paginated_list() -> None:
+def test_triage_command_filters_inbox_review() -> None:
     handler, candidate_store, _task_store, telegram_client, identity, _audit_log = _build_handler()
     _seed_identity(
         identity,
@@ -179,12 +180,10 @@ def test_triage_command_sends_paginated_list() -> None:
     assert len(sent) == 1
     message = sent[0]
     assert "Inbox Review (Triage)" in message.text
-    assert "Fix freezer" in message.text
-    assert "Clean storage" in message.text
-    assert "Order filters" in message.text
-    assert message.reply_markup is not None
-    callback_data = [btn.callback_data for row in message.reply_markup for btn in row]
-    assert any(data.startswith("inbox_item:review:triage:") for data in callback_data)
+    assert "Candidate Triage" not in message.text
+    assert "Triage • [P1] Fix freezer" in message.text
+    assert "Triage • [P2] Clean storage" in message.text
+    assert "Triage • [P3] Order filters" in message.text
 
 
 def test_triage_accept_creates_task() -> None:

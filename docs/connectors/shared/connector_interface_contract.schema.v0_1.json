@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hospo-os.local/schemas/connector_interface_contract.schema.v0.1.json",
+  "title": "Connector Interface Contract Schema v0.1",
+  "type": "object",
+  "properties": {
+    "connector_name": {
+      "type": "string"
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "run_type": {
+          "type": "string",
+          "enum": [
+            "backfill",
+            "incremental",
+            "health_check"
+          ]
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finished_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "success",
+            "partial",
+            "failed"
+          ]
+        },
+        "raw_gcs_prefix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error_summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "metrics": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "run_id",
+        "run_type",
+        "started_at",
+        "status"
+      ]
+    },
+    "cursor_update": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "entity_name": {
+          "type": "string"
+        },
+        "cursor_type": {
+          "type": "string",
+          "enum": [
+            "timestamp",
+            "opaque",
+            "page_token"
+          ]
+        },
+        "cursor_value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "entity_name",
+        "cursor_type",
+        "cursor_value"
+      ]
+    }
+  },
+  "required": [
+    "connector_name",
+    "capabilities"
+  ]
+}
