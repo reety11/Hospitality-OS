@@ -1,0 +1,37 @@
+{
+  "project": "London Pub Acquisition",
+  "branchName": "ralph/prd05-build-premises-canonical",
+  "description": "Build canonical pub premises for London by deduping/linking OSM, FHRS, and licensing datasets; derive a unified signals table.",
+  "userStories": [
+    {
+      "id": "US-05-001",
+      "title": "Canonical premises job: dedupe + create pubs_premises and pubs_premises_sources",
+      "description": "As the lead engine, I need a single canonical list of premises (one row per pub venue) even when the same venue appears in multiple sources (OSM, FHRS, licensing).\n\nDefault decision:\n- Deterministic matching first (postcode + address similarity + geo distance when available).\n- Assign a stable `premises_id` (UUIDv5 or hash) based on normalized address/name so IDs don’t churn between runs.\n- Record evidence in `pubs_premises_sources` (source ids + match confidence + method).",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/matching/premises_matcher.py` implementing deterministic matching rules and producing: (a) canonical premises records, (b) source links.",
+        "Add `services/ingest/src/ingest/pubs/jobs/build_premises_canonical.py` that reads from `pubs_raw_osm`, `pubs_raw_fhrs`, `pubs_raw_licences` and writes/upserts to `pubs_premises` and `pubs_premises_sources`.",
+        "`pubs_premises` must include: premises_id, name, address_full, postcode, lat, lon, borough (nullable), status (open/closed/unknown), and `last_seen_at`.",
+        "Add unit tests for matching edge cases: same postcode different streets, same street different numbers, minor name variations, and geo-only matches.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Keep thresholds conservative; false merges are worse than duplicates for lead gen."
+    },
+    {
+      "id": "US-05-002",
+      "title": "Signals job: derive premise-level signals from raw sources",
+      "description": "As the ranking engine, I need a unified `pubs_signals` table keyed by `premises_id` with the best available evidence of status/freshness/licence state.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/jobs/build_premises_signals.py` that derives (at minimum): `osm_status`, `fhrs_last_seen_date`, `fhrs_rating_date`, `licence_status` and writes them to `pubs_signals` keyed by `premises_id`.",
+        "Each signal row must include: `premises_id`, `signal_type`, `signal_value`, `signal_confidence`, `source`, `source_id`, `observed_at`.",
+        "Where multiple sources provide the same signal type, keep all rows but mark a `is_primary` boolean for the best one (highest confidence / most recent).",
+        "Add unit tests using small synthetic raw tables (or fixtures) to verify signal derivation and primary-selection logic.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "This table is meant to be explainable: it should be obvious why a premise ranked highly."
+    }
+  ]
+}

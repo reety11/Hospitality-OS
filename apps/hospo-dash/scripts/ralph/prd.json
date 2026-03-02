@@ -1,0 +1,35 @@
+{
+  "project": "London Pub Acquisition",
+  "branchName": "ralph/prd12-manual-title-workflow",
+  "description": "Optional: add workflow fields to track tenure/freehold research (manual Land Registry checks) and surface a research queue in the UI.",
+  "userStories": [
+    {
+      "id": "US-12-001",
+      "title": "Lead state schema: extend pubs_lead_notes with tenure/title fields",
+      "description": "As the operator, I need to track property tenure and ownership research per pub (freehold vs leasehold, title number, last checked) because this is core to acquisition feasibility.\n\nDefault decision:\n- Keep this manual: the tool stores what the operator finds, it doesn’t automate paid title pulls.\n- Extend `pubs_lead_notes` to include a few structured fields.",
+      "acceptanceCriteria": [
+        "Extend the BigQuery schema for `pubs_lead_notes` to add nullable columns: `tenure` (freehold/leasehold/unknown), `title_number`, `freehold_likelihood` (0-1), `asking_price_gbp` (number), `broker` (string), `last_title_check_date` (date).",
+        "Update API read/write logic to support these new fields without breaking existing notes.",
+        "Add tests ensuring backward compatibility (old notes payloads still work).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P3",
+      "passes": true,
+      "notes": "If schema migrations are hard in BigQuery, create a new table `pubs_lead_state` instead, and leave `pubs_lead_notes` untouched."
+    },
+    {
+      "id": "US-12-002",
+      "title": "Web: add editable tenure/title fields + research queue view",
+      "description": "As the operator, I want to quickly see which high-ranking leads are missing tenure/title research and fill it in from the detail page.",
+      "acceptanceCriteria": [
+        "Update the web premise detail page to display and edit: tenure, title number, freehold likelihood, asking price, broker, last title check date.",
+        "Add a new page `apps/web/app/pubs/research/page.tsx` that lists leads (filterable) where tenure is unknown OR last title check is null, sorted by score.",
+        "Use existing API endpoints for lead list + notes/state; do not add new endpoints unless necessary.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P3",
+      "passes": true,
+      "notes": "Keep it simple: a table view is enough; no Kanban needed."
+    }
+  ]
+}

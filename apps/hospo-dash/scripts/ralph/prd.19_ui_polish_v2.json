@@ -1,0 +1,96 @@
+{
+  "project": "HospoDash \u2014 PRD 19 UI polish (states, locale, freshness, refresh)",
+  "branchName": "pr-19-ui-polish-v2",
+  "description": "Add professional loading/empty/error states, UK formatting defaults, show freshness timestamps, and add safe refresh controls for intraday sales and reservations pacing.",
+  "userStories": [
+    {
+      "id": "US-P19-01",
+      "title": "Add shared formatters (en-GB + GBP defaults) and refactor UI to use them",
+      "description": "Create a single formatting module for currency/integers/percent/time. Default locale should be en-GB and currency GBP unless overridden by env vars.",
+      "acceptanceCriteria": [
+        "New module exists (e.g. `apps/web/lib/format.ts`) exporting formatCurrency/formatInteger/formatTimeBucket/etc",
+        "Defaults are en-GB + GBP; optional overrides via env vars (e.g. DEFAULT_LOCALE, DEFAULT_CURRENCY)",
+        "All existing currency formatting in components/pages is replaced by the shared formatter",
+        "Add Vitest unit tests for formatter behavior (GBP symbol, thousand separators, 0/negative values)",
+        "make check passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "This removes USD hardcoding and prevents inconsistent formatting."
+    },
+    {
+      "id": "US-P19-02",
+      "title": "API: add response and data freshness timestamps to dashboard responses",
+      "description": "Add `generated_at` (response timestamp) and `data_fresh_at` (data freshness timestamp/watermark) to dashboard responses, with documented fallback when watermark is unavailable.",
+      "acceptanceCriteria": [
+        "API response models for dashboard endpoints include `generated_at: datetime` and `data_fresh_at: datetime | null`",
+        "Endpoints set generated_at to response time in UTC",
+        "Endpoints populate data_fresh_at from available freshness/watermark metadata; if unavailable, return null and document fallback",
+        "Update API unit tests and web mock API payloads accordingly",
+        "make check passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "This is not 'data freshness from vendors' yet; it's 'when this response was generated'."
+    },
+    {
+      "id": "US-P19-03",
+      "title": "UI: display 'Last updated' and 'Data fresh as of' clearly",
+      "description": "Update dashboard pages to display the generated_at timestamp in the header (e.g. 'Last updated 09:10').",
+      "acceptanceCriteria": [
+        "Dashboard pages display both response timestamp and data freshness timestamp when available",
+        "Timestamp formatting is locale-aware and concise",
+        "If data_fresh_at is null, UI shows clear fallback text (e.g., 'Data freshness unavailable') without crashing",
+        "Update Playwright tests assertions if needed",
+        "make check passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "This improves trust: users can see whether the page is current."
+    },
+    {
+      "id": "US-P19-04",
+      "title": "Add skeleton loading states (loading.tsx) for dashboard routes",
+      "description": "Add `loading.tsx` routes (and Skeleton UI component if needed) so navigation feels fast and deliberate during SSR data fetches.",
+      "acceptanceCriteria": [
+        "Add loading.tsx for /dashboard and subroutes (/dashboard/sales, /dashboard/reservations, /dashboard/finance, /settings/integrations)",
+        "Skeletons match real layout (avoid major reflow)",
+        "Skeleton components use design tokens and are subtle (no heavy shimmer)",
+        "make check passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": "This is perceived performance: reduce blank-screen time."
+    },
+    {
+      "id": "US-P19-05",
+      "title": "Upgrade empty/error states and page copy to be professional and actionable",
+      "description": "Replace generic/technical messages with concise, helpful copy. Empty states should explain what\u2019s missing and what to do (connect provider, choose another date/site). Error states should not show raw stack traces by default.",
+      "acceptanceCriteria": [
+        "Empty states across modules are intentional and actionable (no generic filler)",
+        "Error states show a user-friendly message + a short 'what to check' hint; raw error detail is hidden behind a disclosure",
+        "Integrations page uses clear labels and includes 'Configure' actions where relevant",
+        "Update Playwright tests if text changed",
+        "make check passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": "This directly addresses 'AI generated dashboard slop' feel."
+    },
+    {
+      "id": "US-P19-06",
+      "title": "Add safe refresh controls (manual + optional auto-refresh) for intraday sales and pacing",
+      "description": "Add a small refresh control that triggers `router.refresh()` on pages where freshness matters (sales intraday + reservations pacing). Optional auto-refresh every 60s with clear indication.",
+      "acceptanceCriteria": [
+        "Sales and Reservations pages include a 'Refresh' button that refreshes data without changing URL params",
+        "Optional auto-refresh (default off) can be enabled via query param or env var, interval 60s minimum",
+        "Auto-refresh does not run on Finance/Settings pages",
+        "Update Playwright tests if necessary",
+        "make check passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": "Keep it simple. Avoid aggressive polling."
+    }
+  ]
+}

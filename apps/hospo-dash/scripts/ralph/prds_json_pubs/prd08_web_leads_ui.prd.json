@@ -1,0 +1,51 @@
+{
+  "project": "London Pub Acquisition",
+  "branchName": "ralph/prd08-web-leads-ui",
+  "description": "Add a web UI to browse ranked pub acquisition leads, inspect details, and track personal notes/stages.",
+  "userStories": [
+    {
+      "id": "US-08-001",
+      "title": "Web: leads list page with filters + sorting",
+      "description": "As the operator, I need a fast way to browse and filter leads (recently closed vs operating independent) with clear reasons for the score.\n\nDefault decision:\n- Add a new page under `apps/web/app/pubs`.",
+      "acceptanceCriteria": [
+        "Add a new route `apps/web/app/pubs/page.tsx` that calls `GET /api/v1/pubs/leads` server-side and renders a table.",
+        "UI must include filters for: target type, min score, borough, status (open/closed/unknown) and sorting by score.",
+        "Each row should show: name, address/postcode, score, reason summary, and a link to the detail page.",
+        "Add basic loading/error states.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Keep it simple and consistent with existing dashboard UI patterns."
+    },
+    {
+      "id": "US-08-002",
+      "title": "Web: premise detail page with signals, sources, and company link",
+      "description": "As the operator, I want to click into a lead and see why it ranked (signals with confidence), where the data came from, and any matched company details.",
+      "acceptanceCriteria": [
+        "Add route `apps/web/app/pubs/[premises_id]/page.tsx` that calls `GET /api/v1/pubs/premises/{premises_id}` server-side.",
+        "Detail page must display: premise info, latest rankings, signals table (type/value/confidence/source/observed_at), sources list (OSM/FHRS/licensing ids), and company details if linked.",
+        "Include a one-click external map link (e.g., to Google Maps) using lat/lon or address.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Do not add client-side map libraries unless already used; keep it lightweight."
+    },
+    {
+      "id": "US-08-003",
+      "title": "Notes/stages: persist operator notes and pipeline stage per premise",
+      "description": "As the operator, I need to track outreach status (e.g., shortlisted / contacted / in diligence / pass) and store private notes per premise.\n\nDefault decision:\n- Store notes/stage in BigQuery table `pubs_lead_notes` keyed by `premises_id` (personal use; low write volume).\n- Provide API endpoints for read/write.\n- Show editable fields in the web detail page.",
+      "acceptanceCriteria": [
+        "Add API endpoints: `GET /api/v1/pubs/premises/{premises_id}/notes` and `POST /api/v1/pubs/premises/{premises_id}/notes` (or merge into the premise detail endpoint) that upsert to `pubs_lead_notes`.",
+        "Notes schema must include: `premises_id`, `stage` (enum-like string), `notes` (text), `updated_at`, `updated_by` (optional, can be fixed to 'operator').",
+        "Update the web detail page to display and edit stage + notes, saving via the API.",
+        "Add tests for API upsert logic (mock BigQuery client).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P1",
+      "passes": false,
+      "notes": "If BigQuery writes from API are undesirable, you can swap to Cloud SQL later; keep the interface stable."
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/prd33-drift-gates-runtime-wiring",
+  "description": "Add drift tests/CI gates so infra runtime wiring regressions (scheduler SA, ALL_TRAFFIC egress) are caught by `make check` before deploy.",
+  "userStories": [
+    {
+      "id": "US-33-001",
+      "title": "Terraform drift gate: fail if Cloud Scheduler uses the wrong oauth_token service account",
+      "description": "As a non-technical operator, I want `make check` to fail if Cloud Scheduler is configured to mint tokens for the wrong service account.\n\nDefault decision:\n- All scheduler jobs must use `google_service_account.scheduler.email`.",
+      "acceptanceCriteria": [
+        "Add a script under `scripts/terraform/` that parses `infra/terraform/cloud_scheduler.tf` and asserts oauth_token.service_account_email references `google_service_account.scheduler.email` (not deploy SA).",
+        "Wire this script into `make check-terraform` (Makefile).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P1",
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-33-002",
+      "title": "Terraform drift gate: fail if Cloud Run uses ALL_TRAFFIC egress without Cloud NAT",
+      "description": "As the operator, I want an automated guardrail that prevents deploying Cloud Run with ALL_TRAFFIC egress unless NAT is also provisioned.\n\nDefault decision:\n- We prefer PRIVATE_RANGES_ONLY, so this gate should fail on ALL_TRAFFIC.",
+      "acceptanceCriteria": [
+        "Add a script under `scripts/terraform/` that searches Terraform for `egress = \"ALL_TRAFFIC\"` in Cloud Run vpc_access blocks.",
+        "If found, the script should also search for a NAT resource (e.g., `google_compute_router_nat`) and fail unless NAT exists.",
+        "Wire this script into `make check-terraform` (Makefile).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P1",
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/prd32-ingest-bigquery-location",
+  "description": "Make ingest BigQuery operations location-correct (EU vs US) by reading BQ_LOCATION and passing it to BigQuery query calls.",
+  "userStories": [
+    {
+      "id": "US-32-001",
+      "title": "Ingest: pass BigQuery location for DML queries and dataset creation",
+      "description": "As the ingest job, I need BigQuery operations (especially DML deletes) to run in the same location as the datasets.\n\nCurrent issue:\n- ingest uses `client.query(...)` without specifying location.\n\nDefault decision:\n- Read `BQ_LOCATION` env var (already in the global env contract).\n- Pass `location=bq_location` to any `client.query(...)` calls.\n- When creating a dataset in local/dev fallback, set dataset.location too.",
+      "acceptanceCriteria": [
+        "In `services/ingest/src/ingest/bq.py`, extend env reading to include BQ_LOCATION (with clear error if missing when needed).",
+        "In `services/ingest/src/ingest/run_ingest.py`, update `_delete_existing_rows_for_range` so `client.query(...)` passes `location=<BQ_LOCATION>`.",
+        "In `services/ingest/src/ingest/bq.py`, when creating a dataset (ensure_dataset), set dataset.location from BQ_LOCATION.",
+        "Add unit tests using a stub BigQuery client to verify location is passed to query calls.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P1",
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

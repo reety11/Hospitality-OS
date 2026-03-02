@@ -1,0 +1,76 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/private-api-service-auth",
+  "description": "Enable web -> private API calls on Cloud Run using ID tokens while preserving dev JWT user auth.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "API: accept dev JWT from X-Dev-Auth header (so Authorization can be used for Cloud Run IAM)",
+      "description": "As a platform owner, I need Cloud Run IAM and app auth to coexist cleanly.",
+      "acceptanceCriteria": [
+        "In services/api/src/hospo_dash_api/auth.py implement support for reading a bearer token from header 'X-Dev-Auth' (exact name) before falling back to Authorization.",
+        "If X-Dev-Auth is present, it must support both formats: 'Bearer <token>' and '<token>' (strip if needed).",
+        "Do not change existing behavior for local dev (Authorization bearer token still works).",
+        "Add tests in services/api/tests/test_auth_header_precedence.py:",
+        "  - When both Authorization and X-Dev-Auth are present, X-Dev-Auth wins.",
+        "  - When only Authorization is present, behavior unchanged.",
+        "  - When X-Dev-Auth is malformed, return 401 with a safe error message.",
+        "All API tests pass."
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Web: when API_REQUIRE_ID_TOKEN=true, call API with Cloud Run ID token + pass dev JWT in X-Dev-Auth",
+      "description": "As an operator, I need the deployed web app to load dashboards when the API is private.",
+      "acceptanceCriteria": [
+        "Add dependency apps/web/package.json: google-auth-library (Node) if not already present.",
+        "Create a small helper module apps/web/lib/cloudrun-id-token.ts that exports:",
+        "  - async function getIdTokenHeaders(audienceUrl: string): Promise<Record<string,string>>",
+        "  - Implementation uses google-auth-library GoogleAuth().getIdTokenClient(audienceUrl) and client.getRequestHeaders().",
+        "In apps/web/lib/dashboard.ts (or shared fetch helper):",
+        "  - If process.env.API_REQUIRE_ID_TOKEN === 'true', fetch must set Authorization to the ID token headers, and must set X-Dev-Auth to the existing dev JWT (from cookie/session).",
+        "  - If API_REQUIRE_ID_TOKEN is not true, keep existing Authorization behavior (dev JWT in Authorization).",
+        "Add unit tests (Vitest) in apps/web/tests/api-id-token-auth.test.ts that mock getIdTokenHeaders and assert:",
+        "  - In ID-token mode, outgoing request contains Authorization: Bearer idtoken AND X-Dev-Auth with dev token.",
+        "  - In normal mode, outgoing request contains Authorization with dev token and no X-Dev-Auth.",
+        "All web unit tests pass."
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Keep the logic server-side only; do not expose ID tokens to the browser."
+    },
+    {
+      "id": "US-003",
+      "title": "Web proxy route /api/v1: support the same dual-auth header scheme",
+      "description": "As a developer, I want client-side fetches via /api/v1 to work in both public and private API modes.",
+      "acceptanceCriteria": [
+        "Update apps/web/app/api/v1/[...path]/route.ts to:",
+        "  - When API_REQUIRE_ID_TOKEN=true: set Authorization to Cloud Run ID token header, and forward the user's dev JWT via X-Dev-Auth.",
+        "  - When API_REQUIRE_ID_TOKEN is not true: keep existing behavior (Authorization uses dev JWT).",
+        "Ensure existing hop-by-hop header stripping remains (do not forward cookie, host, connection, etc.).",
+        "Add/update tests in apps/web/tests/api-v1-proxy-route.test.tsx to cover both modes using env var toggles and mocked getIdTokenHeaders.",
+        "All web tests pass."
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Docs: explain private API mode in plain English (what headers exist and why)",
+      "description": "As a layman, I need to understand why there are two tokens and how to debug failures.",
+      "acceptanceCriteria": [
+        "Update docs/runbooks/gcp_ops.md with a new section: 'Private API mode (Cloud Run IAM)'.",
+        "Include: what API_REQUIRE_ID_TOKEN does, what headers are used (Authorization vs X-Dev-Auth), and how to troubleshoot 401/403 in Cloud Run logs.",
+        "No secrets in docs.",
+        "All tests pass."
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

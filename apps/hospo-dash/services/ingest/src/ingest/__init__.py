@@ -1,0 +1,1 @@
+"""Hospo Dash ingestion service."""

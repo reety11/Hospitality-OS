@@ -1,0 +1,50 @@
+{
+  "project": "London Pub Acquisition",
+  "branchName": "ralph/prd01-pubs-foundations",
+  "description": "Foundation for a personal-use London pub acquisition lead engine: BigQuery schemas, shared normalization utilities, and docs/contracts.",
+  "userStories": [
+    {
+      "id": "US-01-001",
+      "title": "Pubs schema: add BigQuery table DDLs and ensure_pubs_tables() helper",
+      "description": "As the ingest pipeline, I need a stable BigQuery schema for pub lead generation so that downstream jobs (matching, ranking, UI) can rely on consistent tables.\n\nDefault decision:\n- Store raw source data in separate raw tables.\n- Build a canonical `pubs_premises` table + supporting link/signal/ranking tables.\n- Keep DDL in-repo and have ingest create tables if missing (idempotent).",
+      "acceptanceCriteria": [
+        "Create folder `services/ingest/src/ingest/pubs/sql/` and add DDL files (one per table) for: `pubs_raw_osm`, `pubs_raw_fhrs`, `pubs_raw_licences`, `pubs_premises`, `pubs_premises_sources`, `pubs_company_candidates`, `pubs_premises_company_links`, `pubs_companies`, `pubs_signals`, `pubs_rankings`, `pubs_lead_notes`.",
+        "Add `services/ingest/src/ingest/pubs/bq_schema.py` with `ensure_pubs_tables(client, dataset_id: str, bq_location: str)` that creates tables if missing by executing the DDL files.",
+        "Ensure `ensure_pubs_tables` passes `location=bq_location` for any BigQuery queries it runs.",
+        "Add unit tests (stub BigQuery client) verifying: (a) DDL files are read, (b) table creation is attempted only when table is missing, (c) location is passed.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Keep schemas intentionally denormalized and analytics-friendly (JSON columns allowed) because this is a personal lead-gen tool."
+    },
+    {
+      "id": "US-01-002",
+      "title": "Normalization utils: postcode/address/name normalization + geo helpers",
+      "description": "As the matching pipeline, I need consistent normalization of postcodes, addresses, and names so deterministic entity resolution is possible before using any LLM assistance.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/normalize.py` with helpers: `normalize_postcode()`, `normalize_whitespace()`, `normalize_address_lines()`, `normalize_name()`, and `haversine_meters(lat1, lon1, lat2, lon2)`.",
+        "Normalization rules must be deterministic, documented in docstrings, and safe for UK addresses (e.g., postcode normalization).",
+        "Add unit tests covering typical London address edge cases (spacing, punctuation, SW1A 1AA formatting, etc.).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Keep this pure-Python (no heavy deps) unless the repo already uses a text-similarity library."
+    },
+    {
+      "id": "US-01-003",
+      "title": "Docs/contracts: data sources, licensing notes, and pipeline overview",
+      "description": "As the operator, I need clear docs for what data we ingest, how it is used, and what the licensing constraints are (personal lead generation only).",
+      "acceptanceCriteria": [
+        "Add `docs/contracts/pubs_lead_engine.md` describing: entities (premises/operator/owner), tables, pipeline stages (raw ingest → canonical → matching → ranking → UI), and how to run locally.",
+        "Add `docs/contracts/pubs_data_sources_and_licensing.md` listing each source (OSM, FHRS, borough licensing registers, Companies House) with a brief note on usage constraints and required attribution.",
+        "If the web UI will display map data from OSM, include an attribution note in the docs so it is not forgotten.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P1",
+      "passes": false,
+      "notes": "Do not add legal advice; just document what the system is doing and what the operator must respect."
+    }
+  ]
+}

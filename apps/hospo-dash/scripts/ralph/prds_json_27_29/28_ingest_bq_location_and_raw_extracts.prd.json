@@ -1,0 +1,46 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/ingest-bq-location-raw-extracts",
+  "description": "Make ingest honor BQ_LOCATION and optionally write raw extracts to disk/GCS for debugging.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Ingest: read and use BQ_LOCATION everywhere (client + query jobs + dataset creation)",
+      "description": "As a platform owner, I need ingest to work in EU datasets without BigQuery location errors.",
+      "acceptanceCriteria": [
+        "Update services/ingest/src/ingest/config.py (or equivalent) to include BQ_LOCATION in the BigQuery env/config object.",
+        "Update services/ingest/src/ingest/bq.py to:",
+        "  - Create bigquery.Client with location set (either client.location or passing location where supported).",
+        "  - When running client.query(...), pass location explicitly if the library supports it (or ensure client.location is set).",
+        "  - When creating a dataset in ensure_dataset(), set dataset.location = configured location before create_dataset().",
+        "Add a unit test in services/ingest/tests/test_bq_location.py that:",
+        "  - Sets env BQ_LOCATION=EU and asserts BigQueryHelper uses EU location for queries/dataset creation (mock bigquery.Client).",
+        "Update docs/contracts/env_contract.md if needed to clarify that ingest REQUIRES BQ_LOCATION in deployed environments.",
+        "All ingest tests pass."
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "This is a real production failure mode: EU datasets + US query jobs = errors."
+    },
+    {
+      "id": "US-002",
+      "title": "Ingest: optional raw extracts written to local disk in dev; to GCS when RAW_BUCKET is set",
+      "description": "As an operator, I want to inspect the raw connector payload that produced the numbers.",
+      "acceptanceCriteria": [
+        "Implement integration of RawExtractWriter inside ingest run flow (services/ingest/src/ingest/run_ingest.py):",
+        "  - After each fetch_* call (sales/reservations/finance), write a raw extract containing: provider, site_id, business_date, domain, record_count, records (fixtures for now), and state.watermark.",
+        "  - Naming must follow raw_writer.raw_extract_object_name() contract (raw/{provider}/{site_id}/{date}/{timestamp}.json).",
+        "  - When RAW_BUCKET is set, instantiate google.cloud.storage.Client() and pass it into RawExtractWriter so writes succeed in GCP.",
+        "  - When RAW_BUCKET is not set, writes go to ./data/raw/... on disk.",
+        "Add unit tests in services/ingest/tests/test_raw_extract_writer_integration.py that:",
+        "  - With RAW_BUCKET unset, ingest writes a local file under ./data/raw/... (use tmp_path and pass base_dir).",
+        "  - With RAW_BUCKET set, ingest uses the injected gcs_client mock and calls upload_from_string once per domain/date.",
+        "Update docs/spec/07_Ingestion_Runtime.md with a short section 'Raw Extracts' explaining where to find them in GCS and how to use them for debugging.",
+        "All ingest tests pass."
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Keep extract size reasonable: one file per domain per date window, not per row."
+    }
+  ]
+}

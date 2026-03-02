@@ -1,0 +1,304 @@
+# Hospo Dash — Ralph Progress Log (append-only)
+
+## Codebase Patterns (append-only)
+- [TEMPLATE] Add conventions here as they become real. Example: "All API endpoints live under /v1 and return RFC7807 error bodies."
+
+## Completed Work (append-only)
+- [TEMPLATE] YYYY-MM-DD: US-001 completed — short summary
+
+- 2026-02-09: US-001 completed — added BigQuery client module in `services/api/src/hospo_dash_api/bigquery.py` with env-driven config (`GCP_PROJECT`, `BQ_DATASET_MARTS`) and unit tests that mock BigQuery client construction. Quality gate: `make check` passes.
+
+- 2026-02-09: US-001 completed — scaffolded Terraform project in `infra/terraform` with pinned `hashicorp/google` provider (`~> 5.0`), required `project_id` + `region` variables, and minimal provider config. Added `infra/terraform/README.md` with dev init/plan/apply instructions. Quality gate: `make check` passes.
+
+- 2026-02-09: US-001 completed — added monorepo skeleton directories and expanded root README with repo layout and dev entrypoints. Quality gate note: `make check` not available yet; ran `scripts/ralph/closest_equivalent_checks.sh` (no checks exist yet).
+
+- 2026-02-09: US-002 completed — added baseline hygiene: expanded root `.gitignore` (Python/Node/macOS/Terraform/env/editor artifacts), added root `.editorconfig`, and added `apps/web/.prettierrc.json`. Quality gate note: `make check` not available yet; ran `scripts/ralph/closest_equivalent_checks.sh`.
+
+## Open Problems / Follow-ups (append-only)
+- [TEMPLATE] Note anything discovered that needs a new PRD story.
+
+- 2026-02-09: US-003 completed — added ADR at `docs/decisions/000_architecture.md` documenting stack defaults (GCP/BigQuery/Cloud Run/Postgres/Next.js/FastAPI/dbt/Secret Manager). Quality gate note: `make check` missing; ran `bash scripts/ralph/closest_equivalent_checks.sh`.
+
+- 2026-02-09: US-004 completed — updated `AGENTS.md` with canonical commands section (quality gate + common dev commands). Quality gate note: `make check` not available yet; ran `bash scripts/ralph/closest_equivalent_checks.sh`.
+
+- 2026-02-09: US-005 completed — added root `Makefile` with standard dev targets (`bootstrap`, `fmt`, `lint`, `typecheck`, `test`, `check`, `dev-api`, `dev-web`). `make check` now exists and runs lint + typecheck + test (currently stubbed to succeed until underlying tooling is implemented).
+
+- 2026-02-09: US-006 completed — scaffolded FastAPI app in `services/api` with GET `/health` returning `{ "status": "ok" }`, plus pytest coverage. Updated `make dev-api` to run uvicorn and `make test` to run pytest (uses `python3`). Quality gate: `make check` passes.
+
+- 2026-02-09: US-007 completed — added `ruff` + `mypy` configs to `services/api/pyproject.toml`, wired `make lint` to `ruff check` and `make typecheck` to run mypy from `services/api`. Updated `requirements-dev.txt` to include ruff/mypy/type stubs. Quality gate: `make check` passes.
+
+- 2026-02-09: US-008 completed — added `services/api/Dockerfile` (FastAPI/uvicorn, Cloud Run-style `PORT=8080`) and `docs/runbooks/local_dev.md` with build/run instructions for the API container. Quality gate: `make check` passes.
+
+- 2026-02-09: US-009 completed — scaffolded Next.js (TypeScript) web app in `apps/web` using App Router, added basic shell layout (left nav + main content), and added placeholder `/dashboard` page. Wired `make dev-web` and included web `tsc --noEmit` in `make typecheck`. Quality gate: `make check` passes.
+
+- 2026-02-09: US-010 completed — configured Next.js ESLint via `apps/web/.eslintrc.json` and wired web lint into root `make lint`. Added `.next/` + `apps/web/tsconfig.tsbuildinfo` to root `.gitignore`. Quality gate: `make check` passes.
+
+- 2026-02-09: US-011 completed — added `apps/web/Dockerfile` (multi-stage Node build, Cloud Run-style `PORT=8080`) and expanded `docs/runbooks/local_dev.md` with web container build/run steps. Quality gate: `make check` passes.
+
+- 2026-02-09: US-012 completed — added root `docker-compose.yml` for local Postgres, and added API DB connectivity via `DATABASE_URL` with `/health/db` endpoint + tests. Updated API dependencies to include SQLAlchemy + psycopg. Quality gate: `make check` passes.
+
+- 2026-02-09: US-013 completed — added Alembic migration framework for `services/api` (`services/api/alembic.ini` + `services/api/alembic/` scaffolding) and added `make db-migrate` to run migrations against `DATABASE_URL` (defaults to local docker-compose Postgres). Quality gate: `make check` passes.
+
+- 2026-02-09: US-014 completed — added core multi-tenant tables via Alembic migration (tenants, sites, users, memberships) with UUID PKs and created_at/updated_at timestamps. Wired Alembic autogenerate metadata and added a migration smoke test (skips unless DATABASE_URL is set). Quality gate: `make check` passes.
+
+- 2026-02-09: US-015 completed — added Alembic migration `0002_integrations_and_sync_runs` creating `integrations`, `integration_accounts`, and `sync_runs` tables (provider/status enums), plus SQLAlchemy models and migration test coverage. Quality gate: `make check` passes.
+
+- 2026-02-09: US-016 completed — added DEV JWT auth dependency (`services/api/src/hospo_dash_api/auth.py`) and protected `/v1/ping` behind `Authorization: Bearer <token>`; `/health` remains public. Added unit tests for allowed/denied cases. Quality gate: `make check` passes.
+
+- 2026-02-09: US-017 completed — added tenant-scoped metadata endpoints: `GET /v1/me` (returns user_id + tenant_id) and `GET /v1/sites` (returns sites for token tenant). Added unit tests for tenant isolation; DB-backed tests are skipped unless `DATABASE_URL` is set. Quality gate: `make check` passes.
+
+- 2026-02-09: US-018 completed — added `GET /v1/version` returning `{ git_sha, build_time }` (dev defaults for now) and added unit test coverage. Quality gate: `make check` passes.
+
+- 2026-02-09: US-019 completed — added GitHub Actions workflow at `.github/workflows/ci.yml` to run `make check` on pull requests and on pushes to `main`, with pip + npm caching and dependency installs for API + web. Quality gate: `make check` passes.
+
+- 2026-02-09: US-020 completed — expanded `scripts/ralph/README.md` with a clear manual single-iteration runbook for Ralph-style loops (branch check, required reads, story selection, check + commit + progress log steps). Quality gate: `make check` passes.
+
+- 2026-02-09: US-002 completed — configured Terraform remote state backend using GCS (`backend "gcs"` with placeholders) and documented one-time bucket creation + `terraform init -migrate-state` steps in `infra/terraform/README.md`. Quality gate: `make check` passes.
+
+- 2026-02-09: US-003 completed — added core service accounts (`api`, `ingest`, `deploy`) and least-privilege project IAM bindings in `infra/terraform/iam.tf`, plus `service_accounts` output in `infra/terraform/outputs.tf` and README notes. Quality gate: `make check` passes.
+
+- 2026-02-09: US-004 completed — added Artifact Registry repos for backend + web in Terraform (regional, uses var.region). Quality gate: /Library/Developer/CommandLineTools/usr/bin/make lint
+Running ruff
+All checks passed!
+Running web eslint
+
+> hospo-dash-web@0.0.0 lint
+> next lint
+
+✔ No ESLint warnings or errors
+/Library/Developer/CommandLineTools/usr/bin/make typecheck
+Running mypy
+Success: no issues found in 11 source files
+Running web typecheck
+
+> hospo-dash-web@0.0.0 typecheck
+> tsc --noEmit
+
+/Library/Developer/CommandLineTools/usr/bin/make test
+Running tests
+.......sss..                                                             [100%]
+=============================== warnings summary ===============================
+services/api/tests/test_auth.py::test_v1_allows_valid_dev_jwt
+services/api/tests/test_v1_metadata.py::test_v1_me_echoes_token_when_user_missing
+  /Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/site-packages/jwt/api_jwt.py:153: InsecureKeyLengthWarning: The HMAC key is 6 bytes long, which is below the minimum recommended length of 32 bytes for SHA256. See RFC 7518 Section 3.2.
+    return self._jws.encode(
+
+services/api/tests/test_auth.py::test_v1_allows_valid_dev_jwt
+services/api/tests/test_v1_metadata.py::test_v1_me_echoes_token_when_user_missing
+  /Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/site-packages/jwt/api_jwt.py:371: InsecureKeyLengthWarning: The HMAC key is 6 bytes long, which is below the minimum recommended length of 32 bytes for SHA256. See RFC 7518 Section 3.2.
+    decoded = self.decode_complete(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html passes.
+
+- 2026-02-09: US-005 completed — provisioned Cloud SQL Postgres (private IP), app DB + user, and stored generated DB password in Secret Manager. Added Terraform variables `environment`, `vpc_network_self_link`, `cloudsql_tier` and outputs for Cloud SQL connection details. Quality gate: `make check` passes.
+
+- 2026-02-09: US-006 completed — provisioned Serverless VPC Access connector (`google_vpc_access_connector`) in `infra/terraform` with configurable CIDR (`vpc_connector_cidr`) and output `vpc_connector`. Documented usage in `infra/terraform/README.md`. Quality gate: `make check` passes.
+
+- 2026-02-09: US-007 completed — provisioned BigQuery datasets (`hospo_raw`, `hospo_staging`, `hospo_marts`) in `infra/terraform/bigquery.tf` with `default_table_expiration_ms = null` (disabled). Added `var.bigquery_location` (default `EU`), output `bigquery_datasets`, and documented in `infra/terraform/README.md`. Quality gate: `make check` passes.
+
+- 2026-02-09: US-008 completed — provisioned GCS buckets for raw extracts + dbt artifacts in `infra/terraform/gcs.tf` (uniform bucket-level access; raw bucket has versioning enabled). Added `gcs_buckets` output and documented naming/behavior in `infra/terraform/README.md`. Quality gate: `make check` passes.
+
+- 2026-02-09: US-011 completed — added placeholder Cloud Run v2 service for API in `infra/terraform/cloud_run_api.tf` (uses `hospo-api` service account, Serverless VPC Access connector, and env var placeholders). Added variables `api_image`/`web_image` and min-instances knobs, and output `cloud_run_services`. Quality gate: `make check` passes.
+
+- 2026-02-09: US-012 completed — added placeholder Cloud Run v2 service for web in `infra/terraform/cloud_run_web.tf` with env var placeholder `API_BASE_URL`, plus a dedicated `hospo-web` service account and minimal log/metric IAM. Updated `infra/terraform/README.md` and outputs. Quality gate: `make check` passes.
+
+- 2026-02-09: US-009 completed — provisioned Pub/Sub topics for ingestion triggers in Terraform (sales/reservations/finance) and added `pubsub_topics` output + README docs. Quality gate: `make check` passes.
+
+- 2026-02-09: US-013 completed — added Cloud Run v2 Job `hospo-ingest-${environment}` in `infra/terraform/cloud_run_ingest_job.tf` (uses ingest service account + Serverless VPC Access connector), with `var.ingest_image`, placeholder args/env, and `cloud_run_jobs` output + README docs. Quality gate: `make check` passes.
+
+- 2026-02-09: US-014 completed — added Cloud Scheduler jobs to invoke the ingest Cloud Run Job: sales every 15m, reservations every 15m, and nightly finance/backfill at 02:00 UTC. Added `cloud_scheduler_jobs` output and documented in `infra/terraform/README.md`. Quality gate: `make check` passes.
+
+- 2026-02-09: US-015 completed — added day-1 GCP ops runbook at `docs/runbooks/gcp_ops.md` covering Terraform apply, Cloud Run deploys, Secret Manager workflows, log viewing, and rollback via revision traffic routing. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- Runbooks live under `docs/runbooks/` and should include exact commands + "success looks like" checks for operators.
+
+- 2026-02-09: US-016 completed — added GitHub Actions workflow `.github/workflows/build_images.yml` to build/push `services/api/Dockerfile` and `apps/web/Dockerfile` images to Artifact Registry on pushes to `main` using Workload Identity Federation (`google-github-actions/auth@v2`). Quality gate: `make check` passes.
+
+- 2026-02-09: US-017 completed — added GitHub Actions workflow `.github/workflows/deploy.yml` that deploys Cloud Run services (api, web) after the image build workflow succeeds on `main` using `workflow_run`. Workflow prints deployed revision + URL and exposes them as job outputs. Quality gate: `make check` passes.
+
+- 2026-02-09: US-018 completed — added environment separation for Terraform via workspaces by changing GCS backend prefix to `terraform/state/${WORKSPACE}` and documenting `terraform workspace select dev|prod` flows in `infra/terraform/README.md`. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- Terraform env separation: use workspaces + `${WORKSPACE}` in state prefix.
+
+- 2026-02-09: US-019 completed — added basic monitoring in `infra/terraform/monitoring.tf`: uptime check against Cloud Run API `/health` endpoint and an alert policy notifying via email channel configured by `var.monitoring_alert_email`. Updated Terraform README with monitoring section. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- Monitoring defaults: create a simple uptime check + email notification channel with an alert policy keyed to the uptime check ID.
+
+- 2026-02-10: US-003 completed — implemented GET /v1/dashboard/overview endpoint that queries marts.agg_daily_site_kpis with tenant isolation. Returns DashboardOverviewResponse with business_date, net_sales, gross_sales, total_checks, avg_check_value, booked_covers. Supports optional business_date query param (defaults to today). Partition filter on business_date for BigQuery optimization. Added unit tests verifying SQL includes business_date filter and tenant_id parameter. Quality gate: lint + typecheck + tests pass (25 passed, 3 skipped).
+
+- 2026-02-10: US-004 completed — implemented GET /v1/dashboard/sales/intraday endpoint that queries marts.agg_intraday_sales_15m with tenant isolation. Returns 15-minute buckets with net_sales and cumulative_net_sales per bucket. Accepts site_id and business_date query params (defaults to today). Added partition filter on business_date for BigQuery optimization. Added 9 unit tests verifying SQL filters include site_id + date + tenant_id. Quality gate: ruff lint passes, 46 tests pass (9 new + 37 existing, 3 skipped).
+
+- 2026-02-10: US-004 verification completed — confirmed /v1/dashboard/overview endpoint + DashboardOverviewResponse fields + tenant isolation; ran make check (all tests pass; DB tests skipped without DATABASE_URL).
+
+- 2026-02-24: US-01-001 completed — added pubs schema DDL files under `services/ingest/src/ingest/pubs/sql/` for 11 canonical/raw tables, implemented `ensure_pubs_tables(client, dataset_id, bq_location)` in `services/ingest/src/ingest/pubs/bq_schema.py` with missing-table checks + location-aware BigQuery DDL execution, and added unit coverage in `services/ingest/tests/test_pubs_bq_schema.py` for DDL reads, missing-only creation, and `location` propagation. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For SQL-managed BigQuery table setup in ingest, keep one DDL file per table under `services/ingest/src/ingest/<domain>/sql/` and use a helper that checks table existence before issuing `client.query(..., location=...)`.
+
+- 2026-02-24: US-01-002 completed — added `services/ingest/src/ingest/pubs/normalize.py` with deterministic helpers for whitespace, UK postcode, address line, and name normalization plus `haversine_meters(...)`; added edge-case unit coverage in `services/ingest/tests/test_pubs_normalize.py` for London spacing/punctuation cases and `SW1A 1AA` canonicalization. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For pubs matching prep, keep normalization logic in pure-Python helpers under `services/ingest/src/ingest/pubs/normalize.py` and canonicalize valid UK postcodes to uppercase with a single inward-code space.
+
+- 2026-02-24: US-01-003 completed — added `docs/contracts/pubs_lead_engine.md` (entities, table inventory, pipeline stages, local run steps) and `docs/contracts/pubs_data_sources_and_licensing.md` (OSM/FHRS/borough registers/Companies House usage constraints and OSM attribution note for map display). Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For pubs-domain contract stories, keep operator-facing system docs in `docs/contracts/pubs_lead_engine.md` and source/licensing obligations in `docs/contracts/pubs_data_sources_and_licensing.md`.
+
+- 2026-02-24: US-02-001 completed — added `services/ingest/src/ingest/pubs/osm_overpass.py` with a Greater London Overpass query builder, timeout/retry HTTP fetcher, and parser that normalizes OSM node/way/relation pubs into records containing center lat/lon, `addr:*` fields, and raw tags. Added canned fixture `services/ingest/tests/fixtures/osm/overpass_pubs_sample.json` and unit tests in `services/ingest/tests/test_pubs_osm_overpass.py` covering query filters, retry behavior, and parser output. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For Overpass integrations in ingest, keep HTTP fetch logic injectable (`transport` + `sleep_fn`) so retry behavior is unit tested without live network calls.
+
+- 2026-02-24: US-02-002 completed — added `services/ingest/src/ingest/pubs/jobs/ingest_osm_pubs.py` with a CLI-friendly `python -m ingest.pubs.jobs.ingest_osm_pubs` entrypoint that ensures pubs tables, fetches OSM pubs, stages rows, and upserts into `pubs_raw_osm` via `MERGE` keyed on `(osm_type, osm_id)` with `ingested_at` + `source_run_id` metadata. Updated `services/ingest/src/ingest/pubs/sql/pubs_raw_osm.sql` to include OSM key/shape metadata columns and added unit coverage in `services/ingest/tests/test_pubs_ingest_osm_job.py` for merge key SQL, staged row mapping, location propagation, and staging cleanup on failure. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For ingest upsert jobs, use a dataset-local staging table + `MERGE` on stable source keys and always `DROP TABLE IF EXISTS` in a `finally` block.
+
+- 2026-02-24: US-02-003 completed — added `services/ingest/src/ingest/pubs/osm_signals.py` to derive `osm_status` (`open|closed|disused|unknown`) and confidence from OSM tags, then updated `services/ingest/src/ingest/pubs/jobs/ingest_osm_pubs.py` to upsert one `osm_status` signal per OSM record into `pubs_signals` using a staging table + `MERGE` keyed on `(source, source_id, signal_type)`, with `source='osm'` and `source_id='<osm_type>:<osm_id>'`. Added unit coverage in `services/ingest/tests/test_pubs_osm_signals.py` and extended ingest job tests for signal staging/merge behavior. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For source-level ingest signals, keep tag-to-signal derivation in a dedicated helper module and upsert signals via staging+MERGE keyed by `(source, source_id, signal_type)`.
+
+- 2026-02-24: US-03-001 completed — added `services/ingest/src/ingest/pubs/fhrs.py` with an FHRS API v2 client (`x-api-version` header), paginated `get_establishments(...)`, parser validation, retry handling, and `load_london_local_authority_ids()` config loader. Added `services/ingest/src/ingest/pubs/config/london_local_authorities.json` with 33 Greater London LocalAuthorityIds sourced from FHRS `authorities/basic` (retrieved 2026-02-24). Added fixture-driven unit tests in `services/ingest/tests/test_pubs_fhrs.py` plus FHRS fixtures under `services/ingest/tests/fixtures/fhrs/`. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For FHRS integrations in ingest, keep borough/authority ID lists in `services/ingest/src/ingest/pubs/config/*.json` with explicit source metadata, and unit-test pagination/parsing via injected transports and canned FHRS fixtures.
+
+- 2026-02-24: US-03-002 completed — added `services/ingest/src/ingest/pubs/jobs/ingest_fhrs_pubs.py` with a runnable FHRS ingest job that calls `ensure_pubs_tables`, iterates London local authority IDs, fetches `businessTypeId=7843` establishments, and upserts into `pubs_raw_fhrs` via staging-table `MERGE` keyed on `fhrs_id`. The job enforces required raw columns (name/address/postcode/lat/lon/local authority/rating/business type/last updated), writes `ingested_at` + `source_run_id`, stores `source_payload` JSON, and executes all BigQuery queries with `BQ_LOCATION`. Added unit tests in `services/ingest/tests/test_pubs_ingest_fhrs_job.py` for multi-authority fetch + dedupe-by-FHRSID mapping, merge key SQL, location propagation, and staging cleanup on insert failure. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For FHRS raw ingest jobs, fetch per local authority then dedupe by `FHRSID` before staging+`MERGE`, with `LocalAuthorityId` falling back to the iterated authority ID when payload values are missing.
+
+- 2026-02-24: US-03-003 completed — added `services/ingest/src/ingest/pubs/fhrs_signals.py` to derive `fhrs_last_seen_date` and `fhrs_rating_date` signals from FHRS records with ISO-date normalization and confidence scores, then updated `services/ingest/src/ingest/pubs/jobs/ingest_fhrs_pubs.py` to upsert those signals into `pubs_signals` via staging-table `MERGE` keyed on `(source, source_id, signal_type)` with `source='fhrs'` and `source_id='<FHRSID>'`. Added fixture-driven signal tests in `services/ingest/tests/test_pubs_fhrs_signals.py` plus fixture `services/ingest/tests/fixtures/fhrs/signals_sample.json`, and expanded FHRS ingest job tests for signal staging/merge coverage. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For FHRS freshness signals, derive dates in a dedicated helper module and always normalize to ISO `YYYY-MM-DD` before staging+`MERGE` into `pubs_signals`.
+
+- 2026-02-24: US-04-001 completed — added a new config-driven licensing ingest module under `services/ingest/src/ingest/pubs/licensing/` (`source_config.py`, `csv_ingest.py`, `normalize.py`), added `services/ingest/src/ingest/pubs/config/licensing_sources.json` for multi-source mappings, expanded `services/ingest/src/ingest/pubs/sql/pubs_raw_licences.sql` to the normalized schema fields (`licensing_authority`, address/name/status/ref, `row_hash`, `raw_row_json`, `source_run_id`), and added fixture-driven tests in `services/ingest/tests/test_pubs_licensing_*.py` (no live network). Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For borough licensing ingest, keep per-source CSV mappings in `services/ingest/src/ingest/pubs/config/licensing_sources.json` and use injected CSV transports in tests to avoid live network calls.
+
+- 2026-02-24: US-04-002 completed — added `services/ingest/src/ingest/pubs/jobs/ingest_licensing_registers.py` with a runnable licensing ingest job that calls `ensure_pubs_tables`, loads configured sources, supports subset runs via `LICENSING_SOURCES`, and upserts into `pubs_raw_licences` using staging-table `MERGE` keyed by `(licensing_authority, licence_ref)` when present and fallback `row_hash` otherwise. Added optional strict mode via `LICENSING_STRICT` (default resilient continue-on-source-failure), `LICENSING_TIMEOUT_S`, and unit coverage in `services/ingest/tests/test_pubs_ingest_licensing_job.py` for merge SQL, location propagation, subset env parsing, and strict/non-strict failure handling. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For multi-source licensing jobs, expose a comma-separated `LICENSING_SOURCES` env filter and default to resilient per-source error handling unless `LICENSING_STRICT=true`.
+
+- 2026-02-24: US-04-003 completed — expanded `services/ingest/src/ingest/pubs/config/licensing_sources.json` to include three seeded borough sources (`camden`, `ealing`, `southwark`) with per-source column mappings/status transforms, added borough fixture CSVs under `services/ingest/src/ingest/pubs/licensing/fixtures/`, updated licensing tests to parse/normalize all seeded schemas, and documented the add-a-borough workflow in `docs/contracts/pubs_lead_engine.md`. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For config-seeded multi-borough licensing ingest, keep one fixture CSV per configured `sourceId` under `services/ingest/src/ingest/pubs/licensing/fixtures/` so schema mappings are validated via offline unit tests.
+
+- 2026-02-24: US-05-001 completed — added deterministic premises matcher in `services/ingest/src/ingest/pubs/matching/premises_matcher.py` that clusters OSM/FHRS/licensing records using postcode+address+geo rules, emits stable UUIDv5 `premises_id` values, and writes per-source evidence (`match_confidence`, `match_method`). Added canonical builder job `services/ingest/src/ingest/pubs/jobs/build_premises_canonical.py` to load latest raw source rows, run matching, and upsert `pubs_premises` + `pubs_premises_sources` via staging-table `MERGE`. Updated canonical DDLs (`pubs_premises.sql`, `pubs_premises_sources.sql`) to include required canonical/evidence fields and added unit coverage in `services/ingest/tests/test_pubs_premises_matcher.py` and `services/ingest/tests/test_pubs_build_premises_canonical_job.py` for required matching edge cases and merge behavior. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For canonical premises linking jobs, load latest source snapshots per source key, run deterministic matching in pure Python, and upsert both canonical rows and source-evidence rows via separate staging+`MERGE` flows keyed by stable IDs.
+
+- 2026-02-24: US-05-002 completed — added `services/ingest/src/ingest/pubs/jobs/build_premises_signals.py` to derive canonical premise-level signals from latest OSM/FHRS/licensing raw rows by joining through `pubs_premises_sources`, producing `osm_status`, `fhrs_last_seen_date`, `fhrs_rating_date`, and `licence_status` rows in `pubs_signals` with `signal_confidence`, `source`, `source_id`, `observed_at`, and `is_primary` (selected by highest confidence, then newest observation). Updated `services/ingest/src/ingest/pubs/sql/pubs_signals.sql` with signal metadata columns including `is_primary`, and added unit coverage in `services/ingest/tests/test_pubs_build_premises_signals_job.py` for derivation, primary-selection, and staging cleanup on failure. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For canonical premise-level signals, join latest per-source raw records through `pubs_premises_sources` and compute `is_primary` per `(premises_id, signal_type)` using confidence-first ranking with recency as tiebreaker.
+
+- 2026-02-24: US-06-001 completed — added `services/ingest/src/ingest/pubs/companieshouse.py` with `search_companies(query)` and `get_company_profile(company_number)` wrappers over a reusable request helper that uses `COMPANIES_HOUSE_API_KEY` auth, URL-hash disk caching (`~/.cache/hospo-dash/companieshouse/` locally and temp-dir in Cloud Run via `K_SERVICE`), retry handling, and env-configured rate limiting via `CH_MAX_RPS`. Added unit tests in `services/ingest/tests/test_pubs_companieshouse.py` with mocked transports for search/profile responses plus cache and rate-limiter behavior. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For third-party API clients in ingest, keep a pure function interface with an injectable transport and URL-keyed on-disk cache so tests stay offline and repeated runs are deterministic.
+
+- 2026-02-24: US-06-002 completed — added `services/ingest/src/ingest/pubs/jobs/find_company_candidates.py` to load canonical premises + latest licensing holder names, call Companies House search/profile lookups, score candidates deterministically (name similarity + postcode/status boosts), and upsert candidate rows into `pubs_company_candidates` via staging-table `MERGE` with `source_run_id` and audit evidence. Updated `services/ingest/src/ingest/pubs/sql/pubs_company_candidates.sql` to include candidate fields (`licence_holder_name`, `candidate_company_*`, `candidate_score_rule_based`, `source_run_id`) and added unit coverage in `services/ingest/tests/test_pubs_find_company_candidates_job.py` for scoring behavior, merge payloads, and staging cleanup on failure. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For Companies House candidate generation, rank by deterministic token-similarity plus postcode evidence from company profiles, then persist full scoring evidence in `pubs_company_candidates` for later audit/tie-break flows.
+
+- 2026-02-24: US-06-003 completed — added deterministic company winner selection in `services/ingest/src/ingest/pubs/matching/company_matcher.py` with threshold + tie-window rules and optional LLM adapter tie-break path, plus `services/ingest/src/ingest/pubs/matching/llm_matcher.py` containing a no-network `StubLLMTieBreaker`. Added `services/ingest/src/ingest/pubs/jobs/match_companies.py` to read candidate rows, choose one company per premises, and upsert `pubs_premises_company_links` with audit fields (`match_method`, `match_score`, `match_explanation`, `matched_at`, `source_run_id`) while skipping low-confidence no-match premises. Added unit coverage in `services/ingest/tests/test_pubs_company_matcher.py` and `services/ingest/tests/test_pubs_match_companies_job.py` for high-confidence match, tie-break behavior, no-match behavior, and staging/merge writes. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For company-link selection, keep deterministic winner logic in a pure matcher (`threshold` + `tie_delta`) and gate optional LLM tie-breakers behind an injectable adapter so jobs remain IO-only orchestrators.
+
+- 2026-02-24: US-06-004 completed — added `services/ingest/src/ingest/pubs/jobs/enrich_companies.py` to read latest premises-company links, fetch Companies House profiles, upsert `pubs_companies`, and derive/write company signals in `pubs_signals` (`company_status`, `company_accounts_overdue`, `company_confirmation_overdue`, `company_has_charges`, `company_sic_pubs`) via staging-table `MERGE` with `source='companieshouse'`. Added unit coverage in `services/ingest/tests/test_pubs_enrich_companies_job.py` for profile-to-signal derivation, company/signal staging writes, and staging cleanup on insert failure. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For company enrichment, cache profile fetches per company number within the run and emit explainable boolean/text signals into `pubs_signals` with explicit `source='companieshouse'` + `source_id=<company_number>` lineage.
+
+- 2026-02-24: US-06-004 verification hardening — expanded `services/ingest/tests/test_pubs_enrich_companies_job.py` to validate `_derive_company_signals(...)` directly (including due-date-based overdue inference), verify per-run Companies House profile fetch dedupe across repeated company links, and assert staging/merge/drop behavior for both `pubs_companies` and company-derived `pubs_signals` writes. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For enrichment job tests, assert both company and signal staging lifecycles (create/insert/merge/drop) and include at least one direct profile-to-signal derivation test to keep rule changes explicit.
+
+- 2026-02-24: US-07-001 completed — added explainable ranking engine in `services/ingest/src/ingest/pubs/ranking.py` with centralized weights for `recently_closed` and `operating_independent`, added BigQuery job `services/ingest/src/ingest/pubs/jobs/compute_pub_rankings.py` that loads latest premise/signal/link inputs, computes both target scores per premises, upserts into `pubs_rankings` via staging+`MERGE`, and refreshes `pubs_rankings_current` view by latest `computed_at` per premises. Updated `services/ingest/src/ingest/pubs/sql/pubs_rankings.sql` to required ranking fields and added unit coverage in `services/ingest/tests/test_pubs_ranking.py` + `services/ingest/tests/test_pubs_compute_pub_rankings_job.py`. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For pubs ranking, keep weights and explainability payload construction in `services/ingest/src/ingest/pubs/ranking.py`, and keep the BigQuery job focused on loading latest signals/links, staging+`MERGE` writes, then `CREATE OR REPLACE VIEW pubs_rankings_current` on latest `computed_at` per `premises_id`.
+
+- 2026-02-24: US-07-002 completed — added authenticated pubs ranking API endpoints in `services/api/src/hospo_dash_api/app.py`: `GET /api/v1/pubs/leads` (filters: `target_type`, `min_score`, `borough`, `status`, `limit`, `offset`) and `GET /api/v1/pubs/premises/{premises_id}` (premise fields + linked sources + latest per-signal confidence rows + latest linked company + latest rankings). Added BigQuery query helpers for consistent 503/500 handling and added endpoint tests in `services/api/tests/test_pubs_api.py` (auth, filter params, detail payload composition, 404 path). Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For new BigQuery-backed API endpoints in `services/api`, keep query execution centralized via a small helper that wraps `QueryJobConfig(query_parameters=...)` and emits consistent `503` (dependency unavailable) and `500` (query failure) HTTP errors.
+
+- 2026-02-24: US-07-003 completed — added `GET /api/v1/pubs/leads.csv` in `services/api/src/hospo_dash_api/app.py` using the same filters as the JSON leads endpoint (`target_type`, `min_score`, `borough`, `status`, `limit`, `offset`) and a shared BigQuery lead-fetch helper so both endpoints return the same rows. Added CSV serialization with stable column order (`premises_id,name,address,postcode,borough,lat,lon,target_type,score_total,reason_summary,licence_holder_name,company_number`) and standards-compliant escaping via Python `csv.writer`. Added API tests in `services/api/tests/test_pubs_api.py` covering auth, header/row expectations for two rows, escaping behavior, and filter/query parameter parity. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For paired JSON and CSV list endpoints in `services/api`, share one query+row-mapping helper and keep CSV serialization in a dedicated function with explicit header order.
+
+- 2026-02-24: US-08-001 completed — added server-rendered leads list route at `apps/web/app/pubs/page.tsx` that calls `GET /api/v1/pubs/leads`, renders a table (name, address/postcode, score, reason summary, detail link), and includes URL-driven filters (`target_type`, `min_score`, `borough`, `status`) plus score sort (`score_desc|score_asc`). Added route-level loading/error states at `apps/web/app/pubs/loading.tsx` and `apps/web/app/pubs/error.tsx`, and added a sidebar nav link to `/pubs` in `apps/web/app/layout.tsx`. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For Next.js App Router list pages in `apps/web/app`, parse URL query filters in the server page, call backend APIs server-side with `cache: "no-store"`, and use route-level `loading.tsx`/`error.tsx` for basic fetch states.
+
+- 2026-02-24: US-08-002 completed — added server-rendered premise detail route at `apps/web/app/pubs/[premises_id]/page.tsx` that calls `GET /api/v1/pubs/premises/{premises_id}`, renders premise info, latest rankings, signal table (type/value/confidence/source/observed_at), source ID summary (OSM/FHRS/licensing via `linked_sources`), linked company details, and a one-click external Google Maps link using lat/lon fallback to address. Added route-level loading/error states in `apps/web/app/pubs/[premises_id]/loading.tsx` and `apps/web/app/pubs/[premises_id]/error.tsx`. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For Next.js App Router detail pages in `apps/web/app`, fetch backend detail endpoints server-side with `cache: "no-store"`, keep route-level `loading.tsx`/`error.tsx`, and build external map links from coordinates with an address fallback.
+
+- 2026-02-24: US-08-003 completed — added authenticated API endpoints `GET /api/v1/pubs/premises/{premises_id}/notes` and `POST /api/v1/pubs/premises/{premises_id}/notes` in `services/api/src/hospo_dash_api/app.py` with BigQuery read + `MERGE` upsert logic to `pubs_lead_notes` and stage validation (`shortlisted|contacted|in_diligence|pass`). Added endpoint tests in `services/api/tests/test_pubs_api.py` covering auth, notes retrieval, and upsert query parameterization with mocked BigQuery client. Updated `apps/web/app/pubs/[premises_id]/page.tsx` to fetch notes server-side and provide an editable stage/notes form saved via a server action calling the new API. Updated `services/ingest/src/ingest/pubs/sql/pubs_lead_notes.sql` schema to include `premises_id`, `stage`, `notes`, `updated_at`, `updated_by` fields. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For operator-editable App Router detail pages, use server actions to call backend APIs with server-side auth headers/env tokens so write credentials are not exposed to client-side code.
+
+- 2026-02-24: US-09-001 completed — added `services/ingest/src/ingest/pubs/jobs/run_pubs_pipeline.py` as a thin ordered orchestrator for pubs lead-gen (`ensure` → `osm` → `fhrs` → `licensing` → `canonical` → `signals` → `companies` → `ranking`) with `PUBS_PIPELINE_STEPS` step filtering, grouped companies sub-steps (find candidates, match, enrich), consistent `BQ_LOCATION` validation/propagation, and `--dry-run` config-only execution. Added unit coverage in `services/ingest/tests/test_pubs_run_pipeline_job.py` for step parsing/validation, ordered execution, grouped companies sequencing, and dry-run no-op behavior. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For top-level pubs pipeline jobs, keep orchestration thin and env-driven (`PUBS_PIPELINE_STEPS`) with an explicit `--dry-run` mode; delegate each data step to existing per-step `run_from_env` modules and reserve the orchestrator for ordering/logging only.
+
+- 2026-02-24: US-09-002 completed — added dedicated pubs pipeline Cloud Run Job + daily Cloud Scheduler trigger in `infra/terraform/cloud_run_pubs_pipeline_job.tf` and `infra/terraform/cloud_scheduler_pubs_pipeline.tf`, wired required pubs env vars (`BQ_PROJECT`, `BQ_DATASET`, `BQ_LOCATION`) plus optional step/source overrides, injected `COMPANIES_HOUSE_API_KEY` from Secret Manager, added optional `LLM_API_KEY` secret wiring, updated IAM/secrets/variables/outputs, and documented manual run + schedule enable/disable in `infra/terraform/README.md`. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For optional scheduler resources in Terraform, gate creation with a boolean `count` and use `try(resource[0].name, null)` in outputs so disabled schedules do not break output evaluation.
+
+- 2026-02-24: US-09-003 completed — added `docs/runbooks/pubs_pipeline.md` with a practical local operator runbook covering required env vars, full and filtered pipeline runs (`PUBS_PIPELINE_STEPS`), direct per-step job commands, targeted troubleshooting for Overpass timeouts/FHRS pagination/licensing CSV schema drift/Companies House rate limits, and a borough CSV mapping update workflow. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For pubs operator runbooks, document both full-pipeline and step-filtered rerun commands, and map each known external-source failure mode to concrete env-var mitigations.
+
+- 2026-02-24: US-10-001 completed — added `services/ingest/src/ingest/pubs/sql/pubs_voa_ratinglist.sql` and wired `pubs_voa_ratinglist` into `ensure_pubs_tables` via `services/ingest/src/ingest/pubs/bq_schema.py`. Added new VOA staging loader job `services/ingest/src/ingest/pubs/jobs/ingest_voa_ratinglist.py` that validates `VOA_GCS_URI`, builds explicit CSV schema mapping, and loads `gs://` CSV/CSV.GZ files into BigQuery staging table `pubs_voa_ratinglist`. Added unit coverage in `services/ingest/tests/test_pubs_ingest_voa_ratinglist_job.py` for schema mapping, prefix URI expansion (`*.csv` + `*.csv.gz`), and refusing to run when `VOA_GCS_URI` is missing. Updated `docs/runbooks/pubs_pipeline.md` with VOA file format/column expectations and run command. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For GCS-to-BigQuery file ingest jobs, keep an explicit in-code schema mapping and accept a `gs://` prefix by expanding to both `*.csv` and `*.csv.gz` load URIs for deterministic staged refreshes.
+
+- 2026-02-24: US-10-002 completed — added `services/ingest/src/ingest/pubs/jobs/derive_voa_signals.py` to join `pubs_premises` against `pubs_voa_ratinglist` using exact-postcode blocking plus conservative address/name token similarity, then upsert matched `voa_rateable_value` and `voa_description` rows into `pubs_signals` via staging-table `MERGE` keyed on `(premises_id, source, source_id, signal_type)` with confidence + join evidence payloads. Added unit coverage in `services/ingest/tests/test_pubs_derive_voa_signals_job.py` for high-confidence match behavior, conservative no-match behavior, scoring/confidence thresholds, and env validation. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For optional enrichment joins on pubs canonical data, block candidates by normalized postcode first, require a minimum address/text similarity threshold, and write match score/quality evidence into `pubs_signals.signal_payload` alongside `signal_confidence`.
+
+- 2026-02-24: US-11-001 completed — added `pubs_raw_planning` DDL (`services/ingest/src/ingest/pubs/sql/pubs_raw_planning.sql`) and registered it in `ensure_pubs_tables`; added planning ingest modules under `services/ingest/src/ingest/pubs/planning/` (`source_config.py`, `http_ingest.py`) with config-driven CSV/JSON-over-HTTP source loading from `services/ingest/src/ingest/pubs/config/planning_sources.json`; added `services/ingest/src/ingest/pubs/jobs/ingest_planning_records.py` to fetch configured sources, stage + `MERGE` into `pubs_raw_planning` with ingestion metadata (`ingested_at`, `source_run_id`, `source_id`, `source_record_id`, `source_payload`), and env-driven source/timeout controls. Added fixture-driven unit coverage in `services/ingest/tests/test_pubs_planning_source_config.py`, `services/ingest/tests/test_pubs_planning_http_ingest.py`, and `services/ingest/tests/test_pubs_ingest_planning_records_job.py` with fixtures under `services/ingest/tests/fixtures/planning/`. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For new optional multi-source ingest domains, keep config in `services/ingest/src/ingest/pubs/config/<domain>_sources.json`, parse it via a dedicated `<domain>/source_config.py`, and have the job upsert raw rows through staging+`MERGE` keyed by stable `(source_id, source_record_id)` lineage fields.
+
+- 2026-02-24: US-11-002 completed — added `services/ingest/src/ingest/pubs/jobs/derive_planning_signals.py` to detect planning keyword signals (`planning_change_of_use_pub`, `planning_redevelopment_risk`) from `pubs_raw_planning` descriptions, conservatively join records to `pubs_premises` via normalized postcode + address similarity, and upsert explainable rows into `pubs_signals` via staging-table `MERGE` with join confidence and `match_snippet` in `signal_payload`. Added unit coverage in `services/ingest/tests/test_pubs_derive_planning_signals_job.py` for keyword/snippet detection, conservative join behavior, and staging/merge SQL behavior. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For planning-to-premises signal derivation, require postcode blocking plus conservative address similarity before writing `pubs_signals`, and store keyword snippets + join diagnostics in `signal_payload` for explainability.
+
+- 2026-02-24: US-12-001 completed — extended `pubs_lead_notes` schema in `services/ingest/src/ingest/pubs/sql/pubs_lead_notes.sql` with manual title/tenure research fields (`tenure`, `title_number`, `freehold_likelihood`, `asking_price_gbp`, `broker`, `last_title_check_date`). Updated API notes read/write flow in `services/api/src/hospo_dash_api/app.py` to select/upsert these fields, added validation for allowed tenure values and `freehold_likelihood` range, and kept all new fields nullable/optional for backward compatibility with existing notes payloads. Expanded endpoint tests in `services/api/tests/test_pubs_api.py` for retrieval, old-payload upsert compatibility, and full-field upsert behavior. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For incremental operator-state fields in `pubs_lead_notes`, keep request/response fields optional and extend the existing notes `MERGE` path so legacy payloads continue to upsert without requiring new keys.
+
+- 2026-02-24: US-12-002 completed — updated `apps/web/app/pubs/[premises_id]/page.tsx` to display and save manual title-research fields (`tenure`, `title_number`, `freehold_likelihood`, `asking_price_gbp`, `broker`, `last_title_check_date`) through the existing notes server action/API flow. Added `apps/web/app/pubs/research/page.tsx` as a filterable research queue that reuses `GET /api/v1/pubs/leads` + `GET /api/v1/pubs/premises/{premises_id}/notes` and lists leads where tenure is unknown/blank or last title check date is missing, sorted by score. Added navigation links in `apps/web/app/layout.tsx` and `apps/web/app/pubs/page.tsx`. Quality gate: `make check` passes.
+
+Codebase Patterns:
+- For operator research queues in `apps/web/app/pubs`, build server-rendered queue pages by composing existing list + per-premise notes endpoints and apply queue predicates in the web layer before table render.

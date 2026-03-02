@@ -1,0 +1,199 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/api-security-rbac",
+  "description": "API hardening: site-scoped RBAC, typed/location-safe BigQuery queries, caching/rate limits, safe admin endpoints, structured logging.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Decide RBAC scope: site-level roles and document the policy",
+      "description": "As a platform, I want roles to behave predictably across multi-site tenants.",
+      "acceptanceCriteria": [
+        "Add docs/contracts/rbac_policy.md that states clearly: roles are evaluated PER SITE using memberships.role",
+        "Document role hierarchy and which pages/endpoints require which roles (owner, gm, finance, marketing, viewer)",
+        "No code changes required in this story",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Implement site-scoped role enforcement helpers in the API",
+      "description": "As a security measure, I need role checks to be evaluated for the requested site_id, not globally across the tenant.",
+      "acceptanceCriteria": [
+        "In services/api, implement require_site_role(site_id, allowed_roles) that checks memberships.role for (tenant_id, user_id, site_id)",
+        "Replace any 'effective role across tenant' logic for site-scoped endpoints with site-scoped role checks",
+        "Unit tests cover: user is owner on site A and viewer on site B; finance endpoint for site B must be 403 even though user is owner elsewhere",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "Ensure /v1/sites returns only membership sites and includes role per site",
+      "description": "As a user, I should only see sites I can access, and I need the UI to know my role per site.",
+      "acceptanceCriteria": [
+        "GET /v1/sites returns [{site_id, site_name, role, timezone}] for sites where user has membership",
+        "Response ordering is stable (alphabetical by site_name)",
+        "Unit tests validate no non-member sites are returned",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Make /v1/dashboard/overview site-scoped and enforce membership",
+      "description": "As an operator, I want overview metrics for the selected site; the API must not return arbitrary sites via LIMIT 1.",
+      "acceptanceCriteria": [
+        "Overview endpoint requires site_id and business_date; returns metrics for that site/date only",
+        "Endpoint calls require_site_membership (and role if needed) before querying BigQuery",
+        "Unit test ensures BigQuery SQL filters include tenant_id + site_id + business_date and no LIMIT 1 fallback",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Standardize BigQuery query execution with location + typed parameters (DATE/TIMESTAMP)",
+      "description": "As a platform, I want BigQuery queries to be correct and avoid EU/US location failures and partition scan blowups.",
+      "acceptanceCriteria": [
+        "Centralize BigQuery query execution in one helper (e.g., bigquery_query.py) that always passes location=BQ_LOCATION",
+        "All dashboard endpoints use typed query parameters: business_date uses type DATE, timestamps use TIMESTAMP",
+        "Unit tests verify business_date parameter type is DATE for dashboard endpoints",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Enforce tenant_id filters in every BigQuery query (defense in depth)",
+      "description": "As a multi-tenant platform, I want a hard guarantee that tenant_id is always applied in queries.",
+      "acceptanceCriteria": [
+        "BigQuery query helper requires tenant_id and injects it as a parameter (never interpolated)",
+        "Add a unit test that fails if any dashboard endpoint query text does not contain 'tenant_id'",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Harden dev bootstrap endpoints (seed demo tenant) so they cannot be exposed accidentally",
+      "description": "As an operator, I want demo utilities in dev but never accidentally available in prod.",
+      "acceptanceCriteria": [
+        "POST /v1/admin/seed-demo-tenant is disabled by default; only enabled when ALLOW_DEV_BOOTSTRAP=true",
+        "When enabled, require an X-Admin-Key header that matches ADMIN_KEY env (or document why not in dev)",
+        "Unit tests cover: disabled returns 404; enabled without key returns 401; enabled with key returns 200",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "Add secure headers and strict CORS defaults for API and web",
+      "description": "As a platform, I want safe defaults without breaking development.",
+      "acceptanceCriteria": [
+        "API CORS uses ALLOWED_ORIGINS env and defaults to localhost only in dev; production requires explicit origins",
+        "Web sets sensible security headers (CSP, X-Frame-Options, Referrer-Policy) with a documented default; avoid unsafe-eval in production build",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "Implement per-tenant rate limiting on /v1/dashboard/* endpoints",
+      "description": "As a platform, I want predictable cost and protection from accidental refresh storms.",
+      "acceptanceCriteria": [
+        "API enforces a per-tenant rate limit on /v1/dashboard/* endpoints (configurable via env RATE_LIMIT_RPS and BURST)",
+        "Rate limit returns 429 with Retry-After",
+        "Unit tests validate 429 after exceeding limit",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-010",
+      "title": "Set explicit caching headers for dashboard endpoints and forward them through the Next proxy",
+      "description": "As a product, I want fast perceived performance and lower BigQuery costs.",
+      "acceptanceCriteria": [
+        "API sets Cache-Control: private, max-age=60 for intraday endpoints; max-age=300 for daily endpoints",
+        "Next.js proxy forwards Cache-Control, ETag, and X-Request-ID from API to browser safely",
+        "Unit tests cover API cache headers; Playwright (or unit) ensures proxy response includes Cache-Control when API provides it",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "Add 'last_updated_utc' to key dashboard responses and wire through to UI",
+      "description": "As a user, I want to know how fresh the numbers are.",
+      "acceptanceCriteria": [
+        "API responses for overview, intraday sales, reservations pacing include last_updated_utc ISO8601",
+        "Values are derived from marts tables (max(updated_at/ingested_at) documented)",
+        "Web displays 'Last updated' in page header or module footer using this field",
+        "Tests cover presence/formatting; UI does not crash when missing (shows \u2014)",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-012",
+      "title": "Add structured logging with request_id + tenant_id + site_id",
+      "description": "As a maintainer, I want to debug issues quickly across Cloud Run logs.",
+      "acceptanceCriteria": [
+        "API generates a request_id if missing; includes it in response header X-Request-ID",
+        "Logs are JSON structured and include request_id, tenant_id (when known), site_id (when present), path, status_code, latency_ms",
+        "Unit test asserts X-Request-ID header exists on dashboard endpoints",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-013",
+      "title": "Make database connections stable in Cloud Run (engine caching + pool settings)",
+      "description": "As an operator, I want fewer random DB connection issues and better performance.",
+      "acceptanceCriteria": [
+        "SQLAlchemy engine is created once and cached; uses pool_pre_ping and sensible pool size defaults (configurable via env)",
+        "Unit tests (or code inspection test) ensure get_engine does not create a new engine each call",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 13,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

@@ -1,0 +1,257 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/gcp-infra",
+  "description": "GCP infra with Terraform: Cloud Run, Cloud SQL, BigQuery, GCS, Pub/Sub, Scheduler, Secret Manager, CI/CD.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Add Terraform scaffold for GCP infrastructure",
+      "description": "As an operator, I want infrastructure-as-code so that environments are repeatable and auditable.",
+      "acceptanceCriteria": [
+        "infra/terraform contains a working Terraform project with google provider pinned to a specific major version",
+        "README in infra/terraform explains required variables and how to run terraform init/plan/apply for dev",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Configure remote Terraform state in GCS (dev)",
+      "description": "As an operator, I want remote state so that changes are not tied to one laptop.",
+      "acceptanceCriteria": [
+        "infra/terraform includes backend configuration for a GCS bucket (documented placeholders are OK)",
+        "README explains how to create the state bucket via gcloud if it doesn't exist",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "Create Terraform module for core service accounts and IAM",
+      "description": "As an operator, I want least-privilege identities for services so that access is controlled.",
+      "acceptanceCriteria": [
+        "Terraform creates service accounts for api, ingest, and deploy",
+        "IAM roles are explicitly listed and limited (no broad Owner role)",
+        "Typecheck passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Provision Artifact Registry repositories for container images",
+      "description": "As an operator, I want a registry so that Cloud Run can pull versioned images.",
+      "acceptanceCriteria": [
+        "Terraform creates an Artifact Registry repo for backend images and one for web images (or a single shared repo)",
+        "Repo location matches the chosen region (e.g., europe-west2)",
+        "Typecheck passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Provision Cloud SQL Postgres instance, database, and user",
+      "description": "As a platform, I need a managed Postgres for tenant metadata and integrations.",
+      "acceptanceCriteria": [
+        "Terraform creates a Cloud SQL Postgres instance with private IP (or documented rationale if public IP is used for dev)",
+        "A database is created for the app (e.g., hospo_dash)",
+        "A DB user is created and its password is stored in Secret Manager",
+        "Typecheck passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Provision Serverless VPC Access connector for Cloud Run \u2194 Cloud SQL",
+      "description": "As an operator, I want Cloud Run services to access Cloud SQL securely.",
+      "acceptanceCriteria": [
+        "Terraform creates a Serverless VPC Access connector in the same region",
+        "Connector is referenced in Cloud Run service definitions (even if services are placeholders)",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Provision BigQuery datasets for raw, staging, and marts",
+      "description": "As a data platform, I need datasets separated by processing stage.",
+      "acceptanceCriteria": [
+        "Terraform creates BigQuery datasets: raw, staging, marts (namespaced, e.g., hospo_raw, hospo_staging, hospo_marts)",
+        "Datasets have default table expiration disabled (unless explicitly documented otherwise)",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "Provision GCS buckets for raw extracts and artifacts",
+      "description": "As a platform, I want durable storage of raw vendor payloads for auditing and reprocessing.",
+      "acceptanceCriteria": [
+        "Terraform creates a GCS bucket for raw extracts (versioning enabled)",
+        "Terraform creates a GCS bucket for dbt artifacts/logs (optional but documented)",
+        "Buckets use uniform bucket-level access",
+        "Typecheck passes"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "Provision Pub/Sub topics for ingestion triggers and events",
+      "description": "As a platform, I want loosely coupled ingestion triggering.",
+      "acceptanceCriteria": [
+        "Terraform creates Pub/Sub topics: ingest-sales, ingest-reservations, ingest-finance (or a single ingest topic with attributes)",
+        "Service accounts have publisher/subscriber permissions scoped to these topics",
+        "Typecheck passes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-010",
+      "title": "Provision Secret Manager secrets placeholders",
+      "description": "As an operator, I want secrets stored centrally and not in env files committed to git.",
+      "acceptanceCriteria": [
+        "Terraform creates Secret Manager secrets: dev_jwt_secret, xero_client_id, xero_client_secret, xero_redirect_uri",
+        "README documents how to set secret versions via gcloud",
+        "Typecheck passes"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "Define Cloud Run service for API (placeholder deploy)",
+      "description": "As an operator, I want the API running on Cloud Run so it can be deployed continuously.",
+      "acceptanceCriteria": [
+        "Terraform defines a Cloud Run service 'api' with required env vars placeholders (DATABASE_URL, DEV_JWT_SECRET, etc.)",
+        "Cloud Run service uses the api service account",
+        "Typecheck passes"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-012",
+      "title": "Define Cloud Run service for Web (placeholder deploy)",
+      "description": "As an operator, I want the web app running on Cloud Run so it can be deployed without Vercel.",
+      "acceptanceCriteria": [
+        "Terraform defines a Cloud Run service 'web' with env vars placeholders (API_BASE_URL)",
+        "Cloud Run service uses a dedicated web service account",
+        "Typecheck passes"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-013",
+      "title": "Define Cloud Run Job for ingestion workers",
+      "description": "As an operator, I want ingestion to run as jobs so it can be scheduled and retried.",
+      "acceptanceCriteria": [
+        "Terraform defines a Cloud Run Job 'ingest' using the ingest image and ingest service account",
+        "Job supports passing arguments/env to select provider + date range",
+        "Typecheck passes"
+      ],
+      "priority": 13,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-014",
+      "title": "Create Cloud Scheduler jobs for refresh cadence (sales/covers frequent, others nightly)",
+      "description": "As a product owner, I want fresh sales and covers without paying for always-on compute.",
+      "acceptanceCriteria": [
+        "Terraform creates Cloud Scheduler job for sales refresh every 15 minutes (invokes Cloud Run Job with args)",
+        "Terraform creates Cloud Scheduler job for reservations refresh every 15 minutes (invokes Cloud Run Job with args)",
+        "Terraform creates Cloud Scheduler job for nightly full refresh for finance and backfills",
+        "Typecheck passes"
+      ],
+      "priority": 14,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-015",
+      "title": "Add infra runbook for day-1 ops (deploy, rollback, secrets, logs)",
+      "description": "As a layman operator, I want step-by-step instructions so I can operate the system safely.",
+      "acceptanceCriteria": [
+        "docs/runbooks/gcp_ops.md explains: terraform apply, deploying images, setting secrets, viewing Cloud Run logs, and rolling back to a previous revision",
+        "Runbook includes exact gcloud commands (with placeholders) and what success looks like",
+        "Typecheck passes"
+      ],
+      "priority": 15,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-016",
+      "title": "Add GitHub Actions workflow to build and push Docker images to Artifact Registry",
+      "description": "As a maintainer, I want CI to produce deployable images automatically.",
+      "acceptanceCriteria": [
+        ".github/workflows/build_images.yml builds api and web images and pushes to Artifact Registry on main",
+        "Workflow uses a GCP Workload Identity or service account key (documented in repo secrets) to authenticate",
+        "Typecheck passes"
+      ],
+      "priority": 16,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-017",
+      "title": "Add GitHub Actions workflow to deploy Cloud Run services on merge to main",
+      "description": "As a maintainer, I want one-button deployments that are reproducible.",
+      "acceptanceCriteria": [
+        ".github/workflows/deploy.yml deploys Cloud Run services (api, web) after images are pushed",
+        "Workflow prints deployed revision and URL as output",
+        "Typecheck passes"
+      ],
+      "priority": 17,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-018",
+      "title": "Add environment separation: dev and prod terraform variables",
+      "description": "As an operator, I want to deploy dev and prod separately without accidental cross-talk.",
+      "acceptanceCriteria": [
+        "infra/terraform supports at least two environments (dev, prod) via separate tfvars or folders",
+        "README explains how to target each environment",
+        "Typecheck passes"
+      ],
+      "priority": 18,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-019",
+      "title": "Add basic monitoring: Cloud Run uptime check + alert policy",
+      "description": "As an operator, I want to know when the platform is down.",
+      "acceptanceCriteria": [
+        "Terraform creates an uptime check against the API /health endpoint",
+        "Terraform creates an alert policy that notifies via email (documented placeholder) when uptime check fails",
+        "Typecheck passes"
+      ],
+      "priority": 19,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

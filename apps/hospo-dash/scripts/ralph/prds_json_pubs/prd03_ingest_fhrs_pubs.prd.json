@@ -1,0 +1,50 @@
+{
+  "project": "London Pub Acquisition",
+  "branchName": "ralph/prd03-ingest-fhrs-pubs",
+  "description": "Ingest Food Standards Agency FHRS establishments for London pubs/bars/nightclubs into BigQuery raw tables.",
+  "userStories": [
+    {
+      "id": "US-03-001",
+      "title": "FHRS client: implement API wrapper + London authority configuration",
+      "description": "As the ingest pipeline, I need a robust FHRS client so we can pull operating-ish venue records (often better address quality than OSM) and use them for canonicalization and ranking.\n\nDefault decisions:\n- Use FHRS API v2 with required headers (x-api-version).\n- Ingest `businessTypeId=7843` (Pub/bar/nightclub) by default.\n- Use a config file listing London local authority IDs to avoid brittle name matching.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/fhrs.py` with an HTTP client that sets required headers and exposes: `get_establishments(local_authority_id, business_type_id, page_size)` with pagination.",
+        "Add config file `services/ingest/src/ingest/pubs/config/london_local_authorities.json` containing a list of FHRS LocalAuthorityIds for Greater London (document where it came from).",
+        "Add unit tests for the FHRS response parser using canned fixtures (no live API calls).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "It is OK if the London authority list is not perfect initially; it should be easy to edit."
+    },
+    {
+      "id": "US-03-002",
+      "title": "FHRS ingest job: upsert establishments into BigQuery pubs_raw_fhrs",
+      "description": "As the operator, I want a runnable ingest job that writes FHRS establishments into BigQuery so we can find pubs that are operating (or recently inspected) and derive freshness signals.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/jobs/ingest_fhrs_pubs.py` that: (a) calls `ensure_pubs_tables`, (b) iterates London authority IDs, (c) fetches establishments for businessTypeId=7843, (d) upserts into `pubs_raw_fhrs` keyed by FHRS `FHRSID`.",
+        "Store key fields in columns (name, address lines, postcode, lat/lon, localAuthorityName/Id, rating, ratingDate, businessType, lastUpdatedDate if present) and also store raw JSON payload.",
+        "Add ingestion metadata: `ingested_at` and `source_run_id`.",
+        "Ensure BigQuery location is respected via BQ_LOCATION.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "If the repo already has a standard BigQuery upsert helper, reuse it."
+    },
+    {
+      "id": "US-03-003",
+      "title": "FHRS signals: derive freshness signal from rating/inspection dates",
+      "description": "As the ranking engine, I need a simple freshness signal (how recently the venue was updated/inspected) so we can prioritize likely-operating venues and detect stale records that may indicate closure.",
+      "acceptanceCriteria": [
+        "Add logic to compute `fhrs_last_seen_date` and `fhrs_rating_date` (if available) and write to `pubs_signals` using source identifiers (source='fhrs', source_id='<FHRSID>').",
+        "Signal rows should include: `signal_type` in {`fhrs_last_seen_date`, `fhrs_rating_date`}, `signal_value` as ISO date string, and a reasonable confidence.",
+        "Add unit tests for signal extraction from fixtures.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P1",
+      "passes": false,
+      "notes": "Canonical linking happens later; store source identifiers now."
+    }
+  ]
+}

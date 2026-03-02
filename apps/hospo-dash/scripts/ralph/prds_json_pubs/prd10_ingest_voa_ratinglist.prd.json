@@ -1,0 +1,36 @@
+{
+  "project": "London Pub Acquisition",
+  "branchName": "ralph/prd10-ingest-voa-ratinglist",
+  "description": "Optional: ingest VOA non-domestic rating list extracts (provided via GCS) and derive rateable-value signals for pubs.",
+  "userStories": [
+    {
+      "id": "US-10-001",
+      "title": "VOA staging: add pubs_voa_ratinglist table + GCS ingest job",
+      "description": "As the operator, I want to enrich pub leads with property size/value proxies like rateable value, but the VOA source files can be large.\n\nDefault decision:\n- Operator manually places VOA extract files into a GCS bucket/prefix.\n- Ingest job loads those files to a BigQuery staging table `pubs_voa_ratinglist`.\n- This keeps the pipeline deterministic and avoids brittle internet downloads.",
+      "acceptanceCriteria": [
+        "Extend PRD01 schema by adding a new table DDL `pubs_voa_ratinglist` (if not already present).",
+        "Add `services/ingest/src/ingest/pubs/jobs/ingest_voa_ratinglist.py` that loads CSV/CSV.GZ files from a configured GCS prefix `VOA_GCS_URI` into `pubs_voa_ratinglist`.",
+        "Document expected file format/columns in `docs/runbooks/pubs_pipeline.md` (or a new `docs/runbooks/voa_ingest.md`).",
+        "Add unit tests for: (a) schema mapping, (b) job refusing to run when VOA_GCS_URI is missing.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P2",
+      "passes": false,
+      "notes": "This PRD assumes the repo already has GCS↔BigQuery load helpers; reuse them."
+    },
+    {
+      "id": "US-10-002",
+      "title": "VOA join: derive rateable value signal per premise",
+      "description": "As the ranking engine, I want a `rateable_value` signal (when available) to proxy pub size and commercial potential.\n\nDefault decision:\n- Join by postcode + address/name similarity (conservative).\n- Store join confidence and evidence in signals.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/jobs/derive_voa_signals.py` that joins `pubs_premises` to `pubs_voa_ratinglist` and writes signals: `voa_rateable_value` and `voa_description`.",
+        "Signal rows must include `signal_confidence` based on join quality (exact postcode + strong address match = high).",
+        "Add unit tests for join logic using small fixtures.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P2",
+      "passes": false,
+      "notes": "Do not break the core pipeline if VOA data is absent; this enrichment is optional."
+    }
+  ]
+}
