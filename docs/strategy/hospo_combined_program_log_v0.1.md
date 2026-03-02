@@ -30,3 +30,7 @@
   - `docs/strategy/openclaw_codex_master_prompt_v0.1.md`
   - `docs/strategy/openclaw_codex_master_prompt_v0.1.txt`
   - `docs/strategy/openclaw_launch_commands_v0.1.md`
+- Started US-001 (core) — deterministic bootstrap + service-local check commands. (2026-03-02 18:35 GMT)
+- Completed US-001 (core) — added deterministic bootstrap + check scripts + docs.
+  - Files: `.gitignore`, `pyproject.toml`, `scripts/bootstrap_combined.sh`, `scripts/check_hospo_os.sh`, `scripts/check_hospo_dash_ingest.sh`, `scripts/check_min_quality_gates.sh`, `docs/strategy/hospo_combined_bootstrap_checks_v0.1.md`
+  - Tests: `./scripts/check_min_quality_gates.sh` (Hospo-OS targeted suite: pass; Hospo-dash ingest: `133 passed`)
