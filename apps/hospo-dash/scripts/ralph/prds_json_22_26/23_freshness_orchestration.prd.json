@@ -1,0 +1,271 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/freshness-orchestration",
+  "description": "Freshness & Orchestration: ingest orchestrator + dbt intraday job every 15m; nightly dbt build; idempotent raw loads; fixture mode.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Define and enforce environment variable contract for the whole platform",
+      "description": "As a maintainer, I want one authoritative env contract so deploys and local runs are predictable and don't drift.",
+      "acceptanceCriteria": [
+        "Add/Update docs/contracts/env_contract.md listing required env vars for: api, ingest, dbt, terraform outputs",
+        "Standardize on these names (must be used everywhere):",
+        "  - GCP_PROJECT",
+        "  - BQ_LOCATION (default EU)",
+        "  - BQ_DATASET_RAW, BQ_DATASET_STAGING, BQ_DATASET_MARTS",
+        "  - RAW_BUCKET",
+        "  - DATABASE_URL",
+        "  - DEV_JWT_SECRET",
+        "  - ALLOWED_ORIGINS",
+        "Update .env.example to match env_contract.md and include safe placeholders",
+        "Update ingest/dbt/api code to prefer standardized names but remain backward compatible where feasible (log a warning when legacy names are used)",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Implement ingest CLI modes (frequent vs nightly) with deterministic date windows",
+      "description": "As an operator, I want scheduled refreshes to be simple and cost-controlled without dynamic Scheduler date templating.",
+      "acceptanceCriteria": [
+        "services/ingest CLI supports: ingest run --provider <provider> --mode frequent|nightly --tenant-id <uuid> --site-id <uuid> (date flags optional)",
+        "Mode frequent defaults to: start_date=today in site timezone, end_date=today (today only)",
+        "Mode nightly defaults to: last 7 days for toast/opentable; last 30 days for xero (configurable via env BACKFILL_DAYS_*)",
+        "If start-date/end-date are provided they override mode defaults",
+        "Unit tests cover date-window selection logic (frequent + nightly) including timezone handling (Europe/London)",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "Ensure raw tables have an explicit, stable schema (flattened) and are partitioned by business_date",
+      "description": "As a data platform, I want raw tables that are stable, queryable, and cheap (partition pruning).",
+      "acceptanceCriteria": [
+        "Raw BigQuery tables for toast/opentable/xero include at minimum: tenant_id (STRING UUID), site_id (STRING UUID), business_date (DATE), ingested_at (TIMESTAMP)",
+        "Toast raw tables include check_id and line_item_id keys; OpenTable includes reservation_id; Xero includes invoice_id",
+        "Tables are partitioned by business_date and clustered by tenant_id, site_id",
+        "Update services/ingest raw schema definitions to match this contract",
+        "Add a docs/contracts/raw_tables.md describing each raw table, grain, and key fields",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Implement idempotent raw loading strategy (delete+insert or merge) for each provider",
+      "description": "As an operator, I want reruns not to duplicate rows so dashboards remain stable.",
+      "acceptanceCriteria": [
+        "For each provider raw table, ingest run performs an idempotent reload for the requested (tenant_id, site_id, business_date range)",
+        "Approach must be explicit and documented: either DELETE+INSERT within partition range or MERGE keyed on natural keys",
+        "Unit tests validate the generated BigQuery DML includes tenant_id + site_id + business_date filters (partition-safe)",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Implement Toast ingest run in fixture mode (sales checks + items) with tenant/site injection",
+      "description": "As a developer, I want Toast ingestion to work without credentials so we can demo the product end-to-end.",
+      "acceptanceCriteria": [
+        "When TOAST credentials are absent OR FIXTURE_MODE=true, ingest run loads fixtures and writes rows into raw.toast_checks and raw.toast_line_items",
+        "Rows must include tenant_id and site_id from CLI arguments (not 'tenant_unknown')",
+        "Unit tests parse at least one fixture file and validate tenant_id/site_id are set correctly",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Implement OpenTable ingest run in fixture mode (reservations) with tenant/site injection",
+      "description": "As a developer, I want reservation ingestion to work without credentials so pacing dashboards can be built and refreshed.",
+      "acceptanceCriteria": [
+        "When OpenTable credentials are absent OR FIXTURE_MODE=true, ingest run loads fixtures and writes rows into raw.opentable_reservations",
+        "Rows include tenant_id and site_id from CLI arguments",
+        "Unit tests parse at least one fixture file and validate tenant_id/site_id are set correctly",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Implement Xero ingest run (real) with safe fallbacks when credentials are absent",
+      "description": "As a product, I want finance ingestion to work with Xero demo credentials when available, but not break the system when absent.",
+      "acceptanceCriteria": [
+        "Ingest run --provider xero supports two modes:",
+        "  - If XERO credentials/tokens are present: fetch invoices/bills and load into raw.xero_invoices",
+        "  - If absent OR FIXTURE_MODE=true: load fixture invoices from services/ingest/fixtures/xero/ (create minimal fixtures if missing)",
+        "Idempotent reload strategy is applied for xero invoices by business_date range (use invoice date as business_date or a documented mapping)",
+        "Unit tests cover both paths via mocking HTTP and via fixture mode",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "Record ingestion runs in Postgres sync_runs for observability",
+      "description": "As a layman operator, I need to see what ran, what failed, and why.",
+      "acceptanceCriteria": [
+        "Ingest run creates a sync_runs row at start and updates it on completion with status success|failed",
+        "sync_runs includes: provider, tenant_id, site_id, started_at, finished_at, rows_loaded (if known), error_summary (truncated safely)",
+        "Unit tests cover success + failure paths using stubbed BigQuery writer",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "Tag dbt models for intraday refresh and enforce correct 15-minute bucketing + column naming",
+      "description": "As a product, I want intraday charts to refresh frequently and never break on SQL/name drift.",
+      "acceptanceCriteria": [
+        "In analytics/dbt, mark intraday models with tag 'intraday' (at minimum: agg_intraday_sales_15m, agg_reservations_pacing_15m)",
+        "15-minute buckets use a valid BigQuery formula (900 seconds) and output a column named time_bucket (TIMESTAMP) consistently across both intraday models",
+        "Add/Update schema.yml for intraday models declaring columns (tenant_id, site_id, business_date, time_bucket, metrics...) so contracts exist in code",
+        "dbt tests enforce NOT NULL on time_bucket and business_date for intraday models",
+        "Typecheck passes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-010",
+      "title": "Make intraday dbt models cost-controlled (incremental insert_overwrite today only)",
+      "description": "As an operator, I want frequent refresh without scanning history.",
+      "acceptanceCriteria": [
+        "Intraday models are incremental and partitioned by business_date",
+        "Incremental strategy ensures only today's (and optionally yesterday's) partitions are rebuilt during intraday runs (document the window)",
+        "Add a README section docs/runbooks/dbt_intraday.md explaining the strategy and how to run dbt intraday locally",
+        "Typecheck passes"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "Create containerized dbt runner (image) for Cloud Run Jobs",
+      "description": "As an operator, I want dbt to run in GCP on schedule without relying on a laptop.",
+      "acceptanceCriteria": [
+        "Add a Dockerfile for dbt runner (either analytics/dbt/Dockerfile or a new services/dbt-runner) that can run dbt build",
+        "Runner image includes dbt-bigquery and copies the dbt project files",
+        "Make targets exist: make dbt-docker-build and make dbt-docker-run (local) with env vars",
+        "Typecheck passes"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-012",
+      "title": "Terraform: add Cloud Run Job for dbt-intraday (dbt build --select tag:intraday)",
+      "description": "As an operator, I want a managed job that refreshes only the intraday models frequently.",
+      "acceptanceCriteria": [
+        "Terraform defines a Cloud Run Job 'dbt-intraday' using the dbt runner image",
+        "Job command runs: dbt build --select tag:intraday",
+        "Job env vars include: GCP_PROJECT, BQ_LOCATION, BQ_DATASET_RAW/STAGING/MARTS",
+        "Service account used by dbt job has required BigQuery permissions (jobUser + dataEditor on staging/marts as needed)",
+        "terraform validate passes"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-013",
+      "title": "Terraform: schedule dbt-intraday every 15 minutes",
+      "description": "As a product, I want sales and covers to feel fresh during service.",
+      "acceptanceCriteria": [
+        "Terraform defines a Cloud Scheduler job that triggers dbt-intraday every 15 minutes using authenticated invocation",
+        "Scheduler does not use $(ENV_VAR) placeholders in args",
+        "Runbook docs/runbooks/gcp_ops.md includes exact gcloud command to run dbt-intraday manually and where to see logs",
+        "terraform validate passes"
+      ],
+      "priority": 13,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-014",
+      "title": "Terraform: add Cloud Run Job for dbt-nightly (full dbt build) and schedule nightly",
+      "description": "As an operator, I want full models refreshed nightly with backfills.",
+      "acceptanceCriteria": [
+        "Terraform defines Cloud Run Job 'dbt-nightly' running: dbt build",
+        "Terraform defines a Cloud Scheduler job to trigger dbt-nightly nightly (e.g., 02:00 local time)",
+        "Runbook documents how to re-run nightly job for a backfill window if needed",
+        "terraform validate passes"
+      ],
+      "priority": 14,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-015",
+      "title": "Implement ingestion orchestrator job (scale-safe) that loops through enabled integrations",
+      "description": "As the platform, I want one scheduled job that refreshes all sites/integrations without creating a Scheduler job per site.",
+      "acceptanceCriteria": [
+        "Add an ingest CLI command: ingest orchestrate --mode frequent|nightly",
+        "Orchestrator connects to Postgres (DATABASE_URL), finds enabled integrations per provider and site, and runs ingestion for each (bounded concurrency, default 4)",
+        "Orchestrator records sync_runs per site/provider and continues on errors (does not abort the whole run unless a fatal error occurs)",
+        "Unit tests mock the DB query and validate that orchestrator attempts ingestion for each integration",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 15,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-016",
+      "title": "Terraform: schedule orchestrator (ingest orchestrate --mode frequent) every 15 minutes",
+      "description": "As an operator, I want ingestion refresh to be managed and scalable.",
+      "acceptanceCriteria": [
+        "Terraform Cloud Scheduler triggers the ingest Cloud Run Job with args that run: ingest orchestrate --mode frequent",
+        "Remove/disable any per-site/per-provider Scheduler jobs that are redundant (document migration)",
+        "terraform validate passes"
+      ],
+      "priority": 16,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-017",
+      "title": "Add 'demo-refresh' workflow that proves freshness end-to-end locally",
+      "description": "As a layman, I want one command that makes data appear and update in the dashboard.",
+      "acceptanceCriteria": [
+        "Root Makefile includes: make demo-refresh which runs: seed demo tenant/site, ingest run (fixture), dbt build (intraday), then prints URLs and a curl example",
+        "Add scripts/demo/smoke_demo.sh that calls overview + intraday endpoints and fails if responses are empty (using a demo token)",
+        "Docs/runbooks/demo_quickstart.md explains exactly how to run demo-refresh and smoke_demo.sh",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 17,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

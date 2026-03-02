@@ -1,0 +1,51 @@
+{
+  "project": "London Pub Acquisition",
+  "branchName": "ralph/prd07-ranking-api-export",
+  "description": "Compute explainable rankings for (1) recently-closed pubs and (2) operating independent pubs, and expose results via API + CSV export.",
+  "userStories": [
+    {
+      "id": "US-07-001",
+      "title": "Ranking job: compute scores + store pubs_rankings (with score components)",
+      "description": "As the operator, I need an explainable scoring model so I can rank and filter acquisition targets.\n\nDefault decision:\n- Maintain two target types: `recently_closed` and `operating_independent`.\n- Score is a weighted sum of signals with a JSON `score_components` explaining why.\n- Persist rankings to BigQuery with a `computed_at` timestamp and keep a `current` view/table for the UI.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/ranking.py` containing: (a) scoring weights config, (b) a function to compute both target scores per premises using `pubs_signals`, `pubs_premises`, and company link tables.",
+        "Add `services/ingest/src/ingest/pubs/jobs/compute_pub_rankings.py` that writes/upserts to `pubs_rankings` and also creates/updates a view `pubs_rankings_current` selecting the latest `computed_at` per `premises_id`.",
+        "Each ranking row must include: `premises_id`, `target_type`, `score_total`, `score_components_json`, `computed_at`, and a `reason_summary` string suitable for a table view.",
+        "Add unit tests for scoring with synthetic signals (no BigQuery required): verify key scenarios (closed tags boost recently_closed, overdue accounts boosts motivation, etc.).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Keep weights in a single place so they can be edited without touching multiple files."
+    },
+    {
+      "id": "US-07-002",
+      "title": "API: add endpoints to list leads + fetch premise details",
+      "description": "As the web UI, I need API endpoints to list ranked leads with filters and to fetch a full premise detail record (signals, sources, linked company).\n\nDefault decision:\n- Implement as read-only endpoints under `/api/v1/pubs/...`.",
+      "acceptanceCriteria": [
+        "Add API route(s) in `services/api/src/hospo_dash_api/` (e.g., `routes/pubs.py`) providing: `GET /api/v1/pubs/leads` and `GET /api/v1/pubs/premises/{premises_id}`.",
+        "`GET /api/v1/pubs/leads` must support query params: `target_type`, `min_score`, `borough`, `status`, `limit`, `offset`.",
+        "`GET /api/v1/pubs/premises/{premises_id}` must return: premise fields, linked sources, signals (with confidence), linked company (if any), and latest rankings.",
+        "Add unit/integration tests for the API handlers using repo’s existing testing pattern (mock BigQuery queries if needed).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "These endpoints must not expose secrets or raw API keys."
+    },
+    {
+      "id": "US-07-003",
+      "title": "Export: add CSV export for current leads",
+      "description": "As the operator, I want a one-click way to export the current lead list to CSV for outreach and manual research.\n\nDefault decision:\n- Provide `GET /api/v1/pubs/leads.csv` (or `format=csv`) with the same filters as the JSON endpoint.",
+      "acceptanceCriteria": [
+        "Implement a CSV export route that mirrors the lead list filters and returns a CSV with columns: premises_id, name, address, postcode, borough, lat, lon, target_type, score_total, reason_summary, licence_holder_name (if present), company_number (if present).",
+        "Ensure CSV output is stable (consistent column order) and properly escapes commas/quotes.",
+        "Add tests for CSV export (header + a couple rows).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P1",
+      "passes": false,
+      "notes": "This is for personal use; no authentication changes required beyond existing app auth."
+    }
+  ]
+}

@@ -1,0 +1,375 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/app-web",
+  "description": "App plane: tenant-safe dashboard API + Next.js UI with metric/breakdown toggles, caching, and e2e tests.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Add BigQuery read client to API service for analytics queries",
+      "description": "As a backend, I want to query BigQuery marts so that dashboards read pre-aggregated data.",
+      "acceptanceCriteria": [
+        "services/api includes a BigQuery client configured via env (GCP_PROJECT, BQ_DATASET_MARTS)",
+        "Client code is isolated in a module (e.g., services/api/app/bigquery.py)",
+        "Unit tests mock the BigQuery client construction",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Implement tenant-scoped query helper that always filters by tenant_id",
+      "description": "As a platform, I need defense-in-depth so that one tenant cannot query another tenant's data.",
+      "acceptanceCriteria": [
+        "API has a query helper that requires tenant_id and injects it into BigQuery SQL as a parameter",
+        "Unit test ensures helper refuses to run if tenant_id is missing",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "Add API endpoint: GET /v1/dashboard/overview (reads agg_daily_site_kpis)",
+      "description": "As an operator, I want an overview of today's performance at a glance.",
+      "acceptanceCriteria": [
+        "Endpoint returns JSON with: business_date, net_sales, gross_sales, total_checks, avg_check_value, booked_covers",
+        "Query reads marts.agg_daily_site_kpis and includes partition filter on business_date",
+        "Unit test verifies SQL includes business_date filter and tenant_id parameter",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Add API endpoint: GET /v1/dashboard/sales/intraday (reads agg_intraday_sales_15m)",
+      "description": "As an operator, I want to see intraday sales pacing.",
+      "acceptanceCriteria": [
+        "Endpoint returns 15-minute buckets with net_sales and cumulative_net_sales for a site/date",
+        "Query reads marts.agg_intraday_sales_15m with site_id + date filters",
+        "Unit test verifies SQL filters include site_id + date + tenant_id",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Add API endpoint: GET /v1/dashboard/sales/top-items with metric switch",
+      "description": "As an operator, I want to rank menu items by either revenue or quantity.",
+      "acceptanceCriteria": [
+        "Endpoint accepts query param metric=net_sales|quantity and returns ranked items with both fields included",
+        "When metric=net_sales, results are ordered by net_sales desc; when metric=quantity ordered by quantity desc",
+        "Unit test covers both orderings",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Add API endpoint: GET /v1/dashboard/sales/breakdown with dimension toggle",
+      "description": "As an operator, I want the same chart broken down by different dimensions (category, server, daypart).",
+      "acceptanceCriteria": [
+        "Endpoint accepts query param breakdown=menu_category|server|daypart",
+        "Response schema is consistent: [{dimension_value, net_sales, quantity}]",
+        "Unknown breakdown returns 400 with clear error message",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Add API endpoint: GET /v1/dashboard/reservations/pacing (reads agg_reservations_pacing_15m)",
+      "description": "As an operator, I want to gauge whether bookings are being paced well through service.",
+      "acceptanceCriteria": [
+        "Endpoint returns 15-minute buckets with booked_covers and cumulative_booked_covers (and pacing_index if present)",
+        "Query reads marts.agg_reservations_pacing_15m with site_id + date + tenant_id filters",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "Add API endpoint: GET /v1/dashboard/finance/ap-invoices (reads marts.fact_invoice)",
+      "description": "As an operator, I want to see upcoming payables and overdue invoices.",
+      "acceptanceCriteria": [
+        "Endpoint returns invoices with: invoice_id, contact_name, total, due_date, status",
+        "Supports filters: status=AUTHORISED|PAID|VOIDED (if available) and due_before=<date>",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "Add API endpoint: POST /v1/admin/seed-demo-tenant to create demo tenant/site/user",
+      "description": "As a developer, I want one command to get a demo account running for UI work.",
+      "acceptanceCriteria": [
+        "Endpoint creates a demo tenant + one demo site + one demo user membership in Postgres",
+        "Returns a signed dev JWT token for that user (DEV_JWT_SECRET) and the created site_id",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-010",
+      "title": "Add web app API client with typed response models",
+      "description": "As a frontend developer, I want a safe API wrapper so that dashboards are consistent.",
+      "acceptanceCriteria": [
+        "apps/web includes an API client that attaches Authorization header and parses JSON",
+        "Types exist for overview, intraday sales, top items, reservations pacing, and invoices responses",
+        "Typecheck passes"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "Add dev login page that accepts a dev JWT and persists it securely",
+      "description": "As a developer, I want an easy way to log in without a real IdP yet.",
+      "acceptanceCriteria": [
+        "apps/web has /login page with a textarea for a token and a 'Save token' button",
+        "Token is stored in httpOnly cookie OR encrypted storage (documented choice) and attached to API requests",
+        "Navigating to /dashboard redirects to /login if no token is present",
+        "Typecheck passes"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-012",
+      "title": "Build app shell with left navigation and site selector",
+      "description": "As a multi-site operator, I want to switch sites quickly without losing context.",
+      "acceptanceCriteria": [
+        "App shell has left nav items: Overview, Sales, Reservations, Finance, Settings",
+        "Header includes a site selector populated from GET /v1/sites",
+        "Changing site updates URL query param site_id and triggers data refetch",
+        "Typecheck passes"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-013",
+      "title": "Implement Overview dashboard page (cards + small trend)",
+      "description": "As an operator, I want the key numbers first with minimal cognitive load.",
+      "acceptanceCriteria": [
+        "Overview page calls /v1/dashboard/overview and renders KPI cards for: Net sales, Booked covers, Total checks, Avg check value",
+        "Displays business_date clearly (no ambiguous 'today' labels)",
+        "Typecheck passes",
+        "Playwright e2e passes"
+      ],
+      "priority": 13,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-014",
+      "title": "Implement Sales dashboard page: intraday chart + top items with metric toggle",
+      "description": "As an operator, I want to see how sales are tracking today and what is driving them.",
+      "acceptanceCriteria": [
+        "Sales page shows an intraday 15-minute chart using /v1/dashboard/sales/intraday",
+        "Sales page shows a Top Items module with a toggle: Revenue | Quantity (calls /v1/dashboard/sales/top-items with metric param)",
+        "Toggle does not cause full page reload (client-side state only)",
+        "Typecheck passes",
+        "Playwright e2e passes"
+      ],
+      "priority": 14,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-015",
+      "title": "Implement Sales breakdown module with dimension toggle",
+      "description": "As an operator, I want to re-use the same view but change breakdown quickly.",
+      "acceptanceCriteria": [
+        "Sales page includes a Breakdown module with a toggle: Category | Server | Daypart",
+        "Changing breakdown calls /v1/dashboard/sales/breakdown with the new breakdown param",
+        "Typecheck passes",
+        "Playwright e2e passes"
+      ],
+      "priority": 15,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-016",
+      "title": "Implement Reservations dashboard page: booked covers pacing chart",
+      "description": "As an operator, I want to see if bookings are front-loaded or evenly paced.",
+      "acceptanceCriteria": [
+        "Reservations page calls /v1/dashboard/reservations/pacing and renders booked_covers per 15m bucket plus cumulative line",
+        "Page highlights (visually) the peak 2 buckets by booked_covers",
+        "Typecheck passes",
+        "Playwright e2e passes"
+      ],
+      "priority": 16,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-017",
+      "title": "Implement Finance dashboard page: AP invoices table with filters",
+      "description": "As a finance user, I want to quickly see what needs paying.",
+      "acceptanceCriteria": [
+        "Finance page calls /v1/dashboard/finance/ap-invoices and renders a table",
+        "Filters exist for status and due_before (last 7/14/30 days or custom date)",
+        "Typecheck passes",
+        "Playwright e2e passes"
+      ],
+      "priority": 17,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-018",
+      "title": "Implement Settings page: Integrations list and connection status",
+      "description": "As an owner, I want to see which systems are connected and whether data is syncing.",
+      "acceptanceCriteria": [
+        "Settings page shows providers: Toast, OpenTable, Xero with status chips: Not connected | Connected | Error",
+        "Status is derived from DB integrations + latest sync_runs",
+        "Typecheck passes",
+        "Playwright e2e passes"
+      ],
+      "priority": 18,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-019",
+      "title": "Add generic UI components for metric switches and breakdown toggles",
+      "description": "As a product, I want consistent controls that don't add clutter.",
+      "acceptanceCriteria": [
+        "apps/web includes reusable components: MetricSwitch and BreakdownToggle with keyboard accessibility",
+        "Components have unit tests (or Storybook stories) verifying options render and onChange fires",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 19,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-020",
+      "title": "Add frontend caching and loading strategy (React Query + skeletons)",
+      "description": "As a time-poor user, I want pages to feel instant and not jumpy.",
+      "acceptanceCriteria": [
+        "apps/web uses a query cache with staleTime defaults (documented) for dashboard endpoints",
+        "Each dashboard page shows a skeleton state while loading",
+        "Typecheck passes"
+      ],
+      "priority": 20,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-021",
+      "title": "Add API response caching headers for dashboard endpoints",
+      "description": "As a platform, I want predictable performance and lower BigQuery costs.",
+      "acceptanceCriteria": [
+        "Dashboard endpoints set Cache-Control headers appropriate to freshness (e.g., max-age=60 for intraday, max-age=300 for daily KPIs)",
+        "Headers are covered by unit tests",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 21,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-022",
+      "title": "Add API rate limiting per tenant for dashboard endpoints",
+      "description": "As a platform, I want to protect the system from accidental overload.",
+      "acceptanceCriteria": [
+        "API enforces a per-tenant rate limit (configurable) on /v1/dashboard/* endpoints",
+        "Limit violations return 429 with a Retry-After header",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 22,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-023",
+      "title": "Add structured logging with request_id across API and ingest",
+      "description": "As an operator, I want to trace issues end-to-end.",
+      "acceptanceCriteria": [
+        "API logs include request_id (generated if missing) and tenant_id when available",
+        "Ingest logs include sync_run_id and site_id",
+        "Logs are JSON structured (one line per event)",
+        "Typecheck passes"
+      ],
+      "priority": 23,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-024",
+      "title": "Add CORS and secure headers configuration for production",
+      "description": "As a security-conscious operator, I want reasonable defaults without breaking the app.",
+      "acceptanceCriteria": [
+        "API CORS is configurable via env ALLOWED_ORIGINS and defaults to localhost for dev",
+        "Web sets basic security headers (CSP, X-Frame-Options, etc.) or documents why not",
+        "Typecheck passes"
+      ],
+      "priority": 24,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-025",
+      "title": "Add RBAC roles and nav gating (owner, gm, finance, marketing)",
+      "description": "As a multi-role team, I want each person to see what's relevant to them.",
+      "acceptanceCriteria": [
+        "DB supports a role field on membership (owner, gm, finance, marketing)",
+        "Web hides Finance nav unless role in (owner, finance)",
+        "API denies finance endpoints unless role in (owner, finance)",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 25,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-026",
+      "title": "Add Playwright e2e suite that runs against seeded demo tenant",
+      "description": "As a maintainer, I want an automated end-to-end check before shipping.",
+      "acceptanceCriteria": [
+        "Playwright tests cover: login, site selection, Overview renders, Sales toggle works, Reservations renders, Finance renders",
+        "CI runs Playwright tests (can be optional in dev but must be available)",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 26,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

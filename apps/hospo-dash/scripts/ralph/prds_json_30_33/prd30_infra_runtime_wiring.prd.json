@@ -1,0 +1,51 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/prd30-infra-runtime-wiring",
+  "description": "Fix GCP infra runtime wiring issues that prevent reliable scheduled runs: Cloud Run VPC egress, Cloud Scheduler auth/service accounts, and BigQuery location variable drift.",
+  "userStories": [
+    {
+      "id": "US-30-001",
+      "title": "Fix Cloud Run VPC egress to avoid breaking outbound HTTPS",
+      "description": "As the platform operator, I need Cloud Run services/jobs to reach BOTH:\n- Cloud SQL private IP (via VPC connector)\n- External HTTPS endpoints (vendor APIs) + Google APIs (BigQuery/Storage)\n\nCurrently API + ingest use Serverless VPC Access with `egress = ALL_TRAFFIC` but Terraform does not provision Cloud NAT or subnet private google access.\n\nDefault decision: switch to `PRIVATE_RANGES_ONLY` egress for API and ingest.",
+      "acceptanceCriteria": [
+        "In `infra/terraform/cloud_run_api.tf`, set `vpc_access.egress = \"PRIVATE_RANGES_ONLY\"` (instead of ALL_TRAFFIC).",
+        "In `infra/terraform/cloud_run_ingest_job.tf`, set `vpc_access.egress = \"PRIVATE_RANGES_ONLY\"` (instead of ALL_TRAFFIC).",
+        "Add a short note to `docs/contracts/gcp_architecture.md` under networking explaining why we use PRIVATE_RANGES_ONLY (Cloud SQL private IP + outbound HTTPS without NAT).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-30-002",
+      "title": "Make Cloud Scheduler use the scheduler service account and add token-creator binding",
+      "description": "As the operator, I need Cloud Scheduler jobs to reliably trigger Cloud Run Jobs.\n\nCurrent problem:\n- `cloud_scheduler.tf` uses deploy SA for oauth_token.\n- `cloud_run_iam.tf` grants run.invoker to scheduler SA for jobs.\n- There is no explicit IAM binding allowing the Cloud Scheduler service agent to mint tokens for the selected service account.\n\nDefault decision:\n- Use `google_service_account.scheduler.email` in Cloud Scheduler oauth_token.\n- Add `roles/iam.serviceAccountTokenCreator` binding from Cloud Scheduler service agent to the scheduler SA.",
+      "acceptanceCriteria": [
+        "In `infra/terraform/cloud_scheduler.tf`, change all `oauth_token.service_account_email` values to `google_service_account.scheduler.email`.",
+        "In `infra/terraform/iam.tf` (or a new `cloud_scheduler_iam.tf`), add a `data \"google_project\"` to obtain project number and grant `roles/iam.serviceAccountTokenCreator` on `google_service_account.scheduler` to member `serviceAccount:service-${data.google_project.current.number}@gcp-sa-cloudscheduler.iam.gserviceaccount.com`.",
+        "Ensure the scheduler SA still has invoker on Cloud Run jobs (already in `cloud_run_iam.tf`); do not weaken IAM by making jobs public.",
+        "Update `infra/terraform/README.md` with one sentence explaining the scheduler SA and token creator requirement.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-30-003",
+      "title": "Eliminate BigQuery location variable drift in Terraform",
+      "description": "As the operator, I want one canonical Terraform variable for BigQuery dataset location to prevent silent drift.\n\nCurrent state:\n- Datasets use `var.bq_location`\n- Runtime env wiring uses `var.bigquery_location`\n\nDefault decision: keep ONE variable named `bigquery_location` and use it everywhere.",
+      "acceptanceCriteria": [
+        "In `infra/terraform/variables.tf`, remove `variable \"bq_location\"` (or mark it deprecated) and make datasets use `var.bigquery_location`.",
+        "In `infra/terraform/bigquery.tf`, set dataset `location = var.bigquery_location`.",
+        "Ensure all Cloud Run services/jobs that set `BQ_LOCATION` also use `var.bigquery_location` (they already do).",
+        "If removing the variable is too disruptive, add a Terraform validation to enforce `var.bq_location == var.bigquery_location` and add a deprecation comment. Prefer removal.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P1",
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

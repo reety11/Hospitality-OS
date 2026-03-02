@@ -1,0 +1,37 @@
+{
+  "project": "London Pub Acquisition",
+  "branchName": "ralph/prd11-ingest-planning-signals",
+  "description": "Optional: ingest planning application data (Planning London Datahub or borough exports) and derive change-of-use/redevelopment signals for pubs.",
+  "userStories": [
+    {
+      "id": "US-11-001",
+      "title": "Planning raw table + ingest job (config-driven source URLs)",
+      "description": "As the operator, I want to detect pubs that are closing or at redevelopment risk/opportunity by monitoring planning applications mentioning public houses.\n\nDefault decision:\n- Keep this optional and config-driven.\n- Start with a minimal set of sources (or a single London-wide source if available).\n- Store raw planning records and derive signals separately.",
+      "acceptanceCriteria": [
+        "Extend PRD01 schema by adding table DDL `pubs_raw_planning` (if not already present).",
+        "Add `services/ingest/src/ingest/pubs/planning/` with config loader and at least one connector (CSV/JSON over HTTP) to ingest planning records.",
+        "Add `services/ingest/src/ingest/pubs/jobs/ingest_planning_records.py` that loads configured sources into `pubs_raw_planning` with ingestion metadata.",
+        "Add unit tests using fixtures (no live network calls).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P3",
+      "passes": false,
+      "notes": "This PRD is optional because planning sources vary widely by borough."
+    },
+    {
+      "id": "US-11-002",
+      "title": "Planning signals: detect pub change-of-use / redevelopment keywords",
+      "description": "As the ranking engine, I want a signal that flags planning applications likely impacting a pub (e.g., change of use from public house, redevelopment, demolition).\n\nDefault decision:\n- Use a transparent keyword-based approach first.\n- Record the matched text snippet for explainability.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/jobs/derive_planning_signals.py` that scans planning descriptions for keywords and writes signals: `planning_change_of_use_pub`, `planning_redevelopment_risk` (or similar) to `pubs_signals`.",
+        "Signals must include `signal_value` with a short explanation and `match_snippet` (store in a JSON column or in `signal_value`).",
+        "Join planning records to premises conservatively (postcode + address similarity) and include join confidence.",
+        "Add unit tests for keyword detection and conservative joining.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P3",
+      "passes": false,
+      "notes": "Later enhancement: replace keyword detection with an LLM classifier if desired."
+    }
+  ]
+}

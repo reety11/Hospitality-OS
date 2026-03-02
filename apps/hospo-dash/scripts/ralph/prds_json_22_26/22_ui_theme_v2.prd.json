@@ -1,0 +1,239 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/ui-theme-v2-calm-light",
+  "description": "Theme v2 (Calm Modern Light): tokens + component kit + chart theme + state gallery + snapshot baselines to modernize UI and prevent drift.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Update UI Contract to 'Theme v2 \u2014 Calm Modern Light' with explicit tokens and module anatomy",
+      "description": "As a product owner, I want a strict visual system so agents cannot produce generic dashboard layouts.",
+      "acceptanceCriteria": [
+        "Update docs/contracts/ui_contract.md with a new section 'Theme v2 \u2014 Calm Modern Light' that defines EXACT values for:",
+        "  - Spacing scale: 4, 8, 12, 16, 24, 32, 48",
+        "  - Radii: card=14px, control=10px, pill=999px",
+        "  - Shadow tokens: shadow-sm, shadow-md (explicit CSS values)",
+        "  - Typography scale: base 14px, body 16px, section title 14px semibold, KPI number 28\u201332px semibold, small label 12px",
+        "  - Font: Inter (with system fallback) and tabular numerals for KPI values",
+        "  - Color tokens (CSS variables) with exact hex values:",
+        "    --bg: #F7F6F3",
+        "    --surface: #FFFFFF",
+        "    --surface-2: #FBFAF8",
+        "    --border: #E6E3DE",
+        "    --text: #111827",
+        "    --muted: #6B7280",
+        "    --muted-2: #9CA3AF",
+        "    --accent: #3859FF",
+        "    --accent-2: #16A34A (semantic success only)",
+        "    --warn: #F59E0B",
+        "    --danger: #EF4444",
+        "  - Chart style rules: minimal gridlines, consistent tooltip, axis formatting rules (currency, compact numbers), no rainbow palette",
+        "Add 'Module Anatomy Contract' section: title top-left, controls top-right, body, footnote area bottom; consistent padding and header height",
+        "Add per-page layout wireframes (ASCII is fine) for desktop + mobile for: Overview, Sales, Reservations, Finance, Settings",
+        "Add at least 3 concrete Do/Don't examples (screens described in words) that define what counts as 'AI slop' vs acceptable",
+        "No code changes required in this story",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Implement Theme v2 tokens in the web app (CSS variables + global styles)",
+      "description": "As a maintainer, I want one source of truth for colors/spacing/typography so the UI stays consistent.",
+      "acceptanceCriteria": [
+        "Create apps/web/styles/theme.css (or equivalent) defining the Theme v2 CSS variables from ui_contract.md under :root",
+        "Update apps/web/app/globals.css to import/use theme.css and set body background to var(--bg) and text to var(--text)",
+        "Set font stack to Inter with system fallback; ensure numerical KPI values use font-variant-numeric: tabular-nums in a utility class (e.g., .tabular-nums)",
+        "Remove any hard-coded background colors on the page root that conflict with var(--bg)",
+        "Web TypeScript typecheck passes",
+        "Web lint passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "Refactor core layout primitives to enforce spacing + surfaces (PageHeader, Section, Card base)",
+      "description": "As a product, I want the same spacing and surfaces everywhere so pages feel deliberate.",
+      "acceptanceCriteria": [
+        "Update/create components so that the following primitives exist and are used by dashboard pages:",
+        "  - <PageHeader> (consistent height, spacing, and optional sticky behavior)",
+        "  - <Section> (title + optional right controls + body padding per contract)",
+        "  - <Card> (surface, border, radius, shadow per tokens)",
+        "Card styles must use CSS variables (no hard-coded hex colors)",
+        "Remove ad-hoc margins/padding on dashboard pages where Section/Card already provides them",
+        "Update at least one page to use these primitives (Overview is recommended) without changing data fetching logic",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Redesign KPI cards to modern style (value + label + delta pill + sparkline placeholder)",
+      "description": "As an operator, I want KPI cards that look premium and readable under pressure.",
+      "acceptanceCriteria": [
+        "Update KpiCard component to match Theme v2:",
+        "  - Large value (tabular nums), smaller label, delta pill with arrow and percent/value",
+        "  - Optional small sparkline area (can be placeholder line for now, but layout must exist)",
+        "Delta pill uses semantic colors (success/warn/danger) but does NOT rely on color alone (includes arrow or +/- sign)",
+        "KPI cards have consistent min-height and align in a grid on desktop; stack cleanly on mobile",
+        "Add component tests (or Storybook stories) verifying delta pill renders for positive/negative/zero",
+        "Update Playwright snapshots for Overview KPI row if they exist",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Implement a consistent segmented control (MetricSwitch/BreakdownToggle) per Theme v2",
+      "description": "As a user, I want toggles that feel like a real product control, not a dev filter.",
+      "acceptanceCriteria": [
+        "Implement a SegmentedControl component (or refactor existing ToggleGroup) with:",
+        "  - pill container, clear active state using --accent",
+        "  - keyboard navigation (left/right) and focus ring",
+        "  - aria roles (radiogroup/radio) or appropriate semantics",
+        "Replace existing metric/breakdown toggle UI on Sales page to use this component",
+        "Add unit tests for keyboard navigation and onChange fired",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Create a chart theme wrapper (ECharts) that enforces minimal chrome + typography",
+      "description": "As a product, I want charts to look consistent and modern across the app.",
+      "acceptanceCriteria": [
+        "Create apps/web/lib/charts/theme.ts (or similar) that exports a function applyChartTheme(baseOption, tokens) returning an ECharts option with:",
+        "  - subtle gridline color using --border with low opacity",
+        "  - axis labels using --muted",
+        "  - tooltip style using --surface and --text (no heavy borders)",
+        "  - consistent font family and sizes",
+        "  - line width and symbol sizing consistent across charts",
+        "Update existing charts to use the wrapper (at least intraday line chart and top items bar chart)",
+        "No chart should set arbitrary colors inline; use theme defaults and at most 1 accent + neutrals",
+        "Add a small unit test verifying wrapper injects axis/tooltip defaults",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Fix mobile chart readability (label overlap strategy + responsive padding)",
+      "description": "As a mobile user, I want charts that remain readable without overlapping text.",
+      "acceptanceCriteria": [
+        "Implement responsive chart behaviour for small screens:",
+        "  - reduce x-axis tick count or hideOverlap",
+        "  - ellipsis long category labels (e.g., top items) and show full value in tooltip",
+        "  - increase grid left/right padding only when needed",
+        "Add a Playwright visual snapshot case with deliberately long labels for /dashboard/sales (mobile) and ensure no overlap",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "Modernize tables (sticky header, subtle zebra, numeric alignment, empty/error)",
+      "description": "As an operator, I want tables that feel premium and readable, not like a spreadsheet dump.",
+      "acceptanceCriteria": [
+        "Update DataTable component styles:",
+        "  - sticky header",
+        "  - subtle zebra rows using --surface-2",
+        "  - numeric columns right-aligned with tabular nums",
+        "  - row hover state subtle",
+        "Ensure EmptyState and ErrorState are used consistently inside table modules",
+        "Update Finance invoices table (or other existing table) to use the updated DataTable",
+        "Update Playwright snapshots for the Finance page if present",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "Introduce a design 'state gallery' route for QA (loading/empty/error/long labels/outlier)",
+      "description": "As a layman, I want a single page that shows common ugly states so we can keep polish high.",
+      "acceptanceCriteria": [
+        "Add a route /design/state-gallery in the web app (dev-only; gated behind NEXT_PUBLIC_SHOW_DEBUG=true)",
+        "State gallery renders modules in: loading, empty, error, sparse data, outlier spike, and long label cases",
+        "No real API calls needed; use local mock data",
+        "Add Playwright screenshots for state gallery (desktop + mobile) to freeze these states",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-010",
+      "title": "Add a 'no hard-coded hex colors' lint/test gate for the web app",
+      "description": "As a maintainer, I want to prevent gradual drift back into random colors and inconsistent styling.",
+      "acceptanceCriteria": [
+        "Add a test script (Node or Python) that scans apps/web for hex color literals (#RGB/#RRGGBB/#RRGGBBAA) and FAILS if found outside the allowed token file(s) (theme.css) and documentation files",
+        "Wire this script into make test or make check",
+        "Document the rule in docs/contracts/ui_contract.md (or docs/runbooks/ui_dev.md)",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "Refresh Playwright visual baselines for key routes (Theme v2) and lock them in CI",
+      "description": "As a product owner, I want to prevent UI regressions and keep a modern aesthetic over time.",
+      "acceptanceCriteria": [
+        "Update Playwright screenshot baselines to reflect Theme v2 for routes:",
+        "  - /dashboard",
+        "  - /dashboard/sales",
+        "  - /dashboard/reservations",
+        "  - /dashboard/finance",
+        "  - /settings/integrations (if present) or /settings",
+        "For each route, include desktop/tablet/mobile viewports",
+        "Ensure Playwright visual tests pass locally and in CI",
+        "Update docs/runbooks/design_qa.md with a short 'How to update snapshots responsibly' section",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-012",
+      "title": "Update UI copy and micro-polish (remove dev-y labels, add subtle help text and definitions)",
+      "description": "As a client, I should never feel like I'm looking at a developer tool.",
+      "acceptanceCriteria": [
+        "Remove or hide UUIDs from visible UI; show human-readable names only",
+        "Add small definition tooltips for 2\u20133 key KPIs (e.g., Net Sales, Covers, Avg Spend) using a consistent Tooltip component",
+        "Ensure copy uses UK terms where appropriate (e.g., 'Covers') and currency formatting shows \u00a3 for GBP (fallback to GBP for now)",
+        "Update snapshots if necessary",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

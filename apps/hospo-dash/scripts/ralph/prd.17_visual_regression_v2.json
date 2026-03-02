@@ -1,0 +1,96 @@
+{
+  "project": "HospoDash \u2014 PRD 17 Visual regression + design QA gate",
+  "branchName": "pr-17-visual-regression-v2",
+  "description": "Add Playwright screenshot baselines and a design QA rubric to prevent UI drift and 'AI slop' regressions. Enforce in CI.",
+  "userStories": [
+    {
+      "id": "US-P17-01",
+      "title": "Add design QA rubric + agent workflow runbook",
+      "description": "Document a fast human review rubric (1\u20135 scoring) and a practical two-agent workflow: Builder agent implements only using tokens/components; Design QA agent reviews via rubric + screenshots.",
+      "acceptanceCriteria": [
+        "New doc `docs/runbooks/design_qa_rubric.md` exists",
+        "Rubric includes scoring criteria: hierarchy clarity, readability/density, spacing/alignment consistency, interaction clarity, perceived polish",
+        "Doc includes 'block merge if any score <4' rule",
+        "Doc includes explicit screenshots/viewport checklist for review",
+        "make check passes",
+        "Rubric/runbook defines visual baseline stability rules (pinned environment, font determinism, reduced motion, and baseline update policy)"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Keep the rubric short enough to actually use."
+    },
+    {
+      "id": "US-P17-02",
+      "title": "E2E: add screenshot test harness and deterministic chart settings",
+      "description": "Add a Playwright spec that captures screenshots (desktop/tablet/mobile) and ensure charts render deterministically for screenshots (SVG renderer, animations disabled).",
+      "acceptanceCriteria": [
+        "New Playwright spec exists (e.g. `apps/web/tests/e2e/visual-regression.spec.ts`)",
+        "Spec uses `expect(page).toHaveScreenshot(...)` for at least /dashboard at 3 viewports",
+        "Test disables motion/animation (Playwright `reducedMotion` + app chart animation off)",
+        "make check passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "If charts cause flakiness, enforce SVG renderer + no animation in chart primitives."
+    },
+    {
+      "id": "US-P17-03",
+      "title": "Mock API: support realistic data scenarios (empty, sparse, outlier, error)",
+      "description": "Extend `apps/web/tests/e2e/mock-api-server.mjs` to support multiple deterministic scenarios so the UI is tested in non-happy-path states.",
+      "acceptanceCriteria": [
+        "Mock API supports selecting a scenario deterministically (e.g. via query param `?scenario=...` or via business_date mapping)",
+        "Scenarios include: normal, empty (no rows), sparse (few rows), outlier (very large numbers + long labels), error (500)",
+        "Scenarios are documented in a comment or doc for future tests",
+        "Existing Playwright parity tests still pass (update them if needed)",
+        "make check passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "This is how we stop AI dashboards looking fake: force hard states in tests."
+    },
+    {
+      "id": "US-P17-04",
+      "title": "Add screenshot coverage for key routes (normal scenario) across viewports",
+      "description": "Capture screenshot baselines for the main product routes in the normal scenario at desktop/tablet/mobile viewports.",
+      "acceptanceCriteria": [
+        "Screenshot tests cover routes: /login, /dashboard, /dashboard/sales, /dashboard/reservations, /dashboard/finance, /settings/integrations",
+        "Each route has screenshots at 3 viewports (desktop/tablet/mobile)",
+        "Baselines are committed to the repo (Playwright snapshot files)",
+        "make check passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": "Prefer stable viewport sizes: 1280x720, 834x1112, 390x844."
+    },
+    {
+      "id": "US-P17-05",
+      "title": "Screenshot tests for empty/outlier/error states (realistic non-happy paths)",
+      "description": "Add screenshot coverage for key non-happy-path UI states so regressions are caught: empty data, outlier data (long labels), and API error state.",
+      "acceptanceCriteria": [
+        "Screenshot tests cover at least /dashboard and /dashboard/sales for: empty scenario and outlier scenario",
+        "Screenshot tests cover at least /dashboard for an API error scenario (UI must show a professional error state)",
+        "Baselines are committed",
+        "make check passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": "This is the main anti-'AI slop' guard."
+    },
+    {
+      "id": "US-P17-06",
+      "title": "CI + Makefile: run Playwright screenshot tests (with browser install) in CI",
+      "description": "Update CI and make targets so Playwright screenshot tests run in CI and fail on diffs. Add a convenient script to update snapshots.",
+      "acceptanceCriteria": [
+        "apps/web/package.json includes a script to update snapshots (e.g. `test:e2e:update`)",
+        "Root Makefile includes a target to run e2e tests (e.g. `make test-e2e`) and CI runs it",
+        "CI installs Playwright browsers (`npx playwright install --with-deps` or equivalent) before running tests",
+        "CI job fails when screenshots drift",
+        "make check passes",
+        "CI pins browser/project configuration used for baseline generation to minimize screenshot flake"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": "You may choose to run e2e only in CI (to keep local fast) but it MUST be enforced in CI."
+    }
+  ]
+}

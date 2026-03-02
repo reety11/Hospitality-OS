@@ -1,0 +1,162 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/gcp-infra-prod-ready",
+  "description": "GCP infra hardening: private services access, VPC connector, IAM, Secret Manager wiring, invoker policies, scheduler auth, monitoring baseline.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Document target GCP architecture (networking, IAM, secrets) and make decisions explicit",
+      "description": "As a layman owner, I want infra decisions recorded so agents don't drift and deployments are repeatable.",
+      "acceptanceCriteria": [
+        "Add docs/contracts/gcp_architecture.md describing: VPC, Cloud SQL private IP, Serverless VPC Access, Cloud Run services/jobs, BigQuery datasets, Secret Manager",
+        "State explicit defaults: region, BQ_LOCATION=EU, Cloud SQL private IP enabled",
+        "No code changes required",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Terraform: add Private Service Access for Cloud SQL private IP",
+      "description": "As an operator, I need Cloud SQL private IP to actually work in a fresh GCP project.",
+      "acceptanceCriteria": [
+        "Terraform provisions: google_compute_global_address (VPC peering range) and google_service_networking_connection for servicenetworking.googleapis.com",
+        "Cloud SQL instance uses private_network and depends on the service networking connection",
+        "terraform validate passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "Terraform: add Serverless VPC Access connector and attach to Cloud Run services/jobs that need Cloud SQL",
+      "description": "As an operator, I need Cloud Run to reach Cloud SQL over private IP.",
+      "acceptanceCriteria": [
+        "Terraform provisions google_vpc_access_connector in the chosen region",
+        "API Cloud Run service attaches the connector and sets egress=ALL_TRAFFIC (or documented alternative)",
+        "Ingest/orchestrator Cloud Run Job attaches the connector if it needs DATABASE_URL",
+        "terraform validate passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Terraform: create BigQuery datasets (raw/staging/marts) with consistent EU location",
+      "description": "As a platform, I want BigQuery location consistency to avoid runtime failures.",
+      "acceptanceCriteria": [
+        "Terraform creates datasets for raw, staging, marts with location = var.bq_location (default EU)",
+        "Dataset names are outputs and match env var contract (BQ_DATASET_RAW/STAGING/MARTS)",
+        "terraform validate passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Terraform: service accounts and IAM for API, ingest/orchestrator, dbt-runner, web",
+      "description": "As a platform, I want least-privilege identities and predictable permissions.",
+      "acceptanceCriteria": [
+        "Terraform creates distinct service accounts: api-sa, ingest-sa, dbt-sa, web-sa (names can vary but must be explicit outputs)",
+        "Grant minimum roles:",
+        "  - api-sa: bigquery.jobUser + bigquery.dataViewer on marts, cloudsql.client, secretmanager.secretAccessor",
+        "  - ingest-sa/orchestrator: bigquery.jobUser + bigquery.dataEditor on raw, cloudsql.client (if needed), secret accessor",
+        "  - dbt-sa: bigquery.jobUser + dataEditor on staging/marts, secret accessor",
+        "  - web-sa: run.invoker on api (if api private) OR none (if api public); secret accessor only if needed",
+        "terraform validate passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Terraform: Secret Manager wiring for all required secrets (no blank env vars)",
+      "description": "As an operator, I want Cloud Run env vars to never be empty placeholders for required secrets.",
+      "acceptanceCriteria": [
+        "Terraform creates Secret Manager secrets for: DATABASE_URL, DEV_JWT_SECRET, ADMIN_KEY, and any Xero OAuth secrets (client_id/client_secret/redirect_uri) if in scope",
+        "API and orchestrator Cloud Run resources mount secrets as env vars; no required env var is set to empty string",
+        "Add a terraform unit check (script in repo) that fails if any required env var in terraform is blank",
+        "terraform validate passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Terraform: define Cloud Run ingress and invoker policy explicitly (public web, controlled API)",
+      "description": "As a security baseline, I want no ambiguity about what is publicly reachable.",
+      "acceptanceCriteria": [
+        "Decision implemented via terraform variables:",
+        "  - web is public (allUsers invoker) by default",
+        "  - api is private by default (no allUsers), only web-sa has invoker role",
+        "Provide a documented switch to make api public for dev environments if desired",
+        "terraform validate passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "Terraform: Cloud Scheduler service account + permissions to run Cloud Run Jobs",
+      "description": "As an operator, I need scheduled jobs to run reliably with least privilege.",
+      "acceptanceCriteria": [
+        "Terraform creates/uses a scheduler SA and grants it run.jobs.run (and any required permissions) on ingest/orchestrator and dbt jobs",
+        "Scheduler job uses authenticated invocation (OIDC) rather than unauthenticated calls",
+        "terraform validate passes"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "Add infra runbook: 'Deploy to GCP dev' and 'Verify services are healthy'",
+      "description": "As a layman, I want explicit commands to deploy and validate without guessing.",
+      "acceptanceCriteria": [
+        "docs/runbooks/gcp_deploy_dev.md includes step-by-step: terraform init/apply, build/push images (or use Cloud Build), set secrets, run smoke checks",
+        "Runbook includes: where to find Cloud Run logs, how to run jobs manually, how to confirm BigQuery datasets exist",
+        "No code changes required",
+        "Typecheck passes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-010",
+      "title": "Add a minimal monitoring baseline (alerts for job failures and API 5xx)",
+      "description": "As an operator, I want to know quickly if the system breaks.",
+      "acceptanceCriteria": [
+        "Terraform (or documented manual step) creates log-based metrics/alerts for:",
+        "  - Cloud Run job failures (orchestrator, dbt-intraday, dbt-nightly)",
+        "  - API 5xx rate above threshold",
+        "Runbook documents how to view alerts and adjust thresholds",
+        "terraform validate passes"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "Infra sanity tests: terraform fmt/validate in CI + drift checks",
+      "description": "As a maintainer, I want infra regressions caught automatically.",
+      "acceptanceCriteria": [
+        "CI runs terraform fmt -check and terraform validate",
+        "CI runs the 'no blank env vars' terraform check script",
+        "Tests pass"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

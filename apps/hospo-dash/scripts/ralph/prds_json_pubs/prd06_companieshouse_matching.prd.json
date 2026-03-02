@@ -1,0 +1,67 @@
+{
+  "project": "London Pub Acquisition",
+  "branchName": "ralph/prd06-companieshouse-matching",
+  "description": "Match licensing licence-holder names to Companies House entities, enrich company metadata, and derive independence/distress signals for ranking.",
+  "userStories": [
+    {
+      "id": "US-06-001",
+      "title": "Companies House client: search + profile fetch with caching + rate limiting",
+      "description": "As the matching pipeline, I need a Companies House API client so we can attach operator/company information to premises for independence and distress scoring.\n\nDefault decisions:\n- Use API key from `COMPANIES_HOUSE_API_KEY`.\n- Implement lightweight on-disk caching (or BigQuery table cache) to avoid repeated calls.\n- Add rate limiting so we don’t get banned (and so runs are predictable).",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/companieshouse.py` with functions: `search_companies(query: str)`, `get_company_profile(company_number: str)`, and `get_company_officers_or_psc(...)` only if needed later.",
+        "Implement caching (e.g., `~/.cache/hospo-dash/companieshouse/` in local dev, and a temp dir in Cloud Run) keyed by request URL.",
+        "Implement simple rate limiting (token bucket or sleep-based) configurable via env var `CH_MAX_RPS`.",
+        "Add unit tests with mocked HTTP responses for search + profile fetch.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Keep the client pure and reusable by other jobs."
+    },
+    {
+      "id": "US-06-002",
+      "title": "Company candidates job: generate candidate lists per premises",
+      "description": "As the operator, I want to see which Companies House entities might correspond to each licence holder so I can audit matching quality.\n\nDefault decision:\n- Generate candidates from licence-holder name (from `pubs_raw_licences`) and write candidates to `pubs_company_candidates` including scores and reasons.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/jobs/find_company_candidates.py` that reads canonical premises + their primary licence-holder name (from signals or licensing table) and runs Companies House search.",
+        "Write results to `pubs_company_candidates` with: `premises_id`, `licence_holder_name`, `candidate_company_number`, `candidate_company_name`, `candidate_company_status`, `candidate_address_snippet` (if available), `candidate_score_rule_based`, and `source_run_id`.",
+        "Add deterministic scoring that boosts candidates with postcode match (if company registered office postcode can be obtained from profile) and name similarity.",
+        "Add unit tests for candidate scoring.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "This story intentionally does NOT pick a single winner yet; it only generates candidates."
+    },
+    {
+      "id": "US-06-003",
+      "title": "Company matching job: pick best candidate per premises (LLM optional) and write links",
+      "description": "As the lead engine, I need a single best-match company link per premises to support ranking and UI.\n\nDefault decisions:\n- Always have a deterministic fallback (no LLM required).\n- If `LLM_MATCHING_ENABLED=true`, allow an LLM to break ties using candidate context.\n- Store match method and confidence for auditability.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/matching/company_matcher.py` that selects a winner from candidates using deterministic rules first (threshold-based).",
+        "Add optional LLM tie-breaker interface `services/ingest/src/ingest/pubs/matching/llm_matcher.py` with a stub implementation used in tests (no external calls).",
+        "Add `services/ingest/src/ingest/pubs/jobs/match_companies.py` that reads from `pubs_company_candidates` and writes `pubs_premises_company_links` with fields: `premises_id`, `company_number`, `match_method`, `match_score`, `match_explanation`, `matched_at`, `source_run_id`.",
+        "If no candidate passes threshold, write no link (do not force low-confidence matches).",
+        "Add unit tests for: (a) high-confidence deterministic match, (b) tie situation, (c) no-match.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Implement the LLM tie-breaker as a clean adapter so you can later swap between Codex CLI vs API without changing business logic."
+    },
+    {
+      "id": "US-06-004",
+      "title": "Company enrichment + signals: build pubs_companies and derive independence/distress",
+      "description": "As the ranking engine, I need enriched company metadata and derived signals that approximate (a) independence, (b) motivation/distress.\n\nDefault decisions:\n- Fetch company profiles for matched company numbers and store in `pubs_companies`.\n- Derive simple signals: active/dissolved, SIC includes pub-related codes, accounts/confirmation overdue, insolvency flag if available, presence of charges.\n- Keep this explainable and rule-based (no black box).",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/jobs/enrich_companies.py` that fetches company profile for each linked company number and upserts to `pubs_companies`.",
+        "Add logic to derive and write signals to `pubs_signals` keyed by `premises_id`: `company_status`, `company_accounts_overdue` (bool), `company_confirmation_overdue` (bool), `company_has_charges` (bool), and `company_sic_pubs` (bool).",
+        "Add unit tests with mocked company profiles verifying signal derivation.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P1",
+      "passes": false,
+      "notes": "PSC/ownership-tree analysis can come later as an expansion; start with profile-derived signals."
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+name: Deploy Cloud Run
+
+on:
+  workflow_run:
+    workflows: ["Build and Push Images"]
+    branches: [main]
+    types:
+      - completed
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  REGION: ${{ vars.GCP_REGION }}
+  PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  REPOSITORY: ${{ vars.GCP_ARTIFACT_REPOSITORY }}
+
+jobs:
+  deploy:
+    name: Deploy (api, web)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+
+    outputs:
+      api_revision: ${{ steps.deploy_api.outputs.revision }}
+      api_url: ${{ steps.deploy_api.outputs.url }}
+      web_revision: ${{ steps.deploy_web.outputs.revision }}
+      web_url: ${{ steps.deploy_web.outputs.url }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Authenticate to GCP (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT_EMAIL }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy API
+        id: deploy_api
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: hospo-api-${{ vars.GCP_ENVIRONMENT }}
+          region: ${{ env.REGION }}
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/api:${{ github.event.workflow_run.head_sha }}
+
+      - name: API deployed outputs
+        run: |
+          echo "api_revision=${{ steps.deploy_api.outputs.revision }}"
+          echo "api_url=${{ steps.deploy_api.outputs.url }}"
+
+      - name: Deploy Web
+        id: deploy_web
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: hospo-web-${{ vars.GCP_ENVIRONMENT }}
+          region: ${{ env.REGION }}
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/web:${{ github.event.workflow_run.head_sha }}
+
+      - name: Web deployed outputs
+        run: |
+          echo "web_revision=${{ steps.deploy_web.outputs.revision }}"
+          echo "web_url=${{ steps.deploy_web.outputs.url }}"
+

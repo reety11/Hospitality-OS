@@ -1,0 +1,51 @@
+{
+  "project": "London Pub Acquisition",
+  "branchName": "ralph/prd02-ingest-osm-pubs",
+  "description": "Ingest OpenStreetMap pubs (including closed/disused tags) for Greater London into BigQuery raw tables for lead-gen.",
+  "userStories": [
+    {
+      "id": "US-02-001",
+      "title": "OSM: implement Overpass client + Greater London pubs query",
+      "description": "As the ingest pipeline, I need to fetch all OSM features representing pubs in Greater London so we have a premises-first universe to enrich and rank.\n\nDefault decision:\n- Use Overpass API via HTTP.\n- Query `amenity=pub` plus closed/disused variants (e.g., `disused:amenity=pub`, `closed:amenity=pub`, `was:amenity=pub`, legacy `amenity=dead_pub`).\n- Return nodes/ways/relations with centroid lat/lon.\n- Keep all tags in a JSON column for future use.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/osm_overpass.py` with: (a) query builder, (b) HTTP client with timeout/retry, (c) parser that returns a normalized list of OSM pub records.",
+        "The normalized record must include: osm_type (node/way/relation), osm_id, name (if present), lat/lon (center), address fields if present (addr:* tags), and raw tags JSON.",
+        "Add fixtures + unit tests for the parser using a small canned Overpass JSON response.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Avoid live-network calls in unit tests; rely on fixtures."
+    },
+    {
+      "id": "US-02-002",
+      "title": "OSM ingest job: upsert pubs into BigQuery pubs_raw_osm",
+      "description": "As the operator, I want a runnable ingest job that writes OSM pub records into BigQuery so later steps (canonicalization, closure signals, ranking) can run purely from the warehouse.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/jobs/ingest_osm_pubs.py` (or similar entrypoint) that: (a) calls `ensure_pubs_tables`, (b) fetches OSM pubs, (c) upserts into `pubs_raw_osm` keyed by (osm_type, osm_id).",
+        "The table schema must include ingestion metadata: `ingested_at` timestamp and `source_run_id` (UUID).",
+        "Implement upsert via a staging table + MERGE (or equivalent existing repo pattern). Ensure BQ location is respected via BQ_LOCATION.",
+        "Add a CLI-friendly main function (e.g., `python -m ingest.pubs.jobs.ingest_osm_pubs`).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "If Overpass rate limits become an issue, add simple on-disk caching keyed by query+date (optional)."
+    },
+    {
+      "id": "US-02-003",
+      "title": "OSM signals: derive open/closed status signal from OSM tags",
+      "description": "As the ranking engine, I need an initial closure-status signal derived from OSM tagging so we can surface recently-closed or disused pubs as targets.",
+      "acceptanceCriteria": [
+        "Add logic (can be inside the ingest job or a small helper) that derives `osm_status` for each record: one of `open`, `closed`, `disused`, `unknown` based on tags.",
+        "Write/update a row in `pubs_signals` for each OSM record with `signal_type='osm_status'`, `signal_value=<status>`, and `signal_confidence` (high for explicit closed/disused tags).",
+        "Ensure the signal links to the canonical premise later by storing source identifiers (source='osm', source_id='<type>:<id>') in the signal row.",
+        "Add unit tests for the tag→status mapping.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P1",
+      "passes": false,
+      "notes": "We will re-link signals to canonical premises in PRD05. For now, store source identifiers."
+    }
+  ]
+}

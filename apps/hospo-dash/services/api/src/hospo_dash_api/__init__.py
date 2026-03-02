@@ -1,0 +1,2 @@
+"""HospoDash API package."""
+
