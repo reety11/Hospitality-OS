@@ -34,6 +34,7 @@ CLUSTER BY xero_contact_id;
 CREATE TABLE IF NOT EXISTS `{{BQ_DATASET}}.raw_xero_bills_index` (
   tenant_id STRING NOT NULL,
   xero_bill_id STRING NOT NULL,
+  site_id STRING,
   updated_at TIMESTAMP NOT NULL,
   bill_status STRING,
   bill_date DATE,
@@ -124,6 +125,7 @@ CLUSTER BY vat_period_id;
 CREATE TABLE IF NOT EXISTS `{{BQ_DATASET}}.xero_bills` (
   tenant_id STRING NOT NULL,
   xero_bill_id STRING NOT NULL,
+  site_id STRING,
   updated_at TIMESTAMP NOT NULL,
   status STRING,
   bill_date DATE,
@@ -144,6 +146,7 @@ CREATE TABLE IF NOT EXISTS `{{BQ_DATASET}}.xero_bill_lines` (
   tenant_id STRING NOT NULL,
   xero_bill_id STRING NOT NULL,
   line_id STRING NOT NULL,
+  site_id STRING,
   description STRING,
   quantity NUMERIC,
   unit_amount NUMERIC,

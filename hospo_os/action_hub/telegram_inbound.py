@@ -37,9 +37,12 @@ from hospo_os.action_hub.tasks import (
 from hospo_os.action_hub.telegram_alerts import (
     AlertAssignSessionStore,
     CreateTaskSessionStore,
+    HOME_CREATE_TASK_ACTION,
+    HOME_HELP_ACTION,
     HomePanelStore,
     TelegramAlertsService,
     TelegramHomePanelService,
+    build_home_panel_keyboard,
 )
 from hospo_os.action_hub.telegram_confirmation import (
     DraftConfirmationService,
@@ -296,6 +299,29 @@ def _parse_bind_command(text: str | None) -> tuple[str, str] | None:
     if not site_id or not chat_purpose:
         raise BindCommandError("Usage: /bind <site_id> <chat_purpose>")
     return site_id, chat_purpose
+
+
+def _normalise_home_panel_text(text: str | None) -> str | None:
+    if not text:
+        return None
+    cleaned = text.strip().lower()
+    if not cleaned:
+        return None
+    aliases = {
+        "to-do": "todo",
+        "to do": "todo",
+        "todo": "todo",
+        "my tasks": "todo",
+        "mytasks": "todo",
+        "inbox": "inbox",
+        "create task": "create_task",
+        "create": "create_task",
+        "help": "help",
+        "menu": "home",
+        "home": "home",
+        "action hub": "home",
+    }
+    return aliases.get(cleaned)
 
 
 def _is_task_list_command(text: str | None) -> bool:
@@ -726,6 +752,21 @@ class TelegramWebhookHandler:
             response["command"] = command_result
         if onboarding_result:
             response["onboarding"] = onboarding_result
+            if (
+                onboarding_result.get("status") == "onboarded"
+                and self._home_panel
+                and from_id
+                and (chat_id or from_id)
+            ):
+                home_panel = self._home_panel.send_home_panel(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    chat_id=chat_id or from_id,
+                    site_id=resolved_site_id,
+                    include_keyboard=True,
+                )
+                if home_panel:
+                    response["home_panel"] = home_panel
         action_result = None
         if messages and (not block_actions or allow_unbound_task_list):
             action_result = self._handle_action_hub_message(
@@ -905,6 +946,49 @@ class TelegramWebhookHandler:
             return None
 
         if chat_type == "private" and text:
+            home_action = _normalise_home_panel_text(text)
+            if home_action == "todo" and self._task_delivery:
+                return {
+                    "command": self._task_delivery.handle_command(
+                        tenant_id=tenant_id,
+                        actor_id=from_id,
+                        chat_id=chat_id or from_id,
+                        site_id=site_id,
+                        text="/todo",
+                    )
+                }
+            if home_action == "inbox" and self._inbox:
+                return {
+                    "command": self._inbox.handle_command(
+                        tenant_id=tenant_id,
+                        actor_id=from_id,
+                        chat_id=chat_id or from_id,
+                        site_id=site_id,
+                        text="/inbox",
+                    )
+                }
+            if home_action in {"create_task", "help"} and self._home_panel:
+                callback = HOME_CREATE_TASK_ACTION if home_action == "create_task" else HOME_HELP_ACTION
+                result = self._home_panel.handle_callback(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    chat_id=chat_id or from_id,
+                    message_id=None,
+                    callback_data=callback,
+                    site_id=site_id,
+                )
+                if result:
+                    return {"home_panel_action": result}
+            if home_action == "home" and self._home_panel:
+                home_panel = self._home_panel.send_home_panel(
+                    tenant_id=tenant_id,
+                    actor_id=from_id,
+                    chat_id=chat_id or from_id,
+                    site_id=site_id,
+                    include_keyboard=True,
+                )
+                if home_panel:
+                    return {"home_panel": home_panel}
             if self._org_memory:
                 org_memory_result = self._org_memory.handle_command(
                     tenant_id=tenant_id,

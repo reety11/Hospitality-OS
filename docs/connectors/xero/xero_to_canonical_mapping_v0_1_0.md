@@ -11,6 +11,7 @@ Source: Xero Accounting API `Invoices` endpoint filtered to `Type=ACCPAY`.
 ### Target: xero_bills
 - tenant_id: Hospo tenant id
 - xero_bill_id: InvoiceID
+- site_id: mapped from tracking category option (if configured)
 - updated_at: UpdatedDateUTC (UTC timestamp)
 - status: Status
 - bill_date: Date
@@ -27,6 +28,7 @@ Source: Xero Accounting API `Invoices` endpoint filtered to `Type=ACCPAY`.
 ### Target: xero_bill_lines
 For each LineItem in Invoices[].LineItems:
 - line_id: deterministic hash of (InvoiceID + line_index + (Description|LineAmount))
+- site_id: mapped from tracking category option (if configured)
 - description: Description
 - quantity: Quantity
 - unit_amount: UnitAmount

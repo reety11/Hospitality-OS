@@ -110,6 +110,8 @@ def test_xero_backfill_stores_raw_and_indexes() -> None:
         contacts=contacts_payload,
         bills=bills_payload,
         bank_summary=bank_summary_payload,
+        profit_and_loss=bank_summary_payload,
+        trial_balance=bank_summary_payload,
     )
     store = InMemoryXeroIndexStore()
     gcs = InMemoryGcsClient()
@@ -128,6 +130,8 @@ def test_xero_backfill_stores_raw_and_indexes() -> None:
     assert "contacts" in result.raw_gcs_uris
     assert "bills" in result.raw_gcs_uris
     assert "bank_summary" in result.raw_gcs_uris
+    assert "profit_and_loss" in result.raw_gcs_uris
+    assert "trial_balance" in result.raw_gcs_uris
 
     contacts_uri = result.raw_gcs_uris["contacts"]
     bills_uri = result.raw_gcs_uris["bills"]
@@ -141,7 +145,7 @@ def test_xero_backfill_stores_raw_and_indexes() -> None:
 
     assert len(store.list_records("raw_xero_contacts_index")) == 1
     assert len(store.list_records("raw_xero_bills_index")) == 1
-    assert len(store.list_records("raw_xero_ledger_snapshots_index")) == 1
+    assert len(store.list_records("raw_xero_ledger_snapshots_index")) == 3
     bank_balances = store.list_records("bank_balance_snapshots")
     assert len(bank_balances) == 2
     xero_bills = store.list_records("xero_bills")
@@ -175,6 +179,8 @@ def test_xero_backfill_idempotent_merges() -> None:
         contacts=contacts_payload,
         bills=bills_payload,
         bank_summary=bank_summary_payload,
+        profit_and_loss=bank_summary_payload,
+        trial_balance=bank_summary_payload,
     )
     store = InMemoryXeroIndexStore()
     gcs = InMemoryGcsClient()
@@ -193,7 +199,7 @@ def test_xero_backfill_idempotent_merges() -> None:
 
     assert len(store.list_records("raw_xero_contacts_index")) == 1
     assert len(store.list_records("raw_xero_bills_index")) == 1
-    assert len(store.list_records("raw_xero_ledger_snapshots_index")) == 1
+    assert len(store.list_records("raw_xero_ledger_snapshots_index")) == 3
     assert len(store.list_records("xero_bills")) == 1
     assert len(store.list_records("xero_bill_lines")) == 2
     assert len(store.list_records("bank_balance_snapshots")) == 2

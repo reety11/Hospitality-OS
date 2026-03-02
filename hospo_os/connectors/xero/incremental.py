@@ -11,17 +11,23 @@ from hospo_os.connectors.cursors import ConnectorCursor, ConnectorCursorStore
 from hospo_os.connectors.xero.backfill import (
     DEFAULT_RAW_BUCKET,
     DEFAULT_RAW_BUCKET_ENV,
+    XeroAttachmentPayload,
     XeroBackfillPayload,
     XeroIndexStore,
     _build_bill_index_row,
     _build_contact_index_row,
     _build_xero_bill_line_rows,
     _build_xero_bill_row,
+    _build_tracking_category_map,
     _clean_required,
     _coerce_payload,
     _extract_records,
     _is_ap_bill,
     _parse_xero_datetime,
+    _resolve_site_id_from_tracking,
+    _store_attachment_manifest,
+    _store_bill_attachment,
+    _fetch_invoice_attachment_bytes,
     build_xero_raw_object_path,
     build_xero_raw_prefix,
 )
@@ -32,6 +38,7 @@ from hospo_os.connectors.xero.oauth import (
 )
 from hospo_os.connectors.xero.retry import call_with_retry
 from hospo_os.storage.gcs import GcsClient, GcsObject
+from hospo_os.storage.serialization import to_jsonable
 
 XERO_CURSOR_TYPE_IF_MODIFIED_SINCE = "if_modified_since"
 XERO_ENTITY_CONTACTS = "contacts"
@@ -59,6 +66,11 @@ class XeroIncrementalClient:
     def fetch_bills(
         self, *, tenant_id: str, if_modified_since: datetime | None = None
     ) -> XeroBackfillPayload:
+        raise NotImplementedError
+
+    def fetch_bill_attachments(
+        self, *, tenant_id: str, bill_id: str
+    ) -> list[XeroAttachmentPayload]:
         raise NotImplementedError
 
 
@@ -111,6 +123,33 @@ class XeroApiIncrementalClient(XeroIncrementalClient):
         filtered = [record for record in records if _is_ap_bill(record)]
         return XeroBackfillPayload(records=filtered, raw_payload=payload)
 
+    def fetch_bill_attachments(
+        self, *, tenant_id: str, bill_id: str
+    ) -> list[XeroAttachmentPayload]:
+        attachments = call_with_retry(
+            lambda: self._accounting_api.get_invoice_attachments(self._xero_tenant_id, bill_id)
+        )
+        payload = _coerce_payload(attachments)
+        records = _extract_records(payload, keys=("Attachments", "attachments"))
+        results: list[XeroAttachmentPayload] = []
+        for record in records:
+            filename = _clean_optional(record.get("FileName") or record.get("file_name"))
+            if not filename:
+                continue
+            content_type = _clean_optional(record.get("MimeType") or record.get("mime_type"))
+            data = _fetch_invoice_attachment_bytes(
+                self._accounting_api, self._xero_tenant_id, bill_id, filename
+            )
+            results.append(
+                XeroAttachmentPayload(
+                    file_name=filename,
+                    content_type=content_type,
+                    data=data,
+                    metadata=record,
+                )
+            )
+        return results
+
 
 class InMemoryXeroIncrementalClient(XeroIncrementalClient):
     def __init__(
@@ -118,9 +157,11 @@ class InMemoryXeroIncrementalClient(XeroIncrementalClient):
         *,
         contacts: XeroBackfillPayload | None = None,
         bills: XeroBackfillPayload | None = None,
+        bill_attachments: Mapping[str, Sequence[XeroAttachmentPayload]] | None = None,
     ) -> None:
         self._default_contacts = contacts or XeroBackfillPayload(records=())
         self._default_bills = bills or XeroBackfillPayload(records=())
+        self._bill_attachments = dict(bill_attachments or {})
         self._contacts_by_cursor: dict[str, XeroBackfillPayload] = {}
         self._bills_by_cursor: dict[str, XeroBackfillPayload] = {}
         self._calls: list[tuple[str, str, datetime | None]] = []
@@ -149,6 +190,12 @@ class InMemoryXeroIncrementalClient(XeroIncrementalClient):
         key = _cursor_key(if_modified_since)
         return self._bills_by_cursor.get(key, self._default_bills)
 
+    def fetch_bill_attachments(
+        self, *, tenant_id: str, bill_id: str
+    ) -> list[XeroAttachmentPayload]:
+        self._calls.append(("bill_attachments", tenant_id, None))
+        return list(self._bill_attachments.get(bill_id, ()))
+
     def list_calls(self) -> list[tuple[str, str, datetime | None]]:
         return list(self._calls)
 
@@ -162,12 +209,18 @@ class XeroIncrementalSyncService:
         cursor_store: ConnectorCursorStore,
         gcs: GcsClient,
         raw_bucket: str | None = None,
+        include_attachments: bool = True,
+        tracking_category_site_map: Sequence[Mapping[str, Any]] | None = None,
     ) -> None:
         self._client = client
         self._index_store = index_store
         self._cursor_store = cursor_store
         self._gcs = gcs
         self._raw_bucket = raw_bucket or os.environ.get(DEFAULT_RAW_BUCKET_ENV, DEFAULT_RAW_BUCKET)
+        self._include_attachments = include_attachments
+        self._tracking_category_site_map = _build_tracking_category_map(
+            tracking_category_site_map or ()
+        )
 
     def run_incremental(
         self,
@@ -185,6 +238,7 @@ class XeroIncrementalSyncService:
         counts: dict[str, int] = {}
         raw_gcs_uris: dict[str, str] = {}
         cursor_updates: dict[str, str | None] = {}
+        attachments_manifest: list[dict[str, Any]] = []
 
         try:
             contacts_cursor = self._load_cursor(
@@ -252,10 +306,14 @@ class XeroIncrementalSyncService:
             for record in bills_payload.records:
                 if not _is_ap_bill(record):
                     continue
+                site_id = _resolve_site_id_from_tracking(
+                    record=record, tracking_map=self._tracking_category_site_map
+                )
                 index_row = _build_bill_index_row(
                     tenant_id=cleaned_tenant,
                     record=record,
                     raw_gcs_uri=bills_obj.gs_uri,
+                    site_id=site_id,
                 )
                 if index_row is None:
                     continue
@@ -264,6 +322,7 @@ class XeroIncrementalSyncService:
                     tenant_id=cleaned_tenant,
                     record=record,
                     raw_gcs_uri=bills_obj.gs_uri,
+                    site_id=site_id,
                 )
                 if bill_row is None:
                     continue
@@ -273,10 +332,37 @@ class XeroIncrementalSyncService:
                     record=record,
                     raw_gcs_uri=bills_obj.gs_uri,
                     bill_id=bill_row["xero_bill_id"],
+                    site_id=site_id,
                 ):
                     self._index_store.upsert_xero_bill_line(
                         tenant_id=cleaned_tenant, record=line_row
                     )
+                if self._include_attachments:
+                    try:
+                        attachments = self._client.fetch_bill_attachments(
+                            tenant_id=cleaned_tenant, bill_id=bill_row["xero_bill_id"]
+                        )
+                    except Exception:  # pragma: no cover - best-effort
+                        attachments = []
+                    for attachment in attachments:
+                        uploaded = _store_bill_attachment(
+                            gcs=self._gcs,
+                            bucket=self._raw_bucket,
+                            tenant_id=cleaned_tenant,
+                            bill_id=bill_row["xero_bill_id"],
+                            attachment=attachment,
+                        )
+                        if uploaded is None:
+                            continue
+                        attachments_manifest.append(
+                            {
+                                "tenant_id": cleaned_tenant,
+                                "xero_bill_id": bill_row["xero_bill_id"],
+                                "file_name": attachment.file_name,
+                                "content_type": attachment.content_type,
+                                "raw_gcs_uri": uploaded.gs_uri,
+                            }
+                        )
             next_bills_cursor = _resolve_next_cursor(
                 records=bills_payload.records,
                 fallback=started_at,
@@ -301,6 +387,17 @@ class XeroIncrementalSyncService:
             raise
         finally:
             finished_at = datetime.now(timezone.utc)
+            if attachments_manifest:
+                attachments_obj = _store_attachment_manifest(
+                    gcs=self._gcs,
+                    bucket=self._raw_bucket,
+                    tenant_id=cleaned_tenant,
+                    captured_at=started_at,
+                    run_id=run_id,
+                    manifest=attachments_manifest,
+                )
+                raw_gcs_uris["bill_attachments"] = attachments_obj.gs_uri
+                counts["bill_attachments"] = len(attachments_manifest)
             metrics = {
                 "counts": dict(counts),
                 "raw_gcs_uris": dict(raw_gcs_uris),
@@ -350,6 +447,7 @@ class XeroIncrementalSyncService:
             "if_modified_since": if_modified_since.isoformat() if if_modified_since else None,
             "payload": payload.raw_payload_or_default(),
         }
+        raw_payload = to_jsonable(raw_payload)
         object_path = build_xero_raw_object_path(
             tenant_id=tenant_id,
             entity=entity,

@@ -28,6 +28,7 @@ from hospo_os.cadence_engine.voice_transcription import (
 from hospo_os.event_log import EventLogEntry, EventLogStore
 from hospo_os.llm.gemini import LlmClient, LlmClientError
 from hospo_os.telegram.client import TelegramClient, TelegramInlineButton
+from hospo_os.telegram.message_builder import shared_builder
 
 CLAIM_CALLBACK_PREFIX = "shift_report_claim"
 RERECORD_CALLBACK_PREFIX = "shift_report_rerecord"
@@ -2002,8 +2003,9 @@ class ShiftReportFlowService:
     def _send_dm(self, actor_id: str, text: str) -> None:
         if not self._telegram:
             return
+        prepared = shared_builder().prepare(text)
         try:
-            self._telegram.send_message(chat_id=str(actor_id), text=text)
+            self._telegram.send_message(chat_id=str(actor_id), text=prepared)
         except Exception:
             return
 
@@ -2015,10 +2017,11 @@ class ShiftReportFlowService:
     ) -> None:
         if not self._telegram:
             return
+        prepared = shared_builder().prepare(text)
         try:
             self._telegram.send_message(
                 chat_id=str(actor_id),
-                text=text,
+                text=prepared,
                 reply_markup=buttons,
             )
         except Exception:
@@ -2027,8 +2030,9 @@ class ShiftReportFlowService:
     def _send_group_message(self, chat_id: str | None, text: str) -> None:
         if not chat_id or not self._telegram:
             return
+        prepared = shared_builder().prepare(text)
         try:
-            self._telegram.send_message(chat_id=str(chat_id), text=text)
+            self._telegram.send_message(chat_id=str(chat_id), text=prepared)
         except Exception:
             return
 

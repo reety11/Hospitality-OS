@@ -32,6 +32,9 @@ class TelegramClient:
         text: str,
         view_more_url: str | None = None,
         reply_markup: list[list[TelegramInlineButton]] | None = None,
+        reply_keyboard: list[list[str]] | None = None,
+        resize_keyboard: bool = True,
+        one_time_keyboard: bool = False,
     ) -> TelegramOutboundMessage:
         raise NotImplementedError
 
@@ -94,6 +97,9 @@ class InMemoryTelegramClient(TelegramClient):
         text: str,
         view_more_url: str | None = None,
         reply_markup: list[list[TelegramInlineButton]] | None = None,
+        reply_keyboard: list[list[str]] | None = None,
+        resize_keyboard: bool = True,
+        one_time_keyboard: bool = False,
     ) -> TelegramOutboundMessage:
         self._counter += 1
         prepared = self._builder.prepare(text, view_more_url=view_more_url)
@@ -210,16 +216,6 @@ class TelegramApiClient(TelegramClient):
             return data.get("result") or {}
         raise TelegramApiError(f"Telegram API call failed after retries: {method}")
 
-
-def _retry_after_seconds(resp: httpx.Response) -> float | None:
-    retry_after = resp.headers.get("retry-after")
-    if not retry_after:
-        return None
-    try:
-        return float(retry_after)
-    except ValueError:
-        return None
-
     def _build_reply_markup(
         self, reply_markup: list[list[TelegramInlineButton]] | None
     ) -> dict | None:
@@ -232,6 +228,24 @@ def _retry_after_seconds(resp: httpx.Response) -> float | None:
             )
         return {"inline_keyboard": keyboard}
 
+    def _build_reply_keyboard(
+        self,
+        reply_keyboard: list[list[str]] | None,
+        *,
+        resize_keyboard: bool,
+        one_time_keyboard: bool,
+    ) -> dict | None:
+        if not reply_keyboard:
+            return None
+        keyboard: list[list[dict]] = []
+        for row in reply_keyboard:
+            keyboard.append([{"text": label} for label in row])
+        return {
+            "keyboard": keyboard,
+            "resize_keyboard": resize_keyboard,
+            "one_time_keyboard": one_time_keyboard,
+        }
+
     def send_message(
         self,
         *,
@@ -239,6 +253,9 @@ def _retry_after_seconds(resp: httpx.Response) -> float | None:
         text: str,
         view_more_url: str | None = None,
         reply_markup: list[list[TelegramInlineButton]] | None = None,
+        reply_keyboard: list[list[str]] | None = None,
+        resize_keyboard: bool = True,
+        one_time_keyboard: bool = False,
     ) -> TelegramOutboundMessage:
         prepared = self._builder.prepare(text, view_more_url=view_more_url)
         payload = {
@@ -246,7 +263,14 @@ def _retry_after_seconds(resp: httpx.Response) -> float | None:
             "text": prepared,
         }
         markup = self._build_reply_markup(reply_markup)
-        if markup is not None:
+        keyboard = self._build_reply_keyboard(
+            reply_keyboard,
+            resize_keyboard=resize_keyboard,
+            one_time_keyboard=one_time_keyboard,
+        )
+        if keyboard is not None:
+            payload["reply_markup"] = keyboard
+        elif markup is not None:
             payload["reply_markup"] = markup
         result = self._request("sendMessage", payload)
         message_id = str(result.get("message_id", ""))
@@ -325,3 +349,13 @@ def _retry_after_seconds(resp: httpx.Response) -> float | None:
         if not isinstance(link, str):
             raise TelegramApiError("Missing invite_link in Telegram response")
         return link
+
+
+def _retry_after_seconds(resp: httpx.Response) -> float | None:
+    retry_after = resp.headers.get("retry-after")
+    if not retry_after:
+        return None
+    try:
+        return float(retry_after)
+    except ValueError:
+        return None

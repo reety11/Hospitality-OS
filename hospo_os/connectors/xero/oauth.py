@@ -38,6 +38,7 @@ DEFAULT_XERO_SCOPES = (
     "accounting.settings",
     "accounting.contacts",
     "accounting.reports",
+    "accounting.attachments",
 )
 DEFAULT_STATE_TTL_SECONDS = 600
 XERO_TENANT_ID_KEY = "xero_tenant_id"
@@ -387,6 +388,12 @@ def _fetch_connections(settings: XeroOAuthSettings, token_payload: Mapping[str, 
     return list(connections or [])
 
 
+def fetch_xero_connections(
+    *, settings: XeroOAuthSettings, token_payload: Mapping[str, Any]
+) -> list[Any]:
+    return _fetch_connections(settings, token_payload)
+
+
 def _select_tenant_id(connections: list[Any]) -> str:
     if not connections:
         raise XeroOAuthTenantError("No Xero tenants returned for this connection")
@@ -463,6 +470,10 @@ def _augment_token_payload(
 
 def _normalize_token_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     normalized = dict(payload)
+    normalized.pop("token_set_updated_at", None)
+    normalized.pop("last_refresh_at", None)
+    normalized.pop("xero_tenant_id", None)
+    normalized.pop("external_account_id", None)
     scope = normalized.get("scope")
     if isinstance(scope, str):
         normalized["scope"] = scope.split()
@@ -515,4 +526,5 @@ __all__ = [
     "InMemoryXeroOAuthStateStore",
     "build_xero_accounting_client",
     "build_default_xero_oauth_service",
+    "fetch_xero_connections",
 ]

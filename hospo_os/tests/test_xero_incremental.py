@@ -79,6 +79,7 @@ def test_xero_incremental_updates_cursor_and_uses_if_modified_since() -> None:
         cursor_store=cursor_store,
         gcs=gcs,
         raw_bucket="raw-bucket",
+        include_attachments=False,
     )
 
     now = datetime(2026, 1, 31, 8, 30, tzinfo=timezone.utc)

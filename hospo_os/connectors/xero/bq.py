@@ -43,6 +43,7 @@ RAW_XERO_BILLS_INDEX_TABLE = BqTable(
     fields=(
         BqField("tenant_id", "STRING"),
         BqField("xero_bill_id", "STRING"),
+        BqField("site_id", "STRING"),
         BqField("updated_at", "TIMESTAMP"),
         BqField("bill_status", "STRING"),
         BqField("bill_date", "DATE"),
@@ -95,6 +96,7 @@ XERO_BILLS_TABLE = BqTable(
     fields=(
         BqField("tenant_id", "STRING"),
         BqField("xero_bill_id", "STRING"),
+        BqField("site_id", "STRING"),
         BqField("updated_at", "TIMESTAMP"),
         BqField("status", "STRING"),
         BqField("bill_date", "DATE"),
@@ -119,6 +121,7 @@ XERO_BILL_LINES_TABLE = BqTable(
         BqField("tenant_id", "STRING"),
         BqField("xero_bill_id", "STRING"),
         BqField("line_id", "STRING"),
+        BqField("site_id", "STRING"),
         BqField("description", "STRING"),
         BqField("quantity", "NUMERIC"),
         BqField("unit_amount", "NUMERIC"),

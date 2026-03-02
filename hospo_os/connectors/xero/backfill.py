@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import inspect
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from hashlib import sha1
@@ -24,6 +25,7 @@ from hospo_os.connectors.xero.oauth import (
 )
 from hospo_os.connectors.xero.retry import call_with_retry
 from hospo_os.storage import BigQueryAdapter
+from hospo_os.storage.serialization import to_jsonable
 from hospo_os.storage.gcs import GcsClient, GcsObject
 from hospo_os.virtual_controller.bq import VIRTUAL_CONTROLLER_TABLES
 
@@ -31,6 +33,8 @@ DEFAULT_RAW_BUCKET_ENV = "HOSPO_GCS_RAW_BUCKET"
 DEFAULT_RAW_BUCKET = "hospo-raw"
 DEFAULT_XERO_SOURCE_SYSTEM = "xero"
 XERO_REPORT_BANK_SUMMARY = "bank_summary"
+XERO_REPORT_PROFIT_AND_LOSS = "profit_and_loss"
+XERO_REPORT_TRIAL_BALANCE = "trial_balance"
 
 
 @dataclass(frozen=True)
@@ -89,6 +93,14 @@ class XeroReportSnapshotMeta:
     as_of: datetime
 
 
+@dataclass(frozen=True)
+class XeroAttachmentPayload:
+    file_name: str
+    content_type: str | None
+    data: bytes | None
+    metadata: Mapping[str, Any]
+
+
 class XeroBackfillClient:
     def fetch_contacts(self, *, tenant_id: str) -> XeroBackfillPayload:
         raise NotImplementedError
@@ -101,6 +113,24 @@ class XeroBackfillClient:
     def fetch_bank_summary(
         self, *, tenant_id: str, start_date: date, end_date: date
     ) -> XeroReportPayload:
+        raise NotImplementedError
+
+    def fetch_profit_and_loss(
+        self, *, tenant_id: str, start_date: date, end_date: date
+    ) -> XeroReportPayload:
+        raise NotImplementedError
+
+    def fetch_trial_balance(
+        self, *, tenant_id: str, start_date: date, end_date: date
+    ) -> XeroReportPayload:
+        raise NotImplementedError
+
+    def fetch_tracking_categories(self, *, tenant_id: str) -> XeroBackfillPayload:
+        raise NotImplementedError
+
+    def fetch_bill_attachments(
+        self, *, tenant_id: str, bill_id: str
+    ) -> list[XeroAttachmentPayload]:
         raise NotImplementedError
 
 
@@ -149,6 +179,71 @@ class XeroApiBackfillClient(XeroBackfillClient):
         report_record = _extract_first_report(payload)
         return XeroReportPayload(report=report_record, raw_payload=payload)
 
+    def fetch_profit_and_loss(
+        self, *, tenant_id: str, start_date: date, end_date: date
+    ) -> XeroReportPayload:
+        report = call_with_retry(
+            lambda: _call_report_with_window(
+                self._accounting_api.get_report_profit_and_loss,
+                self._xero_tenant_id,
+                start_date,
+                end_date,
+            )
+        )
+        payload = _coerce_payload(report)
+        report_record = _extract_first_report(payload)
+        return XeroReportPayload(report=report_record, raw_payload=payload)
+
+    def fetch_trial_balance(
+        self, *, tenant_id: str, start_date: date, end_date: date
+    ) -> XeroReportPayload:
+        report = call_with_retry(
+            lambda: _call_report_with_window(
+                self._accounting_api.get_report_trial_balance,
+                self._xero_tenant_id,
+                start_date,
+                end_date,
+            )
+        )
+        payload = _coerce_payload(report)
+        report_record = _extract_first_report(payload)
+        return XeroReportPayload(report=report_record, raw_payload=payload)
+
+    def fetch_tracking_categories(self, *, tenant_id: str) -> XeroBackfillPayload:
+        categories = call_with_retry(
+            lambda: self._accounting_api.get_tracking_categories(self._xero_tenant_id)
+        )
+        payload = _coerce_payload(categories)
+        records = _extract_records(payload, keys=("TrackingCategories", "tracking_categories"))
+        return XeroBackfillPayload(records=records, raw_payload=payload)
+
+    def fetch_bill_attachments(
+        self, *, tenant_id: str, bill_id: str
+    ) -> list[XeroAttachmentPayload]:
+        attachments = call_with_retry(
+            lambda: self._accounting_api.get_invoice_attachments(self._xero_tenant_id, bill_id)
+        )
+        payload = _coerce_payload(attachments)
+        records = _extract_records(payload, keys=("Attachments", "attachments"))
+        results: list[XeroAttachmentPayload] = []
+        for record in records:
+            filename = _coerce_str(record.get("FileName") or record.get("file_name"))
+            if not filename:
+                continue
+            content_type = _coerce_str(record.get("MimeType") or record.get("mime_type"))
+            data = _fetch_invoice_attachment_bytes(
+                self._accounting_api, self._xero_tenant_id, bill_id, filename
+            )
+            results.append(
+                XeroAttachmentPayload(
+                    file_name=filename,
+                    content_type=content_type,
+                    data=data,
+                    metadata=record,
+                )
+            )
+        return results
+
 
 class InMemoryXeroBackfillClient(XeroBackfillClient):
     def __init__(
@@ -157,10 +252,20 @@ class InMemoryXeroBackfillClient(XeroBackfillClient):
         contacts: XeroBackfillPayload | None = None,
         bills: XeroBackfillPayload | None = None,
         bank_summary: XeroReportPayload | None = None,
+        profit_and_loss: XeroReportPayload | None = None,
+        trial_balance: XeroReportPayload | None = None,
+        tracking_categories: XeroBackfillPayload | None = None,
+        bill_attachments: Mapping[str, Sequence[XeroAttachmentPayload]] | None = None,
     ) -> None:
         self._contacts = contacts or XeroBackfillPayload(records=())
         self._bills = bills or XeroBackfillPayload(records=())
         self._bank_summary = bank_summary or XeroReportPayload(report=None, raw_payload={})
+        self._profit_and_loss = (
+            profit_and_loss or XeroReportPayload(report=None, raw_payload={})
+        )
+        self._trial_balance = trial_balance or XeroReportPayload(report=None, raw_payload={})
+        self._tracking_categories = tracking_categories or XeroBackfillPayload(records=())
+        self._bill_attachments = dict(bill_attachments or {})
         self._calls: list[tuple[str, str, date | None, date | None]] = []
 
     def fetch_contacts(self, *, tenant_id: str) -> XeroBackfillPayload:
@@ -178,6 +283,28 @@ class InMemoryXeroBackfillClient(XeroBackfillClient):
     ) -> XeroReportPayload:
         self._calls.append(("bank_summary", tenant_id, start_date, end_date))
         return self._bank_summary
+
+    def fetch_profit_and_loss(
+        self, *, tenant_id: str, start_date: date, end_date: date
+    ) -> XeroReportPayload:
+        self._calls.append(("profit_and_loss", tenant_id, start_date, end_date))
+        return self._profit_and_loss
+
+    def fetch_trial_balance(
+        self, *, tenant_id: str, start_date: date, end_date: date
+    ) -> XeroReportPayload:
+        self._calls.append(("trial_balance", tenant_id, start_date, end_date))
+        return self._trial_balance
+
+    def fetch_tracking_categories(self, *, tenant_id: str) -> XeroBackfillPayload:
+        self._calls.append(("tracking_categories", tenant_id, None, None))
+        return self._tracking_categories
+
+    def fetch_bill_attachments(
+        self, *, tenant_id: str, bill_id: str
+    ) -> list[XeroAttachmentPayload]:
+        self._calls.append(("bill_attachments", tenant_id, None, None))
+        return list(self._bill_attachments.get(bill_id, ()))
 
     def list_calls(self) -> list[tuple[str, str, date | None, date | None]]:
         return list(self._calls)
@@ -288,11 +415,19 @@ class XeroBackfillService:
         index_store: XeroIndexStore,
         gcs: GcsClient,
         raw_bucket: str | None = None,
+        include_tracking_categories: bool = True,
+        include_attachments: bool = True,
+        tracking_category_site_map: Sequence[Mapping[str, Any]] | None = None,
     ) -> None:
         self._client = client
         self._index_store = index_store
         self._gcs = gcs
         self._raw_bucket = raw_bucket or os.environ.get(DEFAULT_RAW_BUCKET_ENV, DEFAULT_RAW_BUCKET)
+        self._include_tracking_categories = include_tracking_categories
+        self._include_attachments = include_attachments
+        self._tracking_category_site_map = _build_tracking_category_map(
+            tracking_category_site_map or ()
+        )
 
     def run_backfill(
         self,
@@ -308,8 +443,21 @@ class XeroBackfillService:
         error_summary: str | None = None
         counts: dict[str, int] = {}
         raw_gcs_uris: dict[str, str] = {}
+        attachments_manifest: list[dict[str, Any]] = []
 
         try:
+            if self._include_tracking_categories:
+                tracking_payload = self._client.fetch_tracking_categories(tenant_id=cleaned_tenant)
+                tracking_obj = self._store_raw_payload(
+                    tenant_id=cleaned_tenant,
+                    entity="tracking_categories",
+                    window=window,
+                    payload=tracking_payload,
+                    captured_at=started_at,
+                    run_id=run_id,
+                )
+                raw_gcs_uris["tracking_categories"] = tracking_obj.gs_uri
+                counts["tracking_categories"] = tracking_payload.record_count
             contacts_payload = self._client.fetch_contacts(tenant_id=cleaned_tenant)
             contacts_obj = self._store_raw_payload(
                 tenant_id=cleaned_tenant,
@@ -347,10 +495,14 @@ class XeroBackfillService:
             for record in bills_payload.records:
                 if not _is_ap_bill(record):
                     continue
+                site_id = _resolve_site_id_from_tracking(
+                    record=record, tracking_map=self._tracking_category_site_map
+                )
                 index_row = _build_bill_index_row(
                     tenant_id=cleaned_tenant,
                     record=record,
                     raw_gcs_uri=bills_obj.gs_uri,
+                    site_id=site_id,
                 )
                 if index_row is None:
                     continue
@@ -359,6 +511,7 @@ class XeroBackfillService:
                     tenant_id=cleaned_tenant,
                     record=record,
                     raw_gcs_uri=bills_obj.gs_uri,
+                    site_id=site_id,
                 )
                 if bill_row is None:
                     continue
@@ -368,10 +521,38 @@ class XeroBackfillService:
                     record=record,
                     raw_gcs_uri=bills_obj.gs_uri,
                     bill_id=bill_row["xero_bill_id"],
+                    site_id=site_id,
                 ):
                     self._index_store.upsert_xero_bill_line(
                         tenant_id=cleaned_tenant, record=line_row
                     )
+                if self._include_attachments:
+                    try:
+                        attachments = self._client.fetch_bill_attachments(
+                            tenant_id=cleaned_tenant,
+                            bill_id=bill_row["xero_bill_id"],
+                        )
+                    except Exception:  # pragma: no cover - best-effort
+                        attachments = []
+                    for attachment in attachments:
+                        uploaded = _store_bill_attachment(
+                            gcs=self._gcs,
+                            bucket=self._raw_bucket,
+                            tenant_id=cleaned_tenant,
+                            bill_id=bill_row["xero_bill_id"],
+                            attachment=attachment,
+                        )
+                        if uploaded is None:
+                            continue
+                        attachments_manifest.append(
+                            {
+                                "tenant_id": cleaned_tenant,
+                                "xero_bill_id": bill_row["xero_bill_id"],
+                                "file_name": attachment.file_name,
+                                "content_type": attachment.content_type,
+                                "raw_gcs_uri": uploaded.gs_uri,
+                            }
+                        )
 
             bank_summary_payload = self._client.fetch_bank_summary(
                 tenant_id=cleaned_tenant,
@@ -395,6 +576,7 @@ class XeroBackfillService:
                     fallback_start=window.start_date,
                     fallback_end=window.end_date,
                     captured_at=started_at,
+                    snapshot_type=XERO_REPORT_BANK_SUMMARY,
                 )
                 index_row = _build_ledger_snapshot_index_row(
                     tenant_id=cleaned_tenant,
@@ -425,12 +607,107 @@ class XeroBackfillService:
                     tenant_id=cleaned_tenant,
                     record=row,
                 )
+
+            # Profit & Loss snapshot
+            pnl_payload = self._client.fetch_profit_and_loss(
+                tenant_id=cleaned_tenant,
+                start_date=window.start_date,
+                end_date=window.end_date,
+            )
+            pnl_obj = self._store_raw_report_payload(
+                tenant_id=cleaned_tenant,
+                entity="profit_and_loss",
+                window=window,
+                payload=pnl_payload,
+                captured_at=started_at,
+                run_id=run_id,
+            )
+            raw_gcs_uris["profit_and_loss"] = pnl_obj.gs_uri
+            pnl_report = pnl_payload.report or _extract_first_report(
+                pnl_payload.raw_payload_or_default()
+            )
+            if pnl_report:
+                pnl_meta = _resolve_report_snapshot_meta(
+                    report=pnl_report,
+                    fallback_start=window.start_date,
+                    fallback_end=window.end_date,
+                    captured_at=started_at,
+                    snapshot_type=XERO_REPORT_PROFIT_AND_LOSS,
+                )
+                pnl_index_row = _build_ledger_snapshot_index_row(
+                    tenant_id=cleaned_tenant,
+                    snapshot_id=pnl_meta.snapshot_id,
+                    snapshot_type=pnl_meta.snapshot_type,
+                    period_start=pnl_meta.period_start,
+                    period_end=pnl_meta.period_end,
+                    as_of=pnl_meta.as_of,
+                    raw_gcs_uri=pnl_obj.gs_uri,
+                )
+                self._index_store.upsert_ledger_snapshot_index(
+                    tenant_id=cleaned_tenant, record=pnl_index_row
+                )
+                counts["profit_and_loss"] = 1
+            else:
+                counts["profit_and_loss"] = 0
+
+            # Trial Balance snapshot
+            trial_payload = self._client.fetch_trial_balance(
+                tenant_id=cleaned_tenant,
+                start_date=window.start_date,
+                end_date=window.end_date,
+            )
+            trial_obj = self._store_raw_report_payload(
+                tenant_id=cleaned_tenant,
+                entity="trial_balance",
+                window=window,
+                payload=trial_payload,
+                captured_at=started_at,
+                run_id=run_id,
+            )
+            raw_gcs_uris["trial_balance"] = trial_obj.gs_uri
+            trial_report = trial_payload.report or _extract_first_report(
+                trial_payload.raw_payload_or_default()
+            )
+            if trial_report:
+                trial_meta = _resolve_report_snapshot_meta(
+                    report=trial_report,
+                    fallback_start=window.start_date,
+                    fallback_end=window.end_date,
+                    captured_at=started_at,
+                    snapshot_type=XERO_REPORT_TRIAL_BALANCE,
+                )
+                trial_index_row = _build_ledger_snapshot_index_row(
+                    tenant_id=cleaned_tenant,
+                    snapshot_id=trial_meta.snapshot_id,
+                    snapshot_type=trial_meta.snapshot_type,
+                    period_start=trial_meta.period_start,
+                    period_end=trial_meta.period_end,
+                    as_of=trial_meta.as_of,
+                    raw_gcs_uri=trial_obj.gs_uri,
+                )
+                self._index_store.upsert_ledger_snapshot_index(
+                    tenant_id=cleaned_tenant, record=trial_index_row
+                )
+                counts["trial_balance"] = 1
+            else:
+                counts["trial_balance"] = 0
         except Exception as exc:  # pragma: no cover - defensive logging
             status = "failed"
             error_summary = str(exc)
             raise
         finally:
             finished_at = datetime.now(timezone.utc)
+            if attachments_manifest:
+                attachments_obj = _store_attachment_manifest(
+                    gcs=self._gcs,
+                    bucket=self._raw_bucket,
+                    tenant_id=cleaned_tenant,
+                    captured_at=started_at,
+                    run_id=run_id,
+                    manifest=attachments_manifest,
+                )
+                raw_gcs_uris["bill_attachments"] = attachments_obj.gs_uri
+                counts["bill_attachments"] = len(attachments_manifest)
             metrics = {
                 "counts": dict(counts),
                 "raw_gcs_uris": dict(raw_gcs_uris),
@@ -480,6 +757,7 @@ class XeroBackfillService:
             "run_id": run_id,
             "payload": payload.raw_payload_or_default(),
         }
+        raw_payload = to_jsonable(raw_payload)
         object_path = build_xero_raw_object_path(
             tenant_id=tenant_id,
             entity=entity,
@@ -516,6 +794,7 @@ class XeroBackfillService:
             "run_id": run_id,
             "payload": payload.raw_payload_or_default(),
         }
+        raw_payload = to_jsonable(raw_payload)
         object_path = build_xero_raw_object_path(
             tenant_id=tenant_id,
             entity=entity,
@@ -598,6 +877,7 @@ def _build_bill_index_row(
     tenant_id: str,
     record: Mapping[str, Any],
     raw_gcs_uri: str,
+    site_id: str | None = None,
 ) -> dict[str, Any] | None:
     if not _is_ap_bill(record):
         return None
@@ -615,6 +895,7 @@ def _build_bill_index_row(
     return {
         "tenant_id": tenant_id,
         "xero_bill_id": bill_id,
+        "site_id": site_id,
         "updated_at": updated_at,
         "bill_status": _coerce_str(record.get("Status") or record.get("status")),
         "bill_date": bill_date,
@@ -635,6 +916,7 @@ def _build_xero_bill_row(
     tenant_id: str,
     record: Mapping[str, Any],
     raw_gcs_uri: str,
+    site_id: str | None = None,
 ) -> dict[str, Any] | None:
     if not _is_ap_bill(record):
         return None
@@ -647,6 +929,7 @@ def _build_xero_bill_row(
     return {
         "tenant_id": tenant_id,
         "xero_bill_id": bill_id,
+        "site_id": site_id,
         "updated_at": updated_at,
         "status": _coerce_str(record.get("Status") or record.get("status")),
         "bill_date": bill_date,
@@ -670,6 +953,7 @@ def _build_xero_bill_line_rows(
     record: Mapping[str, Any],
     raw_gcs_uri: str,
     bill_id: str | None = None,
+    site_id: str | None = None,
 ) -> list[dict[str, Any]]:
     if not _is_ap_bill(record):
         return []
@@ -683,6 +967,7 @@ def _build_xero_bill_line_rows(
                 "tenant_id": tenant_id,
                 "xero_bill_id": bill_id,
                 "line_id": line_id,
+                "site_id": site_id,
                 "description": description,
                 "quantity": line_item.get("Quantity")
                 if line_item.get("Quantity") is not None
@@ -710,6 +995,151 @@ def _build_idempotency_key(
 ) -> str:
     stamp = updated_at.isoformat() if isinstance(updated_at, datetime) else "unknown"
     return f"{tenant_id}|{DEFAULT_XERO_SOURCE_SYSTEM}|{entity}|{record_id}|{stamp}"
+
+
+def _build_tracking_category_map(
+    entries: Sequence[Mapping[str, Any]]
+) -> dict[tuple[str, str], str]:
+    mapping: dict[tuple[str, str], str] = {}
+    for entry in entries:
+        category = _coerce_str(entry.get("category_name") or entry.get("category")) or ""
+        option = _coerce_str(entry.get("option_name") or entry.get("option")) or ""
+        site_id = _coerce_str(entry.get("site_id") or entry.get("site")) or ""
+        if not category or not option or not site_id:
+            continue
+        mapping[(category.lower(), option.lower())] = site_id
+    return mapping
+
+
+def _resolve_site_id_from_tracking(
+    *, record: Mapping[str, Any], tracking_map: Mapping[tuple[str, str], str]
+) -> str | None:
+    if not tracking_map:
+        return None
+    for line_item in _extract_line_items(record):
+        tracking = line_item.get("Tracking") or line_item.get("tracking") or []
+        if isinstance(tracking, Mapping):
+            tracking = [tracking]
+        if not isinstance(tracking, list):
+            continue
+        for entry in tracking:
+            if not isinstance(entry, Mapping):
+                continue
+            category = _coerce_str(
+                entry.get("Name")
+                or entry.get("name")
+                or entry.get("TrackingCategoryName")
+                or entry.get("tracking_category_name")
+            )
+            option = _coerce_str(
+                entry.get("Option")
+                or entry.get("option")
+                or entry.get("TrackingOptionName")
+                or entry.get("tracking_option_name")
+            )
+            if not category or not option:
+                continue
+            site_id = tracking_map.get((category.lower(), option.lower()))
+            if site_id:
+                return site_id
+    return None
+
+
+def _sanitize_filename(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_")
+
+
+def _attachment_object_path(*, tenant_id: str, bill_id: str, file_name: str) -> str:
+    cleaned = _clean_required(tenant_id, "tenant_id")
+    cleaned_bill = _clean_required(bill_id, "bill_id")
+    safe_name = _sanitize_filename(file_name) or "attachment.bin"
+    return f"tenants/{cleaned}/raw/xero/attachments/{cleaned_bill}/{safe_name}"
+
+
+def _store_bill_attachment(
+    *,
+    gcs: GcsClient,
+    bucket: str,
+    tenant_id: str,
+    bill_id: str,
+    attachment: XeroAttachmentPayload,
+) -> GcsObject | None:
+    if attachment.data is None:
+        return None
+    object_path = _attachment_object_path(
+        tenant_id=tenant_id, bill_id=bill_id, file_name=attachment.file_name
+    )
+    content_type = attachment.content_type or "application/octet-stream"
+    return gcs.upload_bytes(
+        bucket=bucket,
+        object_path=object_path,
+        data=attachment.data,
+        content_type=content_type,
+        acl="private",
+    )
+
+
+def _store_attachment_manifest(
+    *,
+    gcs: GcsClient,
+    bucket: str,
+    tenant_id: str,
+    captured_at: datetime,
+    run_id: str,
+    manifest: Sequence[Mapping[str, Any]],
+) -> GcsObject:
+    raw_payload = {
+        "tenant_id": tenant_id,
+        "entity": "bill_attachments",
+        "captured_at": captured_at.isoformat(),
+        "run_id": run_id,
+        "attachments": list(manifest),
+    }
+    raw_payload = to_jsonable(raw_payload)
+    object_path = build_xero_raw_object_path(
+        tenant_id=tenant_id,
+        entity="bill_attachments",
+        captured_at=captured_at,
+        run_id=run_id,
+    )
+    payload_bytes = json.dumps(raw_payload, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return gcs.upload_bytes(
+        bucket=bucket,
+        object_path=object_path,
+        data=payload_bytes,
+        content_type="application/json",
+        acl="private",
+    )
+
+
+def _coerce_attachment_bytes(payload: Any) -> bytes | None:
+    if payload is None:
+        return None
+    if isinstance(payload, (bytes, bytearray)):
+        return bytes(payload)
+    if hasattr(payload, "data") and isinstance(payload.data, (bytes, bytearray)):
+        return bytes(payload.data)
+    read_fn = getattr(payload, "read", None)
+    if callable(read_fn):
+        try:
+            data = read_fn()
+        except Exception:  # pragma: no cover - defensive
+            return None
+        if isinstance(data, (bytes, bytearray)):
+            return bytes(data)
+    return None
+
+
+def _fetch_invoice_attachment_bytes(
+    accounting_api: Any, xero_tenant_id: str, bill_id: str, file_name: str
+) -> bytes | None:
+    downloader = getattr(accounting_api, "get_invoice_attachment_by_file_name", None)
+    if not callable(downloader):
+        return None
+    payload = call_with_retry(lambda: downloader(xero_tenant_id, bill_id, file_name))
+    return _coerce_attachment_bytes(payload)
 
 
 def _extract_contact_phone(record: Mapping[str, Any]) -> str | None:
@@ -848,6 +1278,26 @@ def _parse_xero_epoch(value: str) -> datetime | None:
     return datetime.fromtimestamp(epoch_ms / 1000.0, tz=timezone.utc)
 
 
+def _call_report_with_window(
+    method: Any,
+    xero_tenant_id: str,
+    start_date: date,
+    end_date: date,
+) -> Any:
+    try:
+        sig = inspect.signature(method)
+        params = sig.parameters
+    except (TypeError, ValueError):  # pragma: no cover - fallback
+        return method(xero_tenant_id)
+    kwargs: dict[str, Any] = {}
+    if "from_date" in params and "to_date" in params:
+        kwargs["from_date"] = start_date
+        kwargs["to_date"] = end_date
+    elif "date" in params:
+        kwargs["date"] = end_date
+    return method(xero_tenant_id, **kwargs)
+
+
 def _coerce_payload(payload: Any) -> Mapping[str, Any]:
     if payload is None:
         return {}
@@ -899,6 +1349,7 @@ def _resolve_report_snapshot_meta(
     fallback_start: date,
     fallback_end: date,
     captured_at: datetime,
+    snapshot_type: str,
 ) -> XeroReportSnapshotMeta:
     report_date = _parse_xero_date(report.get("ReportDate") or report.get("report_date"))
     period_end = report_date or fallback_end or captured_at.date()
@@ -910,10 +1361,10 @@ def _resolve_report_snapshot_meta(
         or report.get("report_date_utc")
     )
     resolved_as_of = as_of or captured_at
-    snapshot_id = _extract_report_id(report, fallback=f"{XERO_REPORT_BANK_SUMMARY}:{period_end}")
+    snapshot_id = _extract_report_id(report, fallback=f"{snapshot_type}:{period_end}")
     return XeroReportSnapshotMeta(
         snapshot_id=snapshot_id,
-        snapshot_type=XERO_REPORT_BANK_SUMMARY,
+        snapshot_type=snapshot_type,
         period_start=period_start,
         period_end=period_end,
         as_of=resolved_as_of,

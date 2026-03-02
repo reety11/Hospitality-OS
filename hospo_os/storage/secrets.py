@@ -89,6 +89,7 @@ class GcpSecretManager(SecretManager):
     def __init__(self, project_id: str | None = None) -> None:
         try:
             from google.cloud import secretmanager  # type: ignore[import-not-found]
+            from google.api_core import exceptions as gcp_exceptions  # type: ignore[import-not-found]
         except Exception as exc:  # pragma: no cover - import guard
             raise RuntimeError(
                 "google-cloud-secret-manager is required for GcpSecretManager"
@@ -98,6 +99,7 @@ class GcpSecretManager(SecretManager):
             raise RuntimeError("HOSPO_GCP_PROJECT is required for GcpSecretManager")
         self._project_id = resolved_project
         self._client = secretmanager.SecretManagerServiceClient()
+        self._gcp_exceptions = gcp_exceptions
 
     def store(
         self,
@@ -123,7 +125,7 @@ class GcpSecretManager(SecretManager):
                     },
                 },
             )
-        except Exception:
+        except self._gcp_exceptions.AlreadyExists:
             secret = self._client.get_secret(name=f"{parent}/secrets/{secret_id}")
         payload_bytes = json.dumps(payload).encode("utf-8")
         version = self._client.add_secret_version(
@@ -166,7 +168,7 @@ class GcpSecretManager(SecretManager):
 
 
 def _safe_label(value: str) -> str:
-    cleaned = re.sub(r"[^a-zA-Z0-9_-]", "-", value).strip("-")
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]", "-", value).strip("-").lower()
     return cleaned[:60] if cleaned else "unknown"
 
 

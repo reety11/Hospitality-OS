@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import fields, is_dataclass
 from datetime import date, datetime, time
+from decimal import Decimal
+from enum import Enum
 from types import UnionType
 from typing import Any, Mapping, Union, get_args, get_origin
 
@@ -13,6 +15,17 @@ def to_jsonable(value: Any) -> Any:
         return {field.name: to_jsonable(getattr(value, field.name)) for field in fields(value)}
     if isinstance(value, (datetime, date, time)):
         return value.isoformat()
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, Enum):
+        return to_jsonable(value.value)
+    if hasattr(value, "value") and not isinstance(value, (str, bytes, bytearray)):
+        try:
+            return to_jsonable(getattr(value, "value"))
+        except Exception:
+            pass
+    if hasattr(value, "name") and isinstance(getattr(value, "name"), str):
+        return getattr(value, "name")
     if isinstance(value, tuple):
         return [to_jsonable(item) for item in value]
     if isinstance(value, list):

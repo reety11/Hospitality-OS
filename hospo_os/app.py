@@ -82,10 +82,25 @@ from hospo_os.connectors.xero.oauth import (
     XeroOAuthConfigError,
     XeroOAuthError,
     XeroOAuthService,
+    XeroOAuthSettings,
     XeroOAuthStateError,
     XeroOAuthTenantError,
     XeroOAuthTokenError,
     build_default_xero_oauth_service,
+    fetch_xero_connections,
+)
+from hospo_os.connectors.toast.auth import ToastAuthService, ToastAuthSettings
+from hospo_os.connectors.toast.backfill import ToastSiteConfigLoader
+from hospo_os.connectors.toast.runner import (
+    apply_toast_connector_ddls,
+    run_toast_backfill,
+    run_toast_incremental,
+)
+from hospo_os.connectors.xero.runner import (
+    apply_xero_connector_ddls,
+    build_bigquery_adapter,
+    run_xero_backfill,
+    run_xero_incremental,
 )
 from hospo_os.event_log import InMemoryEventLogStore
 from hospo_os.idempotency.store import IdempotencyStore
@@ -102,7 +117,7 @@ from hospo_os.llm.openai_client import (
 )
 from hospo_os.onboarding.cleanroom_gate import CleanroomGateRunner, render_gate_report_html
 from hospo_os.onboarding.config import get_effective_onboarding_config
-from hospo_os.onboarding.connectors import InMemoryConnectorStatusStore
+from hospo_os.onboarding.connectors import ConnectorStatus, InMemoryConnectorStatusStore
 from hospo_os.onboarding.metrics import (
     OnboardingMetricsSources,
     build_onboarding_metrics_service,
@@ -144,6 +159,7 @@ from hospo_os.org_memory.retrieval import (
 from hospo_os.org_memory.telegram import OrgMemoryTelegramService
 from hospo_os.storage.gcs import GoogleCloudGcsClient, InMemoryGcsClient
 from hospo_os.storage.postgres import PostgresClient
+from hospo_os.storage.secrets import GcpSecretManager
 from hospo_os.storage.postgres_stores import (
     PostgresAgentRunStore,
     PostgresAlertStore,
@@ -461,7 +477,7 @@ def _should_route_to_cadence(
     if not message:
         return False
     command = _extract_command(_extract_message_text(message))
-    if command == "/weeklyreview":
+    if command in {"/weeklyreview", "/shiftreport"}:
         return True
     actor_id = _extract_actor_id(message)
     return _cadence_has_active_session(cadence_handler, tenant_id, actor_id)
@@ -888,6 +904,172 @@ def create_app(
             "</body></html>"
         )
         return HTMLResponse(body)
+
+    @app.get("/callback", response_class=HTMLResponse)
+    def xero_oauth_callback_alias(
+        code: str | None = None,
+        state: str | None = None,
+        error: str | None = None,
+        error_description: str | None = None,
+    ) -> HTMLResponse:
+        return xero_oauth_callback(
+            code=code,
+            state=state,
+            error=error,
+            error_description=error_description,
+        )
+
+    def _resolve_latest_xero_status(tenant_id: str) -> ConnectorStatus:
+        status_store = app.state.onboarding_connector_status_store
+        statuses = status_store.list_for_tenant(tenant_id)
+        candidates = [entry for entry in statuses if entry.connector_name == "xero"]
+        if not candidates:
+            raise HTTPException(status_code=404, detail="No Xero connector status found")
+        candidates.sort(key=lambda entry: entry.last_checked_at, reverse=True)
+        return candidates[0]
+
+    @app.post("/connectors/xero/bq/apply")
+    def xero_apply_bq(tenant_id: str) -> dict:
+        bq = build_bigquery_adapter()
+        ddls = apply_xero_connector_ddls(tenant_id=tenant_id, bq=bq)
+        return {"status": "applied", "tables": sorted(ddls.keys())}
+
+    @app.post("/connectors/xero/backfill")
+    def xero_backfill(
+        tenant_id: str,
+        months: int | None = None,
+    ) -> dict:
+        status_store = app.state.onboarding_connector_status_store
+        result = run_xero_backfill(
+            tenant_id=tenant_id,
+            status_store=status_store,
+            months=months,
+        )
+        return {
+            "tenant_id": result.tenant_id,
+            "run_id": result.run_id,
+            "status": result.status,
+            "window": result.window.as_dict(),
+            "counts": dict(result.counts),
+            "raw_gcs_uris": dict(result.raw_gcs_uris),
+            "started_at": result.started_at.isoformat(),
+            "finished_at": result.finished_at.isoformat(),
+        }
+
+    @app.post("/connectors/xero/incremental")
+    def xero_incremental(
+        tenant_id: str,
+        site_id: str | None = None,
+    ) -> dict:
+        status_store = app.state.onboarding_connector_status_store
+        result = run_xero_incremental(
+            tenant_id=tenant_id,
+            status_store=status_store,
+            site_id=site_id,
+        )
+        return {
+            "tenant_id": result.tenant_id,
+            "run_id": result.run_id,
+            "status": result.status,
+            "counts": dict(result.counts),
+            "raw_gcs_uris": dict(result.raw_gcs_uris),
+            "cursor_updates": dict(result.cursor_updates),
+            "started_at": result.started_at.isoformat(),
+            "finished_at": result.finished_at.isoformat(),
+        }
+
+    @app.get("/connectors/xero/connections")
+    def xero_connections(tenant_id: str) -> dict:
+        status = _resolve_latest_xero_status(tenant_id)
+        secret_manager = GcpSecretManager()
+        secret = secret_manager.fetch(status.secret_ref)
+        settings = XeroOAuthSettings.from_env()
+        connections = fetch_xero_connections(settings=settings, token_payload=secret.payload)
+        serialized = []
+        for entry in connections:
+            to_dict = getattr(entry, "to_dict", None)
+            if callable(to_dict):
+                serialized.append(dict(to_dict()))
+            else:
+                serialized.append(dict(getattr(entry, "__dict__", {"value": str(entry)})))
+        return {"tenant_id": tenant_id, "connections": serialized}
+
+    @app.post("/connectors/toast/connect")
+    def toast_connect(
+        tenant_id: str,
+        site_id: str,
+        restaurant_guid: str | None = None,
+        restaurant_external_id: str | None = None,
+    ) -> dict:
+        if not restaurant_guid or not restaurant_external_id:
+            loader = ToastSiteConfigLoader()
+            site_cfg = loader.load(tenant_id, site_id)
+            restaurant_guid = restaurant_guid or site_cfg.restaurant_guid
+            restaurant_external_id = restaurant_external_id or site_cfg.restaurant_external_id
+        settings = ToastAuthSettings.from_env()
+        service = ToastAuthService(
+            settings=settings,
+            status_store=app.state.onboarding_connector_status_store,
+        )
+        status = service.connect(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            restaurant_guid=restaurant_guid,
+            restaurant_external_id=restaurant_external_id,
+        )
+        return status.as_dict()
+
+    @app.post("/connectors/toast/bq/apply")
+    def toast_apply_bq(tenant_id: str) -> dict:
+        bq = build_bigquery_adapter()
+        ddls = apply_toast_connector_ddls(tenant_id=tenant_id, bq=bq)
+        return {"status": "applied", "tables": sorted(ddls.keys())}
+
+    @app.post("/connectors/toast/backfill")
+    def toast_backfill(
+        tenant_id: str,
+        site_id: str,
+        days: int | None = None,
+    ) -> dict:
+        status_store = app.state.onboarding_connector_status_store
+        result = run_toast_backfill(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            status_store=status_store,
+            days=days,
+        )
+        return {
+            "tenant_id": result.tenant_id,
+            "run_id": result.run_id,
+            "status": result.status,
+            "window": result.window.as_dict(),
+            "counts": dict(result.counts),
+            "raw_gcs_uris": dict(result.raw_gcs_uris),
+            "started_at": result.started_at.isoformat(),
+            "finished_at": result.finished_at.isoformat(),
+        }
+
+    @app.post("/connectors/toast/incremental")
+    def toast_incremental(
+        tenant_id: str,
+        site_id: str,
+    ) -> dict:
+        status_store = app.state.onboarding_connector_status_store
+        result = run_toast_incremental(
+            tenant_id=tenant_id,
+            site_id=site_id,
+            status_store=status_store,
+        )
+        return {
+            "tenant_id": result.tenant_id,
+            "run_id": result.run_id,
+            "status": result.status,
+            "window": result.window.as_dict(),
+            "counts": dict(result.counts),
+            "cursor_updates": dict(result.cursor_updates),
+            "started_at": result.started_at.isoformat(),
+            "finished_at": result.finished_at.isoformat(),
+        }
 
     @app.post("/integrations/telegram/webhook")
     async def telegram_webhook(

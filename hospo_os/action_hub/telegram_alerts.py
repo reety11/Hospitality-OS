@@ -193,6 +193,7 @@ class TelegramHomePanelService:
         actor_id: str,
         chat_id: str,
         site_id: str | None,
+        include_keyboard: bool = False,
     ) -> dict[str, Any] | None:
         binding = self._resolve_binding(tenant_id, actor_id)
         if not binding:
@@ -282,6 +283,12 @@ class TelegramHomePanelService:
             message=None,
             payload={"badge_count": badge},
         )
+        if include_keyboard:
+            self._telegram.send_message(
+                chat_id=chat_id,
+                text="Quick actions enabled.",
+                reply_keyboard=build_home_panel_keyboard(),
+            )
         return {"status": "sent", "badge_count": badge}
 
     def handle_callback(
@@ -1189,7 +1196,7 @@ def build_home_panel_text(alert_badge_count: int) -> str:
         [
             "Action Hub Home",
             f"Inbox alerts: {alert_badge_count}",
-            "Use the buttons below to navigate.",
+            "Use the keyboard buttons below to navigate.",
         ]
     )
 
@@ -1197,25 +1204,12 @@ def build_home_panel_text(alert_badge_count: int) -> str:
 def build_home_panel_buttons(
     alert_badge_count: int, *, can_create_task: bool
 ) -> list[list[TelegramInlineButton]]:
-    label = f"Inbox ({alert_badge_count})"
-    rows: list[list[TelegramInlineButton]] = [
-        [
-            TelegramInlineButton(text="To-Do", callback_data=TASKS_OPEN_ACTION),
-            TelegramInlineButton(
-                text=label,
-                callback_data=build_inbox_open_callback(INBOX_TAB_REVIEW, INBOX_FILTER_ALL),
-            ),
-        ],
-    ]
-    extras: list[TelegramInlineButton] = []
-    if can_create_task:
-        extras.append(
-            TelegramInlineButton(text="Create Task", callback_data=HOME_CREATE_TASK_ACTION)
-        )
-    extras.append(TelegramInlineButton(text="Help", callback_data=HOME_HELP_ACTION))
-    if extras:
-        rows.append(extras)
-    return rows
+    # Inline buttons removed in favor of persistent reply keyboard.
+    return []
+
+
+def build_home_panel_keyboard() -> list[list[str]]:
+    return [["To-Do", "Inbox"], ["Create Task", "Help"]]
 
 
 def _can_create_task(binding: UserBinding) -> bool:

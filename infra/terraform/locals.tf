@@ -37,13 +37,21 @@ locals {
     "xero_bill_lines",
   ]
 
+  toast_connector_tables = [
+    "raw_toast_runs",
+    "raw_toast_checks_index",
+    "sales_by_daypart",
+    "labour_hours_daily",
+  ]
+
   tenant_table_pairs = {
     for pair in setproduct(
       var.tenant_slugs,
       concat(
         local.virtual_controller_tables,
         local.shared_connector_tables,
-        local.xero_connector_tables
+        local.xero_connector_tables,
+        local.toast_connector_tables
       )
     ) :
     "${pair[0]}:${pair[1]}" => {
