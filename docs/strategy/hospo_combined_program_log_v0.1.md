@@ -30,3 +30,9 @@
   - `docs/strategy/openclaw_codex_master_prompt_v0.1.md`
   - `docs/strategy/openclaw_codex_master_prompt_v0.1.txt`
   - `docs/strategy/openclaw_launch_commands_v0.1.md`
+- Started US-002 (core) — canonical Action Hub + Shift Report API contract docs. (2026-03-02 18:43 GMT)
+- Completed US-002 (core) — published versioned contract docs for Action Hub + Shift Reports.
+  - Files: `docs/contracts/hospo_os_operational_api_v0.1.md`, `docs/contracts/hospo_os_operational_api.latest.md`, `README.md`, `apps/hospo-dash/README.md`
+  - Tests:
+    - `python3 -m pytest hospo_os/tests/test_action_hub_telegram_inbound.py hospo_os/tests/test_cadence_engine_shift_report_flow.py hospo_os/tests/test_xero_backfill.py hospo_os/tests/test_xero_incremental.py hospo_os/tests/test_connectors_bq_contracts.py -q` (pass)
+    - `cd apps/hospo-dash/services/ingest && python3 -m pytest tests -q` (`133 passed`)

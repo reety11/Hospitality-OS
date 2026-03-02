@@ -21,6 +21,12 @@ Most folders start as scaffolds and will be filled in by PRD stories.
 - Primary quality gate: `make check`
 - (When present) local dev: `make dev-api`, `make dev-web`
 
+## Operational API contracts
+
+Hospo-dash must treat Hospo-OS as the operational source of truth.
+
+- Hospo-OS Operational API (Action Hub + Shift Reports): `../../docs/contracts/hospo_os_operational_api.latest.md`
+
 ## dbt (analytics)
 
 The dbt project lives in `analytics/dbt`.

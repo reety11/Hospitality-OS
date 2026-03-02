@@ -58,3 +58,6 @@ Also:
 
 ## Latest Codex runbook
 - `docs/CODEX_EXECUTION_RUNBOOK_v0_1_4_TELEGRAM_FIRST.md`
+
+## Combined product contract docs
+- Hospo-OS Operational API (Action Hub + Shift Reports): `docs/contracts/hospo_os_operational_api.latest.md`
