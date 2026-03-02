@@ -1,0 +1,372 @@
+{
+  "version": 1,
+  "project": "Hospo Combined Product Foundation (Hospo-OS + Hospo-dash + OpenClaw)",
+  "overview": "Unify Hospo-OS and Hospo-dash into one coherent product with Telegram operations + web review surfaces, explicit OpenClaw-inspired safety pipeline (quarantine, frontier scan, scoring, confidence gates), and a demo-ready Virtual Financial Controller workflow.",
+  "goals": [
+    "Ship one combined product with shared canonical task, inbox, and shift report contracts",
+    "Make Telegram and web dashboard reflect the same state from one backend source of truth",
+    "Deliver live voice shift report flow with transcription, rewrite, and manual edit before submit",
+    "Introduce confidence-gated automation with reason codes and escalation policies",
+    "Deliver first autonomous admin employee workflow (Virtual Financial Controller) with auditability"
+  ],
+  "nonGoals": [
+    "No multi-channel expansion beyond Telegram and web in this tranche",
+    "No fully autonomous high-risk financial actions without approval",
+    "No replacement of all existing connector implementations",
+    "No broad OpenClaw feature parity; only selected reliability/safety primitives"
+  ],
+  "successMetrics": [
+    "Operator can create and process tasks in Telegram and see identical state in dashboard",
+    "Operator can submit voice shift report from phone and see structured report in dashboard",
+    "Every automated recommendation includes confidence score and reason codes",
+    "Low-confidence/high-risk items route to review queue instead of auto-action",
+    "Virtual Financial Controller can generate actionable recommendations with approval path"
+  ],
+  "openQuestions": [
+    "Final score-band thresholds per workflow category (service, labor, supplier, finance)",
+    "Final dashboard IA for confidence reason-code presentation"
+  ],
+  "stack": {
+    "framework": "FastAPI (hospo_os) + Next.js App Router (apps/hospo-dash/apps/web)",
+    "hosting": "GCP Cloud Run + Cloud Scheduler/worker jobs",
+    "database": "Postgres for operations, BigQuery for analytics, GCS for raw/evidence",
+    "auth": "Telegram identity binding + API auth contexts in dashboard services",
+    "orchestration": "OpenClaw-aligned ingress and policy pipeline patterns"
+  },
+  "routes": [
+    {
+      "path": "/integrations/telegram/webhook",
+      "name": "Telegram ingress",
+      "purpose": "Telegram Action Hub and onboarding updates"
+    },
+    {
+      "path": "/api/v1/action-hub/todo",
+      "name": "Action Hub To-Do API",
+      "purpose": "Read assigned tasks for web dashboard"
+    },
+    {
+      "path": "/api/v1/action-hub/inbox",
+      "name": "Action Hub Inbox API",
+      "purpose": "Read review and alerts queues for web dashboard"
+    },
+    {
+      "path": "/api/v1/shift-reports",
+      "name": "Shift report API",
+      "purpose": "List and inspect structured shift reports for dashboard"
+    },
+    {
+      "path": "/dashboard",
+      "name": "Dashboard home",
+      "purpose": "Operational summary and confidence-gated work queues"
+    }
+  ],
+  "uiNotes": [
+    "Telegram remains primary action surface (To-Do, Inbox, Create Task, Help keyboard)",
+    "Web dashboard is review and control surface for tasks, reports, confidence, and approvals",
+    "Confidence and reason codes must be visible in both recommendation detail and queue summary",
+    "No hidden auto-actions for medium/high risk categories"
+  ],
+  "dataModel": [
+    {
+      "entity": "Task",
+      "fields": [
+        "task_id",
+        "tenant_id",
+        "site_id",
+        "status",
+        "assigned_to_provider_user_id",
+        "confidence_score",
+        "reason_codes_json"
+      ]
+    },
+    {
+      "entity": "InboxItem",
+      "fields": [
+        "inbox_item_id",
+        "tenant_id",
+        "site_id",
+        "queue_type",
+        "status",
+        "source_ref",
+        "confidence_score",
+        "reason_codes_json"
+      ]
+    },
+    {
+      "entity": "ShiftReport",
+      "fields": [
+        "shift_report_id",
+        "tenant_id",
+        "site_id",
+        "status",
+        "module_answers_json",
+        "audio_refs_json",
+        "submitted_at"
+      ]
+    },
+    {
+      "entity": "AutomationDecision",
+      "fields": [
+        "decision_id",
+        "workflow_type",
+        "score_total",
+        "score_band",
+        "action_policy",
+        "requires_human_approval",
+        "reason_codes_json",
+        "created_at"
+      ]
+    }
+  ],
+  "importFormat": {
+    "description": "Not applicable",
+    "example": {}
+  },
+  "rules": [
+    "Hospo-OS remains operational source of truth for tasks, inbox state, and shift reports",
+    "Dashboard must consume Hospo-OS APIs for operational state, not duplicate local state",
+    "Voice shift report answers require confirm/re-record before advancing",
+    "Transcription is asynchronous and must update report answers via durable store update",
+    "Low-confidence or high-risk actions must escalate; they must not auto-execute",
+    "Every scored recommendation must include machine-readable reason codes",
+    "Untrusted input must pass quarantine before policy/action evaluation"
+  ],
+  "qualityGates": [
+    "python3 -m pytest hospo_os/tests/test_action_hub_telegram_inbound.py hospo_os/tests/test_cadence_engine_shift_report_flow.py hospo_os/tests/test_xero_backfill.py hospo_os/tests/test_xero_incremental.py hospo_os/tests/test_connectors_bq_contracts.py -q",
+    "cd apps/hospo-dash/services/ingest && python3 -m pytest tests -q"
+  ],
+  "stories": [
+    {
+      "id": "US-001",
+      "title": "Define monorepo bootstrap and service-local check commands",
+      "status": "open",
+      "dependsOn": [],
+      "description": "As a developer, I want deterministic bootstrap and check commands per service so we can run quality gates consistently in one combined repository.",
+      "acceptanceCriteria": [
+        "Document and implement bootstrap commands that install Hospo-OS and Hospo-dash dependencies without manual guesswork",
+        "Example: running the documented bootstrap allows service-level tests to run in both `hospo_os` and `apps/hospo-dash/services/ingest`",
+        "Negative case: missing dependency setup should fail fast with clear error and remediation",
+        "Update docs under `docs/strategy` with exact commands and expected outputs"
+      ]
+    },
+    {
+      "id": "US-002",
+      "title": "Publish canonical Action Hub and Shift Report API contracts",
+      "status": "open",
+      "dependsOn": [
+        "US-001"
+      ],
+      "description": "As a product team, we want one canonical API contract for To-Do, Inbox, and Shift Reports so Telegram and dashboard stay in sync.",
+      "acceptanceCriteria": [
+        "Create explicit request/response schema docs for To-Do, Inbox, and Shift Report endpoints",
+        "Example: one `task_id` appears with identical status semantics in Telegram and web payloads",
+        "Negative case: stale or unknown status values are rejected at API boundary",
+        "Contract docs are versioned and referenced by both backend and web code"
+      ]
+    },
+    {
+      "id": "US-003",
+      "title": "Implement Hospo-OS Action Hub read/write API endpoints",
+      "status": "open",
+      "dependsOn": [
+        "US-002"
+      ],
+      "description": "As a dashboard consumer, I want API endpoints for To-Do, Inbox, and task actions so web and Telegram use the same operational backend.",
+      "acceptanceCriteria": [
+        "Add endpoints for list To-Do, list Inbox (Review and Alerts), and task mutate actions (complete, snooze, reassign)",
+        "Example: completing a task via API is reflected in Telegram `/todo` output",
+        "Negative case: unauthorized actor receives 403 and no task mutation occurs",
+        "All mutating actions write audit log entries with actor and before/after status"
+      ]
+    },
+    {
+      "id": "US-004",
+      "title": "Implement Hospo-OS Shift Report read API endpoints",
+      "status": "open",
+      "dependsOn": [
+        "US-002"
+      ],
+      "description": "As a dashboard user, I want to list and inspect shift reports with structured answers so submissions can be reviewed outside Telegram.",
+      "acceptanceCriteria": [
+        "Add endpoints for list shift reports and get shift report detail including structured module answers and status",
+        "Example: submitted report appears in API list with submitted timestamp and section statuses",
+        "Negative case: unsubmitted draft report for another site is not accessible without permission",
+        "Response includes transcription/rewrite metadata when available"
+      ]
+    },
+    {
+      "id": "US-005",
+      "title": "Replace placeholder dashboard home with operational overview",
+      "status": "open",
+      "dependsOn": [
+        "US-003",
+        "US-004"
+      ],
+      "description": "As an operator, I want `/dashboard` to show real operational data so the product demo proves immediate value.",
+      "acceptanceCriteria": [
+        "Replace placeholder content in `apps/hospo-dash/apps/web/app/dashboard/page.tsx` with summary cards and queue counts",
+        "Example: dashboard shows To-Do count and Inbox Review/Alerts counts from live APIs",
+        "Negative case: if API unavailable, page shows explicit degraded state instead of empty shell",
+        "No hardcoded static counts in production path"
+      ]
+    },
+    {
+      "id": "US-006",
+      "title": "Build dashboard To-Do and Inbox views on top of Hospo-OS APIs",
+      "status": "open",
+      "dependsOn": [
+        "US-005"
+      ],
+      "description": "As a manager, I want to see and action To-Do and Inbox from web so I can operate from either Telegram or dashboard.",
+      "acceptanceCriteria": [
+        "Implement web routes/components for To-Do and Inbox with filtering for Review and Alerts",
+        "Example: snoozing a task in web updates Telegram To-Do list state",
+        "Negative case: invalid task action shows recoverable error and does not desync state",
+        "Views display confidence score and reason codes when available"
+      ]
+    },
+    {
+      "id": "US-007",
+      "title": "Build dashboard Shift Report review surface",
+      "status": "open",
+      "dependsOn": [
+        "US-004",
+        "US-005"
+      ],
+      "description": "As a reviewer, I want to inspect submitted shift reports with structured answers and evidence pointers so quality can be checked quickly.",
+      "acceptanceCriteria": [
+        "Implement shift report list and detail pages with module-level structured answers",
+        "Example: a report submitted from Telegram appears in dashboard within one refresh cycle",
+        "Negative case: report with incomplete sections is clearly labeled partial and not presented as final",
+        "Show transcription and rewrite metadata where present"
+      ]
+    },
+    {
+      "id": "US-008",
+      "title": "Implement real STT adapter and async poller service",
+      "status": "open",
+      "dependsOn": [
+        "US-001"
+      ],
+      "description": "As an operator, I want voice answers transcribed automatically so shift reporting is faster than typing.",
+      "acceptanceCriteria": [
+        "Add production TranscriptionService implementation that calls STT endpoint and stores job state",
+        "Add poller worker that fetches completed jobs and routes updates into ShiftReportFlowService",
+        "Example: pending transcription job transitions to completed and answer text is populated",
+        "Negative case: STT timeout transitions to failed and prompts typed fallback without data loss"
+      ]
+    },
+    {
+      "id": "US-009",
+      "title": "Wire shift report runtime to real STT service and rewrite pipeline",
+      "status": "open",
+      "dependsOn": [
+        "US-008"
+      ],
+      "description": "As a manager, I want the live shift report wizard to use STT and rewrite settings from config so demo behavior matches product intent.",
+      "acceptanceCriteria": [
+        "Inject real transcription service into app runtime and verify voice flow no longer defaults to unavailable",
+        "Example: voice answer is transcribed, rewritten (when enabled), and visible in final review before submit",
+        "Negative case: missing rewrite client falls back to transcript while preserving submit flow",
+        "Audit/event logs capture transcription and rewrite outcomes"
+      ]
+    },
+    {
+      "id": "US-010",
+      "title": "Add quarantine module for untrusted operational inputs",
+      "status": "open",
+      "dependsOn": [
+        "US-003",
+        "US-004"
+      ],
+      "description": "As a system owner, I want untrusted inputs isolated before decision logic so prompt injection and malformed payloads do not trigger unsafe actions.",
+      "acceptanceCriteria": [
+        "Implement quarantine stage that stores raw payloads and emits sanitized representations for downstream scoring",
+        "Example: suspicious inbound text is quarantined and marked for review instead of auto-task creation",
+        "Negative case: malformed payload does not crash pipeline and is marked rejected with reason",
+        "Quarantine decisions are audit logged with deterministic reason codes"
+      ]
+    },
+    {
+      "id": "US-011",
+      "title": "Add frontier scan and scoring rubric services",
+      "status": "open",
+      "dependsOn": [
+        "US-010"
+      ],
+      "description": "As an operator, I want AI recommendations scored with transparent rubric components so actions are explainable and trustworthy.",
+      "acceptanceCriteria": [
+        "Implement frontier scan stage and weighted scoring rubric per category (service, labor, supplier, finance)",
+        "Example: recommendation output includes component scores and overall confidence score",
+        "Negative case: missing rubric config yields explicit 'unscored' status and routes to review queue",
+        "Scores and reasons persist with recommendation payloads"
+      ]
+    },
+    {
+      "id": "US-012",
+      "title": "Implement score-band action policy and escalation rules",
+      "status": "open",
+      "dependsOn": [
+        "US-011"
+      ],
+      "description": "As a business owner, I want high-risk or low-confidence decisions escalated while safe low-risk actions can be automated under policy.",
+      "acceptanceCriteria": [
+        "Implement policy mapping from score bands to actions (escalate, ask follow-up, schedule task, ignore)",
+        "Example: low-confidence finance anomaly routes to Inbox Review with approval required",
+        "Negative case: high-risk action is never auto-executed when confidence below threshold",
+        "Policy decisions include reason codes and are audit logged"
+      ]
+    },
+    {
+      "id": "US-013",
+      "title": "Add drift detection jobs across connectors and UX surfaces",
+      "status": "open",
+      "dependsOn": [
+        "US-003",
+        "US-006"
+      ],
+      "description": "As an operator, I want drift detection between systems so stale or inconsistent state is surfaced before it causes operational mistakes.",
+      "acceptanceCriteria": [
+        "Implement scheduled checks for connector freshness and Telegram/dashboard task-state parity",
+        "Example: stale connector sync raises alert with last successful timestamp and impacted site",
+        "Negative case: transient single-run timeout does not trigger duplicate alerts due to debounce policy",
+        "Drift findings are visible in dashboard status view"
+      ]
+    },
+    {
+      "id": "US-014",
+      "title": "Deliver Virtual Financial Controller first workflow",
+      "status": "open",
+      "dependsOn": [
+        "US-011",
+        "US-012"
+      ],
+      "description": "As an owner, I want a virtual financial controller to propose prioritized finance actions with confidence and approval controls.",
+      "acceptanceCriteria": [
+        "Implement a queue of finance recommendations with confidence, reason codes, and suggested actions",
+        "Example: overhead anomaly recommendation can be approved in dashboard and creates a tracked task",
+        "Negative case: recommendation below confidence threshold cannot bypass review queue",
+        "Recommendation lifecycle events are persisted and queryable"
+      ]
+    },
+    {
+      "id": "US-015",
+      "title": "Create end-to-end demo seed/reset and runbook",
+      "status": "open",
+      "dependsOn": [
+        "US-006",
+        "US-007",
+        "US-009",
+        "US-014"
+      ],
+      "description": "As a demo operator, I want one repeatable script and runbook so the combined product can be shown reliably to clients.",
+      "acceptanceCriteria": [
+        "Provide a reset script that seeds tenant/site, task, inbox, and shift report demo data",
+        "Example: after reset, demo flow runs from onboarding to task processing to shift report to dashboard proof",
+        "Negative case: missing connector credentials degrades gracefully with clear demo-safe fallback messaging",
+        "Runbook includes explicit commands and expected checkpoints"
+      ]
+    }
+  ]
+}
+
