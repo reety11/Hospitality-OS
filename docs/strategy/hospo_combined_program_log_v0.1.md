@@ -30,7 +30,13 @@
   - `docs/strategy/openclaw_codex_master_prompt_v0.1.md`
   - `docs/strategy/openclaw_codex_master_prompt_v0.1.txt`
   - `docs/strategy/openclaw_launch_commands_v0.1.md`
+<<<<<<< Updated upstream
 - Started US-003 (core) — implement Action Hub read/write API endpoints. (2026-03-02 19:00 GMT)
 - Completed US-003 (core) — implemented Action Hub read/write API endpoints (todo list, inbox, task actions).
   - Files: `hospo_os/app.py`
   - Tests: all gates passed
+- Started US-004 (core) — implement Shift Report read API endpoints. (2026-03-02 19:15 GMT)
+- Completed US-004 (core) — implemented Shift Report read API endpoints (list + detail).
+  - Files: `hospo_os/app.py`
+  - Tests: all gates passed
+>>>>>>> Stashed changes

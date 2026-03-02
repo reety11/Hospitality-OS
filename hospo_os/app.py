@@ -1594,6 +1594,132 @@ def create_app(
 
         return {"status": "reassigned", "task_id": task_id}
 
+    # --- Shift Report API v1 ---
+
+    def _require_shift_report_user(actor_id: str | None, tenant_id: str) -> UserContext:
+        """Require authenticated user with shift report access."""
+        if not actor_id:
+            raise HTTPException(status_code=401, detail="Missing actor_id")
+        identity_store = getattr(app.state.telegram_handler, "_identity_store", None)
+        if identity_store is None:
+            raise HTTPException(status_code=503, detail="Identity store unavailable")
+        binding = identity_store.lookup_binding(tenant_id, actor_id)
+        if not binding:
+            raise HTTPException(status_code=403, detail="User not bound to tenant")
+        return UserContext(
+            tenant_id=binding.tenant_id,
+            user_id=binding.hospo_user_id,
+            roles=binding.roles,
+            site_ids=binding.site_ids,
+            active=binding.active,
+        )
+
+    @app.get("/api/v1/shift-reports")
+    def shift_report_list(
+        tenant_id: str,
+        site_id: str | None = None,
+        actor_id: str | None = None,
+        status: str | None = None,
+    ) -> dict:
+        """List shift reports for the tenant/site."""
+        user = _require_shift_report_user(actor_id, tenant_id)
+        cadence_handler = app.state.cadence_telegram_handler
+        shift_flow = getattr(cadence_handler, "shift_report_flow", None)
+        if shift_flow is None:
+            raise HTTPException(status_code=503, detail="Shift report service unavailable")
+
+        report_store = getattr(shift_flow, "_report_store", None)
+        if report_store is None:
+            raise HTTPException(status_code=503, detail="Report store unavailable")
+
+        site_ids = set(user.site_ids) if user.site_ids else set()
+        if site_id and site_ids and site_id not in site_ids:
+            raise HTTPException(status_code=403, detail="Site not accessible")
+
+        reports = []
+        for report in report_store.list_all():
+            if report.tenant_id != tenant_id:
+                continue
+            if site_id and report.site_id != site_id:
+                continue
+            if status and report.status != status:
+                continue
+            reports.append({
+                "tenant_id": report.tenant_id,
+                "shift_report_id": report.shift_report_id,
+                "site_id": report.site_id,
+                "service_date": report.service_date.isoformat() if report.service_date else None,
+                "service_name": report.service_name,
+                "template_mode": report.template_mode,
+                "status": report.status,
+                "created_at": report.created_at.isoformat() if report.created_at else None,
+                "submitted_at": report.submitted_at.isoformat() if report.submitted_at else None,
+            })
+
+        return {
+            "items": sorted(reports, key=lambda x: x["created_at"], reverse=True),
+            "as_of": datetime.now(timezone.utc).isoformat(),
+        }
+
+    @app.get("/api/v1/shift-reports/{shift_report_id}")
+    def shift_report_detail(
+        shift_report_id: str,
+        tenant_id: str,
+        site_id: str | None = None,
+        actor_id: str | None = None,
+    ) -> dict:
+        """Get detailed shift report with sections."""
+        user = _require_shift_report_user(actor_id, tenant_id)
+        cadence_handler = app.state.cadence_telegram_handler
+        shift_flow = getattr(cadence_handler, "shift_report_flow", None)
+        if shift_flow is None:
+            raise HTTPException(status_code=503, detail="Shift report service unavailable")
+
+        report_store = getattr(shift_flow, "_report_store", None)
+        section_store = getattr(shift_flow, "_section_store", None)
+        if report_store is None or section_store is None:
+            raise HTTPException(status_code=503, detail="Store unavailable")
+
+        report = report_store.get(tenant_id, shift_report_id)
+        if not report:
+            raise HTTPException(status_code=404, detail="Shift report not found")
+
+        sections = section_store.list_by_shift_report(tenant_id, shift_report_id)
+
+        return {
+            "report": {
+                "tenant_id": report.tenant_id,
+                "shift_report_id": report.shift_report_id,
+                "site_id": report.site_id,
+                "service_date": report.service_date.isoformat() if report.service_date else None,
+                "service_name": report.service_name,
+                "template_mode": report.template_mode,
+                "status": report.status,
+                "created_at": report.created_at.isoformat() if report.created_at else None,
+                "created_by_user_id": report.created_by_user_id,
+                "submitted_at": report.submitted_at.isoformat() if report.submitted_at else None,
+                "module_answers_json": report.module_answers_json,
+                "followups_text": report.followups_text,
+                "evidence_bundle_json": report.evidence_bundle_json,
+            },
+            "sections": [
+                {
+                    "section_id": s.section_id,
+                    "section_type": s.section_type,
+                    "status": s.status,
+                    "claimed_by_user_id": s.claimed_by_user_id,
+                    "claimed_at": s.claimed_at.isoformat() if s.claimed_at else None,
+                    "started_at": s.started_at.isoformat() if s.started_at else None,
+                    "submitted_at": s.submitted_at.isoformat() if s.submitted_at else None,
+                    "module_answers_json": s.module_answers_json,
+                    "followups_text": s.followups_text,
+                    "audio_refs_json": s.audio_refs_json,
+                }
+                for s in sections
+            ],
+            "as_of": datetime.now(timezone.utc).isoformat(),
+        }
+
     def _require_vc_upload_access(actor_id: str | None, tenant_id: str) -> UserContext:
         if not actor_id:
             raise HTTPException(status_code=401, detail="Missing actor_id")
