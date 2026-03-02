@@ -1,3 +1,4 @@
+import dataclasses
 import os
 import time
 from datetime import date, datetime, timezone
@@ -1261,6 +1262,463 @@ def create_app(
             return result.as_dict()
         except InboundEmailPayloadError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # --- Action Hub API v1 ---
+
+    def _require_action_hub_user(actor_id: str | None, tenant_id: str) -> UserContext:
+        """Require authenticated user with any Action Hub role."""
+        if not actor_id:
+            raise HTTPException(status_code=401, detail="Missing actor_id")
+        identity_store = getattr(app.state.telegram_handler, "_identity_store", None)
+        if identity_store is None:
+            raise HTTPException(status_code=503, detail="Identity store unavailable")
+        binding = identity_store.lookup_binding(tenant_id, actor_id)
+        if not binding:
+            raise HTTPException(status_code=403, detail="User not bound to tenant")
+        return UserContext(
+            tenant_id=binding.tenant_id,
+            user_id=binding.hospo_user_id,
+            roles=binding.roles,
+            site_ids=binding.site_ids,
+            active=binding.active,
+        )
+
+    @app.get("/api/v1/action-hub/todo")
+    def action_hub_list_todo(
+        tenant_id: str,
+        site_id: str | None = None,
+        actor_id: str | None = None,
+    ) -> dict:
+        """List open tasks for the user (Action Hub /todo equivalent)."""
+        user = _require_action_hub_user(actor_id, tenant_id)
+        handler = app.state.telegram_handler
+        task_store = getattr(handler, "task_store", None)
+        if task_store is None:
+            raise HTTPException(status_code=503, detail="Task store unavailable")
+
+        # Filter tasks by user's sites and roles
+        site_ids = set(user.site_ids) if user.site_ids else set()
+        if site_id and site_ids and site_id not in site_ids:
+            raise HTTPException(status_code=403, detail="Site not accessible")
+
+        resolved_site = site_id or (list(site_ids)[0] if site_ids else None)
+        if not resolved_site:
+            raise HTTPException(status_code=400, detail="No site specified or assigned")
+
+        # Get tasks for user's roles and sites
+        tasks = []
+        for task in task_store.list_all():
+            if task.tenant_id != tenant_id:
+                continue
+            if task.status not in {"open", "in_progress", "blocked"}:
+                continue
+            if task.site_id and site_ids and task.site_id not in site_ids:
+                continue
+            # Include tasks assigned to user or user's roles
+            if task.assigned_to_provider_user_id == user.user_id:
+                tasks.append(task)
+            elif task.assigned_role and any(
+                r for r in user.roles if r.lower().replace(" ", "_") == task.assigned_role.lower()
+            ):
+                tasks.append(task)
+
+        return {
+            "items": [
+                {
+                    "tenant_id": t.tenant_id,
+                    "task_id": t.task_id,
+                    "site_id": t.site_id,
+                    "title": t.title,
+                    "summary": t.summary,
+                    "severity": t.severity,
+                    "status": t.status,
+                    "assigned_role": t.assigned_role,
+                    "assigned_to_provider_user_id": t.assigned_to_provider_user_id,
+                    "created_at": t.created_at.isoformat() if t.created_at else None,
+                    "due_date": t.due_date,
+                    "due_time_local": t.due_time_local,
+                    "source_type": t.source_type,
+                    "source_record_id": t.source_record_id,
+                    "source_draft_id": t.source_draft_id,
+                    "metadata": t.metadata,
+                }
+                for t in sorted(tasks, key=lambda x: x.created_at, reverse=True)
+            ],
+            "as_of": datetime.now(timezone.utc).isoformat(),
+        }
+
+    @app.get("/api/v1/action-hub/inbox")
+    def action_hub_list_inbox(
+        tenant_id: str,
+        site_id: str | None = None,
+        tab: str = "review",
+        actor_id: str | None = None,
+    ) -> dict:
+        """List inbox items (drafts, triage candidates, alerts)."""
+        user = _require_action_hub_user(actor_id, tenant_id)
+        handler = app.state.telegram_handler
+        draft_store = getattr(handler, "draft_store", None)
+        candidate_store = getattr(handler, "candidate_store", None)
+        alert_store = getattr(handler, "alert_store", None)
+
+        site_ids = set(user.site_ids) if user.site_ids else set()
+        if site_id and site_ids and site_id not in site_ids:
+            raise HTTPException(status_code=403, detail="Site not accessible")
+        resolved_site = site_id or (list(site_ids)[0] if site_ids else None)
+
+        items = []
+
+        # Add drafts (pending_confirm)
+        if draft_store and tab in ("review", "all"):
+            for draft in draft_store.list_all():
+                if draft.tenant_id != tenant_id:
+                    continue
+                if draft.status != "pending_confirm":
+                    continue
+                if draft.site_id and site_ids and draft.site_id not in site_ids:
+                    continue
+                payload = draft.draft_task_json
+                items.append({
+                    "kind": "draft",
+                    "item_id": draft.draft_id,
+                    "label": f"Task draft: {payload.get('title', 'Untitled')}",
+                    "created_at": draft.created_at.isoformat() if draft.created_at else None,
+                    "site_id": draft.site_id,
+                    "status": draft.status,
+                    "summary": payload.get("summary", ""),
+                    "linked_task_id": None,
+                    "confidence_score": payload.get("confidence"),
+                    "reason_codes": payload.get("reason_codes", []),
+                })
+
+        # Add triage candidates (pending)
+        if candidate_store and tab in ("review", "all"):
+            for candidate in candidate_store.list_all():
+                if candidate.tenant_id != tenant_id:
+                    continue
+                if candidate.status not in ("pending", "pending_triage"):
+                    continue
+                if candidate.site_id and site_ids and candidate.site_id not in site_ids:
+                    continue
+                payload = candidate.candidate_task_json
+                items.append({
+                    "kind": "triage",
+                    "item_id": candidate.candidate_id,
+                    "label": f"Candidate: {payload.get('title', 'Untitled')}",
+                    "created_at": candidate.created_at.isoformat() if candidate.created_at else None,
+                    "site_id": candidate.site_id,
+                    "status": candidate.status,
+                    "summary": payload.get("summary", ""),
+                    "linked_task_id": candidate.resolved_task_id,
+                    "confidence_score": payload.get("confidence"),
+                    "reason_codes": payload.get("reason_codes", []),
+                })
+
+        # Add alerts
+        if alert_store and tab in ("alerts", "all"):
+            for alert in alert_store.list_all():
+                if alert.tenant_id != tenant_id:
+                    continue
+                if alert.site_id and site_ids and alert.site_id not in site_ids:
+                    continue
+                items.append({
+                    "kind": "alert",
+                    "item_id": alert.alert_id,
+                    "label": f"Alert: {alert.title}",
+                    "created_at": alert.created_at.isoformat() if alert.created_at else None,
+                    "site_id": alert.site_id,
+                    "status": alert.status,
+                    "summary": "\n".join(alert.preview_lines) if alert.preview_lines else "",
+                    "linked_task_id": alert.linked_task_id,
+                    "severity": alert.severity,
+                })
+
+        return {
+            "items": sorted(items, key=lambda x: x["created_at"], reverse=True),
+            "as_of": datetime.now(timezone.utc).isoformat(),
+        }
+
+    @app.post("/api/v1/action-hub/tasks/{task_id}/complete")
+    def action_hub_complete_task(
+        task_id: str,
+        tenant_id: str,
+        site_id: str | None = None,
+        actor_id: str | None = None,
+    ) -> dict:
+        """Mark a task as completed."""
+        user = _require_action_hub_user(actor_id, tenant_id)
+        handler = app.state.telegram_handler
+        task_store = getattr(handler, "task_store", None)
+        audit_log = getattr(handler, "audit_log", None)
+        if task_store is None:
+            raise HTTPException(status_code=503, detail="Task store unavailable")
+
+        task = task_store.get(tenant_id, task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+
+        # Use the telegram_tasks service to handle status update
+        telegram_service = getattr(handler, "_tasks", None)
+        if telegram_service is None:
+            # Fallback to direct update
+            updated = dataclasses.replace(task, status="completed")
+            task_store.update(updated)
+        else:
+            telegram_service._update_task_status(task, actor_id or user.user_id, "completed")
+            task = task_store.get(tenant_id, task_id)
+
+        if audit_log:
+            audit_log.log(
+                tenant_id=tenant_id,
+                site_id=task.site_id,
+                actor_id=actor_id or "api",
+                action="task_complete",
+                status="success",
+                message=None,
+                payload={"task_id": task_id, "new_status": "completed"},
+            )
+
+        return {"status": "completed", "task_id": task_id}
+
+    @app.post("/api/v1/action-hub/tasks/{task_id}/snooze")
+    def action_hub_snooze_task(
+        task_id: str,
+        tenant_id: str,
+        site_id: str | None = None,
+        actor_id: str | None = None,
+        snoozed_until: str | None = None,
+    ) -> dict:
+        """Snooze a task (extend due date)."""
+        user = _require_action_hub_user(actor_id, tenant_id)
+        handler = app.state.telegram_handler
+        task_store = getattr(handler, "task_store", None)
+        audit_log = getattr(handler, "audit_log", None)
+        if task_store is None:
+            raise HTTPException(status_code=503, detail="Task store unavailable")
+
+        task = task_store.get(tenant_id, task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+
+        # Parse snooze date
+        if snoozed_until:
+            try:
+                from datetime import datetime
+                snooze_dt = datetime.fromisoformat(snoozed_until.replace("Z", "+00:00"))
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid snoozed_until date format")
+        else:
+            # Default: snooze until tomorrow 9am
+            from datetime import timedelta
+            snooze_dt = datetime.now(timezone.utc) + timedelta(days=1)
+            snooze_dt = snooze_dt.replace(hour=9, minute=0, second=0, microsecond=0)
+
+        # Update task metadata with snooze info
+        metadata = dict(task.metadata)
+        metadata["snoozed_until"] = snooze_dt.isoformat()
+        metadata["snoozed_by"] = actor_id or user.user_id
+
+        updated = dataclasses.replace(task, due_date=snooze_dt.date().isoformat(), metadata=metadata)
+        task_store.update(updated)
+
+        if audit_log:
+            audit_log.log(
+                tenant_id=tenant_id,
+                site_id=task.site_id,
+                actor_id=actor_id or "api",
+                action="task_snooze",
+                status="success",
+                message=None,
+                payload={"task_id": task_id, "snoozed_until": snooze_dt.isoformat()},
+            )
+
+        return {"status": "snoozed", "task_id": task_id, "snoozed_until": snooze_dt.isoformat()}
+
+    @app.post("/api/v1/action-hub/tasks/{task_id}/reassign")
+    def action_hub_reassign_task(
+        task_id: str,
+        tenant_id: str,
+        site_id: str | None = None,
+        actor_id: str | None = None,
+        assigned_role: str | None = None,
+        assigned_to_provider_user_id: str | None = None,
+        reason: str | None = None,
+    ) -> dict:
+        """Reassign a task to a different role or user."""
+        user = _require_action_hub_user(actor_id, tenant_id)
+        handler = app.state.telegram_handler
+        task_store = getattr(handler, "task_store", None)
+        audit_log = getattr(handler, "audit_log", None)
+        if task_store is None:
+            raise HTTPException(status_code=503, detail="Task store unavailable")
+
+        task = task_store.get(tenant_id, task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+
+        # Update task with new assignment
+        metadata = dict(task.metadata)
+        if "reassign_requests" not in metadata:
+            metadata["reassign_requests"] = []
+        metadata["reassign_requests"].append({
+            "actor_id": actor_id or user.user_id,
+            "reason": reason,
+            "assigned_role": assigned_role,
+            "assigned_to_provider_user_id": assigned_to_provider_user_id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+        updated = dataclasses.replace(
+            task,
+            assigned_role=assigned_role or task.assigned_role,
+            assigned_to_provider_user_id=assigned_to_provider_user_id or task.assigned_to_provider_user_id,
+            metadata=metadata,
+        )
+        task_store.update(updated)
+
+        if audit_log:
+            audit_log.log(
+                tenant_id=tenant_id,
+                site_id=task.site_id,
+                actor_id=actor_id or "api",
+                action="task_reassign",
+                status="success",
+                message=None,
+                payload={
+                    "task_id": task_id,
+                    "assigned_role": assigned_role,
+                    "assigned_to_provider_user_id": assigned_to_provider_user_id,
+                    "reason": reason,
+                },
+            )
+
+        return {"status": "reassigned", "task_id": task_id}
+
+    # --- Shift Report API v1 ---
+
+    def _require_shift_report_user(actor_id: str | None, tenant_id: str) -> UserContext:
+        """Require authenticated user with shift report access."""
+        if not actor_id:
+            raise HTTPException(status_code=401, detail="Missing actor_id")
+        identity_store = getattr(app.state.telegram_handler, "_identity_store", None)
+        if identity_store is None:
+            raise HTTPException(status_code=503, detail="Identity store unavailable")
+        binding = identity_store.lookup_binding(tenant_id, actor_id)
+        if not binding:
+            raise HTTPException(status_code=403, detail="User not bound to tenant")
+        return UserContext(
+            tenant_id=binding.tenant_id,
+            user_id=binding.hospo_user_id,
+            roles=binding.roles,
+            site_ids=binding.site_ids,
+            active=binding.active,
+        )
+
+    @app.get("/api/v1/shift-reports")
+    def shift_report_list(
+        tenant_id: str,
+        site_id: str | None = None,
+        actor_id: str | None = None,
+        status: str | None = None,
+    ) -> dict:
+        """List shift reports for the tenant/site."""
+        user = _require_shift_report_user(actor_id, tenant_id)
+        cadence_handler = app.state.cadence_telegram_handler
+        shift_flow = getattr(cadence_handler, "shift_report_flow", None)
+        if shift_flow is None:
+            raise HTTPException(status_code=503, detail="Shift report service unavailable")
+
+        report_store = getattr(shift_flow, "_report_store", None)
+        if report_store is None:
+            raise HTTPException(status_code=503, detail="Report store unavailable")
+
+        site_ids = set(user.site_ids) if user.site_ids else set()
+        if site_id and site_ids and site_id not in site_ids:
+            raise HTTPException(status_code=403, detail="Site not accessible")
+
+        reports = []
+        for report in report_store.list_all():
+            if report.tenant_id != tenant_id:
+                continue
+            if site_id and report.site_id != site_id:
+                continue
+            if status and report.status != status:
+                continue
+            reports.append({
+                "tenant_id": report.tenant_id,
+                "shift_report_id": report.shift_report_id,
+                "site_id": report.site_id,
+                "service_date": report.service_date.isoformat() if report.service_date else None,
+                "service_name": report.service_name,
+                "template_mode": report.template_mode,
+                "status": report.status,
+                "created_at": report.created_at.isoformat() if report.created_at else None,
+                "submitted_at": report.submitted_at.isoformat() if report.submitted_at else None,
+            })
+
+        return {
+            "items": sorted(reports, key=lambda x: x["created_at"], reverse=True),
+            "as_of": datetime.now(timezone.utc).isoformat(),
+        }
+
+    @app.get("/api/v1/shift-reports/{shift_report_id}")
+    def shift_report_detail(
+        shift_report_id: str,
+        tenant_id: str,
+        site_id: str | None = None,
+        actor_id: str | None = None,
+    ) -> dict:
+        """Get detailed shift report with sections."""
+        user = _require_shift_report_user(actor_id, tenant_id)
+        cadence_handler = app.state.cadence_telegram_handler
+        shift_flow = getattr(cadence_handler, "shift_report_flow", None)
+        if shift_flow is None:
+            raise HTTPException(status_code=503, detail="Shift report service unavailable")
+
+        report_store = getattr(shift_flow, "_report_store", None)
+        section_store = getattr(shift_flow, "_section_store", None)
+        if report_store is None or section_store is None:
+            raise HTTPException(status_code=503, detail="Store unavailable")
+
+        report = report_store.get(tenant_id, shift_report_id)
+        if not report:
+            raise HTTPException(status_code=404, detail="Shift report not found")
+
+        sections = section_store.list_by_shift_report(tenant_id, shift_report_id)
+
+        return {
+            "report": {
+                "tenant_id": report.tenant_id,
+                "shift_report_id": report.shift_report_id,
+                "site_id": report.site_id,
+                "service_date": report.service_date.isoformat() if report.service_date else None,
+                "service_name": report.service_name,
+                "template_mode": report.template_mode,
+                "status": report.status,
+                "created_at": report.created_at.isoformat() if report.created_at else None,
+                "created_by_user_id": report.created_by_user_id,
+                "submitted_at": report.submitted_at.isoformat() if report.submitted_at else None,
+                "module_answers_json": report.module_answers_json,
+                "followups_text": report.followups_text,
+                "evidence_bundle_json": report.evidence_bundle_json,
+            },
+            "sections": [
+                {
+                    "section_id": s.section_id,
+                    "section_type": s.section_type,
+                    "status": s.status,
+                    "claimed_by_user_id": s.claimed_by_user_id,
+                    "claimed_at": s.claimed_at.isoformat() if s.claimed_at else None,
+                    "started_at": s.started_at.isoformat() if s.started_at else None,
+                    "submitted_at": s.submitted_at.isoformat() if s.submitted_at else None,
+                    "module_answers_json": s.module_answers_json,
+                    "followups_text": s.followups_text,
+                    "audio_refs_json": s.audio_refs_json,
+                }
+                for s in sections
+            ],
+            "as_of": datetime.now(timezone.utc).isoformat(),
+        }
 
     def _require_vc_upload_access(actor_id: str | None, tenant_id: str) -> UserContext:
         if not actor_id:
