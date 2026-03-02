@@ -1,0 +1,38 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/prd31-web-api-private-invocation",
+  "description": "Make the deployed web app able to call the private API service on Cloud Run by adding Cloud Run ID token auth (service-to-service) and separating dev JWT auth via X-Dev-Auth.",
+  "userStories": [
+    {
+      "id": "US-31-001",
+      "title": "API: accept dev JWT from X-Dev-Auth header (proxy-friendly)",
+      "description": "As the platform, I need a way for internal callers (web service) to present:\n- Cloud Run ID token in Authorization (required by Cloud Run IAM)\n- Dev JWT for app-level auth (current system)\n\nDefault decision:\n- Keep Authorization for Cloud Run IAM.\n- Accept the dev JWT from `X-Dev-Auth: Bearer <jwt>` when present, before falling back to Authorization.",
+      "acceptanceCriteria": [
+        "In `services/api/src/hospo_dash_api/auth.py`, update `require_auth()` to first read `X-Dev-Auth` header (case-insensitive retrieval via request.headers) and parse as bearer token; if present, validate that token with the existing dev JWT logic.",
+        "If `X-Dev-Auth` is absent, keep existing behavior using `Authorization`.",
+        "Add/extend unit tests in `services/api/tests/` to cover: (a) valid X-Dev-Auth works even when Authorization is something else, (b) invalid/missing X-Dev-Auth falls back to Authorization, (c) missing both fails 401.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-31-002",
+      "title": "Web server-side calls: attach Cloud Run ID token when calling private API",
+      "description": "As the deployed web app, I must be able to call a private Cloud Run API service.\n\nDefault decision:\n- In server-side code paths (Next.js server components + route handlers), generate an ID token for the API base URL using `google-auth-library`.\n- Send that ID token in `Authorization: Bearer <id_token>`.\n- Send dev JWT in `X-Dev-Auth: Bearer <dev_jwt>` (if present).\n\nThis should only activate in GCP/Cloud Run environments and when API_BASE_URL is not localhost.",
+      "acceptanceCriteria": [
+        "In `apps/web`, add dependency `google-auth-library`.",
+        "Add a small helper (e.g. `apps/web/lib/cloud-run-id-token.ts`) that returns an ID token for a given audience URL, using Application Default Credentials.",
+        "Update `apps/web/lib/dashboard.ts` fetch logic so that server-side fetches attach the Cloud Run ID token in Authorization when appropriate, and move dev JWT to X-Dev-Auth.",
+        "Update `apps/web/app/api/v1/[...path]/route.ts` proxy to do the same for upstream calls: Authorization=Cloud Run ID token, X-Dev-Auth=dev JWT (unless the request already forwarded a dev JWT header).",
+        "Do not break local dev: when running locally (no ADC / localhost base URL), behave as today (Authorization = dev JWT or none).",
+        "Add unit tests for the header-building logic in web (mock google-auth-library) so the behavior can\u2019t regress.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

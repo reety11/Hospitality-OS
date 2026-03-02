@@ -1,0 +1,50 @@
+{
+  "project": "London Pub Acquisition",
+  "branchName": "ralph/prd00-project-charter-data-contracts",
+  "description": "Meta PRD: define cross-cutting contracts and invariants for the London Pub Acquisition lead engine (personal-use). Includes stable ID strategy, signal/match taxonomies, and ranking explainability requirements so parallel PRDs stay consistent.",
+  "userStories": [
+    {
+      "id": "US-00-001",
+      "title": "Contracts module: stable IDs + shared enums for sources, signals, match methods, and target types",
+      "description": "As the lead engine, I need a single source of truth for identifiers and categorical fields (signals, match methods, target types) so ingestion/matching/ranking jobs implemented by different agents remain compatible.\n\nDefault decisions:\n- Premises IDs must be stable across runs (no random UUIDs).\n- Enums live in one module, imported everywhere.\n- This tool is personal-use lead generation; keep data contracts explicit and auditable.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/contracts.py` containing:\n  - `SOURCE_SYSTEM` constants (OSM, FHRS, LICENSING, COMPANIES_HOUSE, VOA, PLANNING)\n  - `TARGET_TYPE` constants (`recently_closed`, `operating_independent`)\n  - `MATCH_METHOD` constants (`deterministic_exact`, `deterministic_fuzzy`, `geo_distance`, `llm_tie_breaker`, `manual_override`)\n  - `SIGNAL_TYPE` constants (initial set used across PRDs; can expand later).",
+        "In `contracts.py`, implement `make_premises_id(normalized_name: str, normalized_address: str, normalized_postcode: str) -> str` using UUIDv5 with a fixed namespace UUID constant so it is deterministic and stable across machines.",
+        "Add unit tests verifying `make_premises_id` is: (a) deterministic (same inputs -> same output), (b) sensitive (small input changes -> different output), (c) handles empty/None-like inputs by normalizing to empty string (no crashes).",
+        "Document in docstrings how other jobs should populate `normalized_name/address/postcode` before calling `make_premises_id` (they should use PRD01 normalization helpers).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Keep this module dependency-light (stdlib only) so every service/job can import it without pulling in heavy packages."
+    },
+    {
+      "id": "US-00-002",
+      "title": "Data contract docs: entity model, table responsibilities, and provenance rules",
+      "description": "As the operator, I need a clear data contract so I can trust what each table means and why a pub ranked high.\n\nThis is not legal advice; it is documentation of how the system works and what metadata it stores for auditability.",
+      "acceptanceCriteria": [
+        "Add `docs/contracts/pubs_data_contract.md` describing:\n  - Core entities: premises, source records, signals, company links, companies, rankings, lead notes.\n  - Table responsibilities for the BigQuery tables created in PRD01.\n  - Provenance rules: every derived row must include `updated_at` and a `source_run_id` (or equivalent) to trace the run that produced it.\n  - Matching audit fields required when linking sources -> premises and premises -> companies: `match_method`, `match_score`, `match_explanation`.\n  - Ranking explainability fields required in `pubs_rankings`: `score_total`, `score_components` (JSON), and `top_reasons` (array or JSON).",
+        "Add `docs/contracts/pubs_id_strategy.md` specifying the stable `premises_id` strategy (UUIDv5 over normalized fields) and how to avoid ID churn.",
+        "Ensure docs are linked from the root `README.md` in this PRD pack (add links or a short reference section).",
+        "Run `make check` (or `make lint` if docs lint exists) and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Write the docs as if you will come back to this project in 6 months and need to remember why a field exists."
+    },
+    {
+      "id": "US-00-003",
+      "title": "Ranking explainability contract: standardise score components + evidence pointers",
+      "description": "As a user reviewing leads, I need every ranking score to be explainable in plain English with evidence pointers so I can quickly validate whether the pub is truly a good target.\n\nDefault decisions:\n- The system should never return a score without at least 3 concrete reasons.\n- Reasons must cite stored signals (not scraped text).\n- UI should be able to render the same explanation without re-running logic.",
+      "acceptanceCriteria": [
+        "Add `docs/contracts/pubs_scoring_explainability.md` that defines the JSON shape for `score_components` and `top_reasons`, including at least 2 worked examples (one for `recently_closed`, one for `operating_independent`).",
+        "Define a small, stable vocabulary of component keys (e.g., `closure_signals`, `recency`, `independence`, `distress`, `asset_quality`) and how each maps to signals.",
+        "Specify an `evidence` structure that references `pubs_signals.signal_id` (or composite keys if signal_id is not implemented yet) so the UI can show ‘why’.",
+        "No code changes required in this story beyond docs (PRD07 implements the ranking engine)."
+      ],
+      "priority": "P1",
+      "passes": false,
+      "notes": "This is intentionally docs-only so agents can implement ranking later without debating the output format."
+    }
+  ]
+}

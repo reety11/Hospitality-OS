@@ -1,0 +1,198 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/quality-gates",
+  "description": "Quality gates: comprehensive make check/release-check, drift tests (API\u2194dbt, env vars, terraform), smoke scripts, CI enforcement.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Create a single 'Definition of Done' document for this repo (what must pass before merge)",
+      "description": "As a layman project owner, I want one checklist that prevents repeating the same review issues.",
+      "acceptanceCriteria": [
+        "Add docs/contracts/definition_of_done.md that states: what 'major issue' means (deploy broken, tenant leak, freshness broken, CI failing, visual regression broken) and what checks must pass",
+        "Include the exact commands: make check, make release-check, make terraform-validate, make demo-smoke (if available)",
+        "No code changes required",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Make 'make check' comprehensive and deterministic",
+      "description": "As a maintainer, I want one command that catches regressions across backend, ingest, dbt, infra, and web.",
+      "acceptanceCriteria": [
+        "Root Makefile target make check runs (in this order):",
+        "  - python lint/typecheck/tests for services/api and services/ingest",
+        "  - node lint/typecheck/tests for apps/web",
+        "  - dbt parse (no warehouse required) to validate project structure",
+        "  - terraform fmt -check and terraform validate (no apply)",
+        "  - playwright tests (including visual snapshots) using mock API server",
+        "All sub-commands are pinned and documented; failures are actionable",
+        "CI uses make check",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "Ensure pytest runs both API and ingest tests (stop false-green builds)",
+      "description": "As a maintainer, I want ingestion bugs caught automatically.",
+      "acceptanceCriteria": [
+        "Update root pytest configuration OR make test target so it runs: services/api/tests and services/ingest/tests",
+        "CI make check proves both suites are executed (e.g., log output or explicit commands)",
+        "Tests pass"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Add docker build verification to release-check (API + ingest + dbt runner + web)",
+      "description": "As a product owner, I want to know containers will actually start in Cloud Run.",
+      "acceptanceCriteria": [
+        "Add make docker-build that builds Docker images for: api, ingest, dbt-runner (if present), web",
+        "Add make release-check that runs make check + make docker-build",
+        "Dockerfiles must install full dependencies (no missing module errors)",
+        "Document in docs/runbooks/release_check.md",
+        "Tests pass"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Add drift test: terraform scheduler args must not contain $(...) placeholders",
+      "description": "As a maintainer, I want to prevent Cloud Run jobs from failing due to unexpanded args.",
+      "acceptanceCriteria": [
+        "Add a test script that scans infra/terraform for strings containing '$(' and fails if found in container args/commands",
+        "Wire into make test/check",
+        "Tests pass"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Add drift test: scheduled providers must be implemented by ingest orchestrator",
+      "description": "As a maintainer, I want to prevent Scheduler from triggering providers that crash (e.g., xero not implemented).",
+      "acceptanceCriteria": [
+        "Define a single source of truth list of supported providers in services/ingest (e.g., SUPPORTED_PROVIDERS constant)",
+        "Add a test that parses terraform scheduler job config (or a small config file) and asserts all referenced providers are in SUPPORTED_PROVIDERS",
+        "Wire into make test/check",
+        "Tests pass"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Add drift test: API dashboard SQL columns must exist in dbt schema.yml for referenced models",
+      "description": "As a maintainer, I want to catch table/column mismatches (time_bucket vs bucket_start) before manual review.",
+      "acceptanceCriteria": [
+        "Add a lightweight contract file in services/api (e.g., services/api/sql_contracts.json) mapping endpoint->model->required_columns",
+        "Add a test that reads analytics/dbt schema.yml and ensures each required column is declared for that model",
+        "Contract covers at least: agg_daily_site_kpis, agg_intraday_sales_15m, agg_reservations_pacing_15m, fact_invoice",
+        "Wire into make test/check",
+        "Tests pass"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "Add drift test: env vars used by code must exist in env_contract.md",
+      "description": "As a maintainer, I want to stop environment-variable drift across services.",
+      "acceptanceCriteria": [
+        "Add a script that scans for os.getenv/process.env usages in services/api, services/ingest, apps/web and validates each key is listed in docs/contracts/env_contract.md (allowlist for standard framework vars)",
+        "Wire script into make test/check",
+        "Tests pass"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "Add dbt SQL lint/sanity checks to catch known BigQuery mistakes",
+      "description": "As a maintainer, I want to prevent reintroducing invalid bucketing SQL.",
+      "acceptanceCriteria": [
+        "Add a unit test that scans dbt SQL for known-bad patterns (e.g., datetime_trunc(..., 15), invalid date/timestamp casts) and fails",
+        "Wire into make test/check",
+        "Tests pass"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-010",
+      "title": "Fix and lock demo smoke script so it matches real API responses",
+      "description": "As a layman, I want a single script that proves the platform is working after PRDs complete.",
+      "acceptanceCriteria": [
+        "Update scripts/demo/smoke_demo.sh to call: /v1/sites, /v1/dashboard/overview, /v1/dashboard/sales/intraday, /v1/dashboard/reservations/pacing using a demo token",
+        "Script must validate non-empty results and print PASS/FAIL with clear messages",
+        "Script must not assume fields that don't exist (e.g., 'points' vs 'buckets')",
+        "Document prerequisites in docs/runbooks/demo_quickstart.md",
+        "Tests pass"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "Add CI job that runs visual regression tests (Playwright) as a required gate",
+      "description": "As a product owner, I want UI drift to be caught automatically.",
+      "acceptanceCriteria": [
+        "CI runs Playwright visual tests and fails on diffs by default",
+        "Docs/runbooks/design_qa.md explains how to update snapshots responsibly",
+        "Tests pass"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-012",
+      "title": "Add a 'self-audit' script that prints a human-readable status report",
+      "description": "As a layman, I want a single command that tells me if the platform is in a shippable state.",
+      "acceptanceCriteria": [
+        "Add scripts/qa/self_audit.py (or .sh) that checks:",
+        "  - required env vars present (by env_contract)",
+        "  - terraform validate passes",
+        "  - dbt parse passes",
+        "  - make check passes (or indicates what failed)",
+        "  - Playwright snapshots present",
+        "Script prints a short 'OK/FAIL' report with next actions",
+        "Document usage in docs/runbooks/release_check.md",
+        "Tests pass"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-013",
+      "title": "Create a final 'No Major Issues' exit checklist and enforce it via release-check",
+      "description": "As the project owner, I want confidence that the next review won't surface major blockers.",
+      "acceptanceCriteria": [
+        "Define make release-check that runs: make check + make docker-build + scripts/qa/self_audit",
+        "docs/contracts/definition_of_done.md includes the exit criteria and points to release-check",
+        "All existing tests and checks pass",
+        "Typecheck passes"
+      ],
+      "priority": 13,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

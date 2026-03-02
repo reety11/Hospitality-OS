@@ -1,15 +1,27 @@
-resource "google_bigquery_dataset" "tenant" {
-  for_each    = toset(var.tenant_slugs)
-  dataset_id  = "hospo_${each.value}"
-  location    = var.bigquery_location
-  description = "Hospo-OS dataset for tenant ${each.value}."
+locals {
+  bigquery_raw_dataset_id     = "hospo_raw"
+  bigquery_staging_dataset_id = "hospo_staging"
+  bigquery_marts_dataset_id   = "hospo_marts"
 }
 
-resource "google_bigquery_table" "virtual_controller" {
-  for_each   = local.tenant_table_pairs
-  dataset_id = google_bigquery_dataset.tenant[each.value.tenant].dataset_id
-  table_id   = each.value.table
-  schema     = file("${path.module}/schemas/${each.value.table}.json")
+resource "google_bigquery_dataset" "raw" {
+  dataset_id = local.bigquery_raw_dataset_id
+  location   = var.bigquery_location
 
-  deletion_protection = var.bigquery_table_deletion_protection
+  default_table_expiration_ms = null
 }
+
+resource "google_bigquery_dataset" "staging" {
+  dataset_id = local.bigquery_staging_dataset_id
+  location   = var.bigquery_location
+
+  default_table_expiration_ms = null
+}
+
+resource "google_bigquery_dataset" "marts" {
+  dataset_id = local.bigquery_marts_dataset_id
+  location   = var.bigquery_location
+
+  default_table_expiration_ms = null
+}
+

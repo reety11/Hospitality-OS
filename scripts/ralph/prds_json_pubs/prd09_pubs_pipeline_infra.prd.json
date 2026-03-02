@@ -1,0 +1,51 @@
+{
+  "project": "London Pub Acquisition",
+  "branchName": "ralph/prd09-pubs-pipeline-infra",
+  "description": "Wire an end-to-end pubs pipeline (ingest → canonical → company match → ranking) and schedule it on Cloud Run/Cloud Scheduler with correct env/secrets.",
+  "userStories": [
+    {
+      "id": "US-09-001",
+      "title": "Ingest orchestrator: run_pubs_pipeline entrypoint",
+      "description": "As the operator, I want a single command/job that runs the entire pubs lead-gen pipeline in the correct order.\n\nDefault decision:\n- Orchestrator runs: ensure tables → OSM ingest → FHRS ingest → licensing ingest → canonical premises → signals → company candidates → company match/enrich → rankings.\n- Each step can be toggled via env vars for debugging.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/jobs/run_pubs_pipeline.py` that executes the pipeline steps in order and logs progress clearly.",
+        "Support env vars to skip steps, e.g., `PUBS_PIPELINE_STEPS=osm,fhrs,licensing,canonical,signals,companies,ranking`.",
+        "Ensure BQ location handling is consistent (BQ_LOCATION used everywhere).",
+        "Add a `--dry-run` mode that only validates configs and prints what would run (no network/BQ writes).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Keep the orchestrator thin: call into the existing job modules created in PRD02–07."
+    },
+    {
+      "id": "US-09-002",
+      "title": "Terraform: add Cloud Run Job + Cloud Scheduler trigger for pubs pipeline",
+      "description": "As the operator, I need the pubs pipeline to run on a schedule without manual intervention.\n\nDefault decision:\n- Create a dedicated Cloud Run Job (not a service) for the pubs pipeline.\n- Trigger daily via Cloud Scheduler using the scheduler service account pattern already used in the repo.",
+      "acceptanceCriteria": [
+        "In `infra/terraform/`, add Terraform for a new Cloud Run Job (e.g., `cloud_run_pubs_pipeline_job.tf`) that runs the ingest container with entrypoint `python -m ingest.pubs.jobs.run_pubs_pipeline`.",
+        "Wire required env vars: `BQ_PROJECT`, `BQ_DATASET`, `BQ_LOCATION`, plus any new pubs-specific vars (e.g., `LICENSING_SOURCES`).",
+        "Wire secrets via Secret Manager for: `COMPANIES_HOUSE_API_KEY` and (optional) any LLM keys, without hardcoding values.",
+        "Add a Cloud Scheduler job (e.g., `cloud_scheduler_pubs_pipeline.tf`) that triggers the Cloud Run Job using the scheduler service account and correct OAuth token wiring (consistent with existing infra conventions).",
+        "Update `infra/terraform/README.md` with how to enable/disable the schedule and how to run the job manually.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P1",
+      "passes": false,
+      "notes": "If the repo already has an ingest job Terraform file, prefer adding a second job rather than overloading the existing one."
+    },
+    {
+      "id": "US-09-003",
+      "title": "Operator docs: local runbook + troubleshooting",
+      "description": "As a non-technical operator, I need a simple runbook for running the pubs pipeline locally and troubleshooting common failures (Overpass timeouts, FHRS pagination, borough CSV schema drift, Companies House rate limits).",
+      "acceptanceCriteria": [
+        "Add `docs/runbooks/pubs_pipeline.md` covering: (a) local run, (b) required env vars, (c) how to run individual steps, (d) common errors and fixes.",
+        "Include a short section explaining how to update borough licensing configs/mappings when a CSV schema changes.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P2",
+      "passes": false,
+      "notes": "Keep it short and practical."
+    }
+  ]
+}

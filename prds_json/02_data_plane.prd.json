@@ -1,0 +1,334 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/data-plane",
+  "description": "Data plane: ingestion framework, raw capture, BigQuery raw tables, dbt staging+marts, and live-ish aggregates for sales/covers.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Define warehouse and ingestion contracts (canonical schemas) in docs",
+      "description": "As a team, we need an explicit canonical data model so that connectors, dbt, and APIs align.",
+      "acceptanceCriteria": [
+        "docs/contracts/warehouse_model.md defines canonical marts tables for: fact_sales, fact_sales_item, fact_reservation, fact_invoice, dim_site, dim_menu_item",
+        "Each table definition includes: grain, primary key, required columns, and partitioning strategy",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Scaffold services/ingest Python project with CLI entrypoint",
+      "description": "As a developer, I want a dedicated ingestion service so that ETL logic is isolated from the API.",
+      "acceptanceCriteria": [
+        "services/ingest contains a runnable Python module with a CLI (e.g., python -m ingest ... or a console script)",
+        "CLI supports --provider (toast|opentable|xero) and --site-id and --start-date/--end-date arguments (even if some providers are stubbed)",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "Add BigQuery client wrapper with dataset/table helpers",
+      "description": "As a developer, I want a thin wrapper so that load jobs and queries are consistent and testable.",
+      "acceptanceCriteria": [
+        "services/ingest includes a BigQuery client helper that reads project+dataset names from env",
+        "Helper supports creating datasets/tables if missing (idempotent) OR documents that Terraform creates them",
+        "Unit tests mock the BigQuery client and validate table creation calls",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Add GCS raw extract writer with local fallback",
+      "description": "As a platform, I want to store raw vendor payloads for audit and reprocessing.",
+      "acceptanceCriteria": [
+        "services/ingest can write raw JSON extracts to GCS bucket path: gs://<bucket>/raw/<provider>/<site_id>/<yyyy-mm-dd>/<timestamp>.json",
+        "If RAW_BUCKET is not set, the writer falls back to writing under local ./data/raw/ for dev",
+        "Unit tests cover path generation",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Implement ingestion run tracking against Postgres sync_runs",
+      "description": "As an operator, I want to see what ran, what failed, and why.",
+      "acceptanceCriteria": [
+        "services/ingest creates a sync_runs row at start and updates status to success|failed at end",
+        "On failure, error_summary is populated with the exception message (truncated safely)",
+        "Unit tests validate status transitions",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Define connector interface and standard pagination/watermark helpers",
+      "description": "As a developer, I want all connectors to behave similarly so that scheduling and backfills are predictable.",
+      "acceptanceCriteria": [
+        "services/ingest defines a BaseConnector interface with methods: fetch_sales, fetch_reservations, fetch_finance (methods can raise NotImplementedError per provider)",
+        "A standard 'watermark' concept is implemented (date-based for now) with JSON-serializable state",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Implement Toast connector in fixture mode (sales checks + line items)",
+      "description": "As a developer, I want Toast ingestion to work without credentials using stored fixture payloads.",
+      "acceptanceCriteria": [
+        "services/ingest/providers/toast reads fixture JSON files from services/ingest/fixtures/toast/ and parses them",
+        "Parsed output includes: check_id, opened_at, closed_at, gross_sales, net_sales, tax, tip, service_charge, and line items with menu_item_name, qty, price",
+        "Unit tests parse at least one fixture file successfully",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "Implement OpenTable connector in fixture mode (bookings)",
+      "description": "As a developer, I want reservation ingestion to work without credentials using fixtures.",
+      "acceptanceCriteria": [
+        "services/ingest/providers/opentable reads fixture JSON files from services/ingest/fixtures/opentable/ and parses them",
+        "Parsed output includes: reservation_id, booked_at, scheduled_at, party_size, status (booked|cancelled|seated|completed), and optional guest identifiers",
+        "Unit tests parse at least one fixture file successfully",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "Implement Xero client wrapper with OAuth token injection (no UI yet)",
+      "description": "As a developer, I want to call Xero APIs using stored tokens so that finance ingestion can run.",
+      "acceptanceCriteria": [
+        "services/ingest/providers/xero includes an API client that reads access token + tenant id from env (temporary) and can call at least one endpoint (e.g., GET invoices)",
+        "HTTP calls are wrapped so they can be mocked in tests",
+        "Unit tests mock HTTP and validate request URL + headers",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-010",
+      "title": "Create BigQuery raw tables for Toast, OpenTable, Xero (schemas)",
+      "description": "As a data platform, I need raw tables so that staged transforms have stable inputs.",
+      "acceptanceCriteria": [
+        "Raw tables exist (created by code or documented as Terraform): raw.toast_checks, raw.toast_line_items, raw.opentable_reservations, raw.xero_invoices",
+        "Tables are partitioned by ingestion_date (or event_date) and clustered by site_id",
+        "Typecheck passes"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "Load Toast fixture data into BigQuery raw tables (dev seed)",
+      "description": "As a developer, I want to populate the warehouse so the dashboard can be built without vendor creds.",
+      "acceptanceCriteria": [
+        "A make target (e.g., make seed-demo-data) loads Toast fixture data into raw.toast_* tables",
+        "After seeding, a BigQuery query in docs demonstrates rows exist for at least one date",
+        "Typecheck passes"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-012",
+      "title": "Load OpenTable fixture data into BigQuery raw tables (dev seed)",
+      "description": "As a developer, I want bookings data in BigQuery to build pacing dashboards.",
+      "acceptanceCriteria": [
+        "make seed-demo-data also loads OpenTable fixtures into raw.opentable_reservations",
+        "A documented query shows at least one day's reservations after seeding",
+        "Typecheck passes"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-013",
+      "title": "Scaffold dbt project for BigQuery transforms",
+      "description": "As a data platform, I want SQL transforms with tests and incremental models.",
+      "acceptanceCriteria": [
+        "analytics/dbt is a valid dbt project configured for BigQuery",
+        "dbt can run locally using env vars for GCP project/dataset (documented in README)",
+        "Typecheck passes"
+      ],
+      "priority": 13,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-014",
+      "title": "Add dbt staging models for Toast sales (checks + line items)",
+      "description": "As a product, we need normalized sales facts to power KPIs.",
+      "acceptanceCriteria": [
+        "dbt staging models transform raw.toast_* into staging.toast_checks and staging.toast_line_items with consistent types and timestamps",
+        "Models are incremental and partition-aware where appropriate",
+        "dbt tests enforce not-null on check_id and uniqueness where applicable",
+        "Typecheck passes"
+      ],
+      "priority": 14,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-015",
+      "title": "Add dbt staging model for OpenTable reservations",
+      "description": "As a product, we need normalized reservations to power pacing KPIs.",
+      "acceptanceCriteria": [
+        "dbt staging model transforms raw.opentable_reservations into staging.opentable_reservations with consistent timestamp fields",
+        "dbt tests enforce not-null on reservation_id and scheduled_at",
+        "Typecheck passes"
+      ],
+      "priority": 15,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-016",
+      "title": "Add dbt staging model for Xero invoices (stub-friendly)",
+      "description": "As a product, we need normalized AP/AR invoices for finance dashboards.",
+      "acceptanceCriteria": [
+        "dbt staging model transforms raw.xero_invoices into staging.xero_invoices with consistent currency and due date fields",
+        "Model can run even if raw.xero_invoices is empty (no failures)",
+        "Typecheck passes"
+      ],
+      "priority": 16,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-017",
+      "title": "Create dbt marts: fact_sales and fact_sales_item",
+      "description": "As a product, we want a canonical sales model independent of POS vendor.",
+      "acceptanceCriteria": [
+        "marts.fact_sales exists with grain = one check/receipt",
+        "marts.fact_sales_item exists with grain = one sold line item per check",
+        "Both marts include tenant_id and site_id columns for filtering and isolation",
+        "Typecheck passes"
+      ],
+      "priority": 17,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-018",
+      "title": "Create dbt marts: fact_reservation",
+      "description": "As a product, we want a canonical reservation model independent of reservations vendor.",
+      "acceptanceCriteria": [
+        "marts.fact_reservation exists with grain = one reservation/booking",
+        "Includes tenant_id, site_id, scheduled_at, booked_at, party_size, status",
+        "Typecheck passes"
+      ],
+      "priority": 18,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-019",
+      "title": "Create dbt marts: fact_invoice",
+      "description": "As a product, we want canonical invoice data for AP dashboards.",
+      "acceptanceCriteria": [
+        "marts.fact_invoice exists with grain = one invoice",
+        "Includes tenant_id, site_id (if mapping exists; otherwise site_id nullable), contact_name, total, due_date, status",
+        "Typecheck passes"
+      ],
+      "priority": 19,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-020",
+      "title": "Create dbt aggregate: agg_daily_site_kpis (sales + covers)",
+      "description": "As a product, we want a fast table for the dashboard overview page.",
+      "acceptanceCriteria": [
+        "marts.agg_daily_site_kpis exists with one row per site per day",
+        "Includes: gross_sales, net_sales, total_checks, booked_covers, cancellations, no_shows (if available), avg_check_value",
+        "Table is partitioned by business_date and clustered by site_id",
+        "Typecheck passes"
+      ],
+      "priority": 20,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-021",
+      "title": "Create dbt aggregate: agg_intraday_sales_15m for live-ish dashboards",
+      "description": "As a product, we want fast intraday charts without querying raw data.",
+      "acceptanceCriteria": [
+        "marts.agg_intraday_sales_15m exists with one row per site per 15-minute bucket for the current day (and optionally yesterday)",
+        "Includes: net_sales, checks_count, cumulative_net_sales",
+        "Typecheck passes"
+      ],
+      "priority": 21,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-022",
+      "title": "Create dbt aggregate: agg_reservations_pacing_15m",
+      "description": "As a product, we want to evaluate reservation pacing and kitchen pressure.",
+      "acceptanceCriteria": [
+        "marts.agg_reservations_pacing_15m exists with one row per site per 15-minute bucket",
+        "Includes: booked_covers, cumulative_booked_covers, seated_covers (if available), and an optional pacing_index field (documented formula)",
+        "Typecheck passes"
+      ],
+      "priority": 22,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-023",
+      "title": "Add dbt test suite and make target for dbt build",
+      "description": "As a maintainer, I want data-quality checks to fail fast.",
+      "acceptanceCriteria": [
+        "A make target (e.g., make dbt-build) runs dbt build for staging + marts",
+        "dbt tests cover uniqueness + not-null on key IDs across marts tables",
+        "Typecheck passes"
+      ],
+      "priority": 23,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-024",
+      "title": "Add ingest job modes: frequent refresh vs nightly backfill windows",
+      "description": "As an operator, I want cost-effective freshness without constantly reprocessing history.",
+      "acceptanceCriteria": [
+        "Ingest CLI supports a 'mode' flag: frequent (today only) and nightly (backfill last N days)",
+        "Default backfill windows are documented: POS/reservations=7 days, finance=30 days",
+        "Typecheck passes"
+      ],
+      "priority": 24,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

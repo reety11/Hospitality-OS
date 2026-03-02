@@ -1,60 +1,44 @@
-# Hospo-OS Core Pack v2
+# HospoDash V2 (Clean Repo)
 
-This folder is the **canonical context pack** to start a new chat per agent without losing system-wide coherence.
+Clean rebuild of HospoDash V2 using the Ralph loop pattern.
 
-## What this pack is for
+## Repo layout
 
-- You can start a new ChatGPT chat per agent (Margin Guardian, Virtual Controller, YRO, etc.).
-- In every chat, **upload this pack** and treat `docs/` as the source of truth.
-- The assistant should create/modify PRDs and code that conform to these docs.
+This monorepo is organized by product surface and service:
 
-## Document precedence (resolve conflicts)
+- `apps/web/` — Next.js web app (shell)
+- `services/api/` — FastAPI API service (shell)
+- `services/ingest/` — ingestion workers/services (shell)
+- `analytics/dbt/` — dbt project for transforms (shell)
+- `infra/terraform/` — Terraform infrastructure (shell)
+- `docs/` — specs and contracts
+- `scripts/` — automation, including Ralph loop runner
 
-1. `docs/decisions_log.md` (most authoritative — append-only)
-2. `docs/system_contracts.md` (schemas for Insight/Task/Evidence/Alert, orchestration envelopes)
-3. `docs/agent_registry.yaml` (what agents exist and what they do)
-4. `docs/security_privacy.md` (GDPR boundaries, PII rules)
-5. `docs/notifications_policy.md` (how/when to alert)
-6. `docs/rbac_matrix.md` (who can see/approve what)
-7. `docs/system_plan.md` and `docs/tech_stack.md` (narrative + platform blueprint)
-8. `docs/OPERATOR_GOLDEN_RULES.md` and `docs/GOLDEN_SCENARIOS.md` (operator heuristics + acceptance scenarios)
-9. `docs/onboarding_checklist.md` (what to collect per client)
+Most folders start as scaffolds and will be filled in by PRD stories.
 
-If two documents disagree, follow the higher-precedence document and create a new decision entry if needed.
+## Development
 
-## Where PRDs should live
+- Primary quality gate: `make check`
+- (When present) local dev: `make dev-api`, `make dev-web`
 
-- `/prds/prd_<agent>.json` per agent
-- One shared platform PRD if needed (connectors, canonical model, shared services)
+## dbt (analytics)
 
-Each agent PRD MUST:
-- reference these docs explicitly in its "Context files to read"
-- include a **Trigger Matrix** (events + schedules)
-- include an **Alert Policy** aligned with `notifications_policy.md`
-- include RBAC + approval steps aligned with `rbac_matrix.md` and `system_contracts.md`
-- include tests/fixtures for golden scenarios
+The dbt project lives in `analytics/dbt`.
 
-## Starting a new chat
+To run locally:
 
-Use `docs/new_chat_starter.md` and paste it into a new ChatGPT chat along with this zip.
+1) Install dbt dependencies (included in `requirements-dev.txt`):
 
----
+   - `python3 -m pip install -r requirements-dev.txt`
 
-## Addendum (2026-01-12) — Standard deliverables for every agent (way forward)
+2) Export environment variables:
 
-Per decisions **D-030** and **D-031**, going forward every agent build should produce:
+   - `export GCP_PROJECT=...`
+   - `export BQ_DATASET=...`
+   - `export GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json`
+   - Optional: `export BQ_LOCATION=US`
 
-- **PRD Spec (implementation contract):** `prds/prd_<agent_id>_vX.Y.json` (+ optional pointer `prds/prd_<agent_id>.json`)
-- **Build Plan (executable story map):** `build_plans/build_plan_<agent_id>_vX.Y.json`
-- **Ralph PRD (Ralph loops input):** `ralph/prd_<agent_id>_vX.Y.json`
+3) Run dbt from within the project:
 
-Also:
-- Treat numeric “golden rule” defaults as **configuration schemas**:
-  - `docs/schemas/tenant_config.schema.json`
-  - `docs/schemas/site_config.schema.json`
-- `PRDs/` is legacy and should not receive new work.
-- See `docs/AGENT_DELIVERY_STANDARD.md` for the full standard.
-
-
-## Latest Codex runbook
-- `docs/CODEX_EXECUTION_RUNBOOK_v0_1_4_TELEGRAM_FIRST.md`
+   - `cd analytics/dbt && dbt debug --profiles-dir .`
+   - `cd analytics/dbt && dbt run --profiles-dir .`

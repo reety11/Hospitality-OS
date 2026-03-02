@@ -1,0 +1,50 @@
+{
+  "project": "London Pub Acquisition",
+  "branchName": "ralph/prd04-ingest-licensing-registers",
+  "description": "Ingest London borough premises licence register data (public register / open data) into a normalized BigQuery raw table for operator identification and matching.",
+  "userStories": [
+    {
+      "id": "US-04-001",
+      "title": "Licensing ingest framework: config-driven CSV/HTTP ingestion + normalization",
+      "description": "As the ingest pipeline, I need a scalable way to ingest premises licence register data from multiple London boroughs.\n\nDefault decision:\n- Use a config-driven approach (YAML/JSON) where each borough source defines: download URL, file type, column mapping, and light transformations.\n- Normalize into one BigQuery table `pubs_raw_licences` with consistent fields (premises name/address/postcode, licence holder, status, licence ref, last updated).\n- Keep original row payload in a JSON column for audit/debug.",
+      "acceptanceCriteria": [
+        "Create `services/ingest/src/ingest/pubs/licensing/` module with: (a) `source_config.py` to load/validate configs, (b) `csv_ingest.py` to download + parse CSV, (c) `normalize.py` to map borough-specific columns into a normalized record.",
+        "Add config file `services/ingest/src/ingest/pubs/config/licensing_sources.yaml` (or .json) that supports defining multiple borough sources.",
+        "Define and document a normalized schema for `pubs_raw_licences` including: `licensing_authority`, `premises_name`, `address_full`, `postcode`, `licence_holder_name`, `licence_status`, `licence_ref` (nullable), `source_url`, `row_hash`, `raw_row_json`, `ingested_at`, `source_run_id`.",
+        "Add unit tests that load a small fixture CSV and verify normalized outputs are correct (no live network calls).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Do not over-engineer scraping. Start with CSV-based sources; add HTML scraping later only if needed."
+    },
+    {
+      "id": "US-04-002",
+      "title": "Licensing ingest job: load multiple borough sources into BigQuery pubs_raw_licences",
+      "description": "As the operator, I need a runnable job that ingests licensing data for the configured borough sources and upserts to BigQuery so matching can start.\n\nDefault decision:\n- Key records by (licensing_authority, licence_ref) when available; otherwise use a stable `row_hash` based on normalized name+address+holder.",
+      "acceptanceCriteria": [
+        "Add `services/ingest/src/ingest/pubs/jobs/ingest_licensing_registers.py` that: (a) calls `ensure_pubs_tables`, (b) loads configs, (c) downloads+parses each source, (d) upserts into `pubs_raw_licences`.",
+        "Ensure BigQuery location is respected via BQ_LOCATION.",
+        "Include CLI options or env vars to run a subset: e.g., `LICENSING_SOURCES=camden,ealing`.",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P0",
+      "passes": false,
+      "notes": "Keep the job resilient: one borough failing should not fail the whole run (log and continue), unless configured as strict."
+    },
+    {
+      "id": "US-04-003",
+      "title": "Seed configs: add at least 3 London borough licence sources",
+      "description": "As the operator, I want at least a few boroughs configured end-to-end so we can validate the workflow before scaling to all boroughs.\n\nDefault decision:\n- Add 3+ boroughs that publish registers as CSV or easily downloadable tabular data.",
+      "acceptanceCriteria": [
+        "Populate `licensing_sources.yaml` with at least 3 borough sources (name + URL + column mapping + any transforms).",
+        "Add fixture CSV files under `services/ingest/src/ingest/pubs/licensing/fixtures/` that mirror each borough’s schema for unit testing.",
+        "Document in `docs/contracts/pubs_lead_engine.md` how to add a new borough source (copy config stanza + add mapping + add fixture).",
+        "Run `make check` and ensure it passes."
+      ],
+      "priority": "P1",
+      "passes": false,
+      "notes": "If a borough source requires JavaScript-heavy scraping or authentication, skip it for now and choose another borough."
+    }
+  ]
+}

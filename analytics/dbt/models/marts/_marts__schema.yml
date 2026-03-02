@@ -1,0 +1,131 @@
+version: 2
+
+models:
+  - name: fact_sales
+    description: "Canonical sales fact. Grain = one check/receipt (sale)."
+    columns:
+      - name: tenant_id
+        tests:
+          - not_null
+      - name: site_id
+        tests:
+          - not_null
+      - name: sale_id
+        description: "Vendor-independent identifier for a sale/check. For Toast, this is check_id."
+        tests:
+          - not_null
+          - unique
+      - name: business_date
+        tests:
+          - not_null
+
+  - name: fact_sales_item
+    description: "Canonical sales line-item fact. Grain = one sold line item per sale."
+    columns:
+      - name: tenant_id
+        tests:
+          - not_null
+      - name: site_id
+        tests:
+          - not_null
+      - name: sale_id
+        tests:
+          - not_null
+      - name: sale_item_id
+        description: "Vendor-independent identifier for a sale line item. For Toast, this is line_item_id."
+        tests:
+          - not_null
+          - unique
+      - name: business_date
+        tests:
+          - not_null
+
+  - name: fact_reservation
+    description: "Canonical reservation fact. Grain = one reservation/booking."
+    columns:
+      - name: tenant_id
+        tests:
+          - not_null
+      - name: site_id
+        tests:
+          - not_null
+      - name: reservation_id
+        tests:
+          - not_null
+          - unique
+      - name: scheduled_at
+        tests:
+          - not_null
+
+  - name: fact_invoice
+    description: "Canonical invoice fact. Grain = one invoice."
+    columns:
+      - name: tenant_id
+        tests:
+          - not_null
+      - name: invoice_id
+        tests:
+          - not_null
+          - unique
+      - name: contact_name
+        tests:
+          - not_null
+      - name: total
+        tests:
+          - not_null
+      - name: due_date
+        tests:
+          - not_null
+      - name: status
+        tests:
+          - not_null
+  - name: agg_daily_site_kpis
+    description: Daily site KPIs (sales + covers) at grain one row per site per day.
+    columns:
+      - name: tenant_id
+        tests:
+          - not_null
+      - name: site_id
+        tests:
+          - not_null
+      - name: business_date
+        tests:
+          - not_null
+
+  - name: agg_intraday_sales_15m
+    description: Intraday sales (15-minute buckets) for live-ish dashboards.
+    columns:
+      - name: tenant_id
+        tests:
+          - not_null
+      - name: site_id
+        tests:
+          - not_null
+      - name: business_date
+        tests:
+          - not_null
+      - name: bucket_start
+        tests:
+          - not_null
+
+  - name: agg_reservations_pacing_15m
+    description: Reservation pacing (15-minute buckets) for kitchens and ops.
+    columns:
+      - name: tenant_id
+        tests:
+          - not_null
+      - name: site_id
+        tests:
+          - not_null
+      - name: business_date
+        tests:
+          - not_null
+      - name: bucket_start
+        tests:
+          - not_null
+
+      - name: pacing_id
+        description: "Deterministic unique id for (tenant_id, site_id, bucket_start)."
+        tests:
+          - not_null
+          - unique

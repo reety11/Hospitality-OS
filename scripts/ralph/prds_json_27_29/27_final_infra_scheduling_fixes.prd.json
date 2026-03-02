@@ -1,0 +1,82 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/final-infra-scheduling-fixes",
+  "description": "Fix Cloud Scheduler auth, Cloud Run VPC egress, BigQuery location consistency, and runbook drift so a layman can deploy and scheduled jobs actually run.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Cloud Scheduler: make scheduled Cloud Run Job invocations actually authenticate (TokenCreator + least-privilege SA)",
+      "description": "As an operator, I need scheduler jobs to run reliably without manual IAM tweaks.",
+      "acceptanceCriteria": [
+        "Terraform: Update infra/terraform/cloud_scheduler.tf so oauth_token uses google_service_account.scheduler.email (not the deploy SA).",
+        "Terraform: Add IAM binding granting roles/iam.serviceAccountTokenCreator on the scheduler service account to the Cloud Scheduler service agent.",
+        "Cloud Scheduler service agent email must be computed from the project number (data.google_project.current.number) as: service-${PROJECT_NUMBER}@gcp-sa-cloudscheduler.iam.gserviceaccount.com",
+        "Terraform: Ensure scheduler SA has permissions to run Cloud Run Jobs (roles/run.invoker on both dbt jobs + ingest job). If already present, keep; do not over-broaden.",
+        "Update services/api/tests/test_terraform_dbt_job_schedule.py to assert scheduler jobs use google_service_account.scheduler.email (not deploy).",
+        "Add a new API test: services/api/tests/test_terraform_cloudscheduler_token_creator.py that asserts a roles/iam.serviceAccountTokenCreator binding exists for the Cloud Scheduler service agent on the scheduler SA.",
+        "Update docs/runbooks/gcp_ops.md with a 'Verify schedules work' section using: gcloud run jobs executions list ... and gcloud scheduler jobs run ...",
+        "All tests pass."
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "This prevents silent failures where jobs never run because Cloud Scheduler cannot mint the OAuth token."
+    },
+    {
+      "id": "US-002",
+      "title": "Cloud Run VPC egress: switch to PRIVATE_RANGES_ONLY so ingest can call external vendor APIs without needing Cloud NAT",
+      "description": "As a platform owner, I need Cloud Run to reach Cloud SQL private IP and also reach the internet (Xero/Toast/OpenTable APIs).",
+      "acceptanceCriteria": [
+        "Terraform: In infra/terraform/cloud_run_api.tf and infra/terraform/cloud_run_ingest_job.tf set vpc_access.egress = \"PRIVATE_RANGES_ONLY\" (not ALL_TRAFFIC).",
+        "Do not add Cloud NAT in this story (we are explicitly choosing PRIVATE_RANGES_ONLY as the default).",
+        "Update services/api/tests/test_terraform_vpc_connector_attachment.py to assert PRIVATE_RANGES_ONLY for API + ingest.",
+        "Update docs/spec/03_GCP_Architecture.md and/or docs/spec/04_Security_Model.md to explicitly explain why PRIVATE_RANGES_ONLY is chosen (external API access + simpler ops).",
+        "Runbook docs/runbooks/gcp_deploy_dev.md must not mention Cloud NAT as required for basic operation.",
+        "All tests pass."
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "With ALL_TRAFFIC and no Cloud NAT, external HTTPS calls from ingest will fail in GCP."
+    },
+    {
+      "id": "US-003",
+      "title": "Terraform: wire BQ_DATASET_RAW into the API service for freshness fallback metadata",
+      "description": "As a dashboard user, I want the UI to show when data was last ingested (freshness) without guessing.",
+      "acceptanceCriteria": [
+        "Terraform: In infra/terraform/cloud_run_api.tf add env var BQ_DATASET_RAW with value google_bigquery_dataset.raw.dataset_id.",
+        "Update docs/contracts/env_contract.md to mark BQ_DATASET_RAW as used by API (optional but recommended) for freshness fallback.",
+        "Add/update an API terraform test asserting BQ_DATASET_RAW env is present in cloud_run_api.tf (new file services/api/tests/test_terraform_api_env_raw_dataset.py).",
+        "All tests pass."
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "API code already has a fallback query path that needs this env var. Without it, last_updated_utc will always be null."
+    },
+    {
+      "id": "US-004",
+      "title": "Terraform: enforce BigQuery location consistency (avoid bq_location vs bigquery_location drift)",
+      "description": "As an operator, I need one source of truth for BigQuery location so jobs don't fail due to mismatched locations.",
+      "acceptanceCriteria": [
+        "Terraform: Add validation so var.bq_location must equal var.bigquery_location (or remove one variable entirely and update all references + tests).",
+        "Pick a single canonical variable name and document it in infra/terraform/README.md.",
+        "Update any tests that look for the old variable name to match the new canonical approach.",
+        "All tests pass."
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Right now datasets use var.bq_location but runtime env uses var.bigquery_location; if a user overrides one, the system breaks."
+    },
+    {
+      "id": "US-005",
+      "title": "Docs/runbooks: remove drift and ensure job names match Terraform resources",
+      "description": "As a layman, I need copy-pasteable commands that work (no stale job names).",
+      "acceptanceCriteria": [
+        "Update docs/runbooks/gcp_deploy_dev.md to use correct Cloud Run Job names: hospo-dbt-intraday-${environment} and hospo-dbt-nightly-${environment} (no hospo-dbt-build).",
+        "Add a test (services/api/tests/test_runbook_gcp_deploy_dev_names.py) that fails if gcp_deploy_dev.md contains the string 'hospo-dbt-build' or refers to non-existent job names.",
+        "All tests pass."
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}

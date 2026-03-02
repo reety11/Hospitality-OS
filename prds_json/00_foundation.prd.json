@@ -1,0 +1,281 @@
+{
+  "project": "Hospo Dash",
+  "branchName": "ralph/foundation",
+  "description": "Foundation: monorepo scaffold, contracts, CI, minimal API+web shells, and tenant metadata DB.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Create monorepo skeleton and top-level README",
+      "description": "As a developer, I want a clear repository structure so that services and apps stay organized.",
+      "acceptanceCriteria": [
+        "Repo contains /apps/web, /services/api, /services/ingest, /analytics/dbt, /infra/terraform, /docs, /scripts",
+        "Root README.md explains the repo structure and how to run local dev at a high level",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Add baseline repo hygiene files (.gitignore, .editorconfig, formatting configs)",
+      "description": "As a developer, I want consistent formatting and ignored files so that diffs stay clean.",
+      "acceptanceCriteria": [
+        "Root .gitignore covers Python, Node, macOS, Terraform, and build artifacts",
+        "Root .editorconfig exists and enforces LF, UTF-8, final newline, and 2-space indent for .ts/.tsx/.md",
+        "Prettier config exists for the web app",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "Add architecture decision record and non-negotiable contracts doc",
+      "description": "As a maintainer, I want written down defaults so that future work doesn't drift.",
+      "acceptanceCriteria": [
+        "docs/decisions/000_architecture.md exists and states the chosen cloud (GCP), warehouse (BigQuery), compute (Cloud Run), DB (Postgres), frontend (Next.js), backend (FastAPI), transforms (dbt), secrets (Secret Manager)",
+        "docs/contracts/README.md exists and lists what files are treated as contracts and must not be changed without a new PRD story",
+        "Typecheck passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Add AGENTS.md with Codex/Ralph working rules",
+      "description": "As the product owner, I want agents to follow strict rules so that output is predictable and safe.",
+      "acceptanceCriteria": [
+        "AGENTS.md exists at repo root with rules: do one task at a time, never change contract docs without explicit story, always run make check before marking complete, write tests for logic",
+        "AGENTS.md includes how to run local dev and the canonical commands to use (make check, make test)",
+        "Typecheck passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Add root Makefile with standard dev commands",
+      "description": "As a developer, I want one set of commands so that checks are consistent across machines.",
+      "acceptanceCriteria": [
+        "Root Makefile provides: make bootstrap, make fmt, make lint, make typecheck, make test, make check, make dev-api, make dev-web",
+        "make check runs lint + typecheck + test and exits non-zero on failure",
+        "Typecheck passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Scaffold FastAPI service with health endpoint and tests",
+      "description": "As a developer, I want a running API skeleton so that we can add endpoints iteratively.",
+      "acceptanceCriteria": [
+        "services/api contains a minimal FastAPI app with GET /health returning 200 and JSON {\"status\":\"ok\"}",
+        "services/api has pytest tests that exercise GET /health",
+        "API can be started locally via make dev-api (documented in README)",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Add API service linting and typechecking (ruff + mypy)",
+      "description": "As a maintainer, I want automated checks so that code quality stays high.",
+      "acceptanceCriteria": [
+        "services/api includes ruff configuration and passes ruff check",
+        "services/api includes mypy configuration and passes mypy",
+        "Root make lint and make typecheck include the API checks",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "Add API Dockerfile and local container run instructions",
+      "description": "As an operator, I want the API containerized so that it can deploy to Cloud Run.",
+      "acceptanceCriteria": [
+        "services/api/Dockerfile exists and builds a runnable image",
+        "docs/runbooks/local_dev.md explains how to build and run the API container locally",
+        "Typecheck passes"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "Scaffold Next.js web app with basic layout and placeholder dashboard page",
+      "description": "As a user, I want a working web shell so that we can iterate on dashboard pages.",
+      "acceptanceCriteria": [
+        "apps/web is a Next.js TypeScript app that runs locally via make dev-web",
+        "Web app has a simple layout with a left nav and a main content area",
+        "A placeholder /dashboard page renders without errors",
+        "Typecheck passes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-010",
+      "title": "Add web linting and typechecking (eslint + tsc) wired into make check",
+      "description": "As a maintainer, I want web quality gates so that UI changes don't break builds.",
+      "acceptanceCriteria": [
+        "apps/web has eslint configured and passes eslint",
+        "apps/web passes TypeScript typecheck",
+        "Root make lint and make typecheck include the web checks",
+        "Typecheck passes"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "Add web Dockerfile suitable for Cloud Run",
+      "description": "As an operator, I want the web app containerized so that it can deploy predictably.",
+      "acceptanceCriteria": [
+        "apps/web/Dockerfile exists and builds a runnable image that serves the web app",
+        "docs/runbooks/local_dev.md includes steps to build and run the web container",
+        "Typecheck passes"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-012",
+      "title": "Add local docker-compose for Postgres and create API DB connection config",
+      "description": "As a developer, I want a local database so that we can build multi-tenant features.",
+      "acceptanceCriteria": [
+        "docker-compose.yml brings up a local Postgres instance",
+        "API reads DATABASE_URL from env and can connect to local Postgres",
+        "Typecheck passes"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-013",
+      "title": "Add Alembic migration framework for API database",
+      "description": "As a developer, I want migrations so that schema changes are repeatable.",
+      "acceptanceCriteria": [
+        "services/api includes Alembic configured to run against DATABASE_URL",
+        "A 'make db-migrate' command (or equivalent) runs migrations locally",
+        "Typecheck passes"
+      ],
+      "priority": 13,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-014",
+      "title": "Create initial DB schema: tenants, sites, users, memberships",
+      "description": "As a platform, I need core multi-tenant entities so that access can be scoped securely.",
+      "acceptanceCriteria": [
+        "An Alembic migration creates tables: tenants, sites, users, memberships",
+        "Each table includes created_at and updated_at timestamps",
+        "Primary keys are UUIDs",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 14,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-015",
+      "title": "Create initial DB schema: integrations and sync runs",
+      "description": "As a platform, I need to track external connections and ingestion runs.",
+      "acceptanceCriteria": [
+        "An Alembic migration creates tables: integrations, integration_accounts, sync_runs",
+        "Integrations are scoped to site_id and include provider enum (toast, opentable, xero)",
+        "sync_runs records started_at, finished_at, status, and error_summary",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 15,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-016",
+      "title": "Add API auth middleware with dev JWT mode",
+      "description": "As a developer, I want authentication enforced so that multi-tenant data is protected.",
+      "acceptanceCriteria": [
+        "API rejects requests to /v1/* without Authorization: Bearer <token> (except /health)",
+        "In DEV mode, tokens are validated using a shared secret (DEV_JWT_SECRET) and include claims: user_id, tenant_id",
+        "Unit tests cover allowed/denied cases",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 16,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-017",
+      "title": "Add API endpoints for tenant-scoped metadata: /v1/me and /v1/sites",
+      "description": "As a logged-in user, I want to see which sites I can access.",
+      "acceptanceCriteria": [
+        "GET /v1/me returns the authenticated user's profile and tenant_id",
+        "GET /v1/sites returns only sites belonging to the token's tenant_id",
+        "Unit tests confirm tenant isolation behavior",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 17,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-018",
+      "title": "Add OpenAPI docs and version endpoint",
+      "description": "As a developer, I want discoverable API contracts so that frontend work can proceed safely.",
+      "acceptanceCriteria": [
+        "GET /v1/version returns git_sha and build_time fields",
+        "OpenAPI schema is available at /docs and includes /v1 endpoints",
+        "Typecheck passes"
+      ],
+      "priority": 18,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-019",
+      "title": "Add GitHub Actions CI workflow running make check",
+      "description": "As a maintainer, I want CI to block broken code from merging.",
+      "acceptanceCriteria": [
+        ".github/workflows/ci.yml runs on PRs and executes make check",
+        "CI caches dependencies for Node and Python to reduce runtime",
+        "Typecheck passes"
+      ],
+      "priority": 19,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-020",
+      "title": "Add scripts/ralph scaffolding for autonomous loops",
+      "description": "As the product owner, I want the repo prepared for Ralph-style execution.",
+      "acceptanceCriteria": [
+        "scripts/ralph/README.md explains how to run a Ralph-style loop with Codex CLI",
+        "scripts/ralph/progress.txt exists with a header section",
+        "Typecheck passes"
+      ],
+      "priority": 20,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}
